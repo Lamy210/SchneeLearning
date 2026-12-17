@@ -29,6 +29,23 @@ SchneeLearning は、Claude Code・OpenCode などのコーディングエージ
 - **監査可能性**: 承認・失効・変更履歴を Git で追跡できる。
 - **Agent Skills / MCP 互換**: 標準を尊重し、独自メタデータは分離する。
 
+
+## 開発 / Development
+
+```sh
+bun install
+bun run check        # typecheck + Biome + tests + architecture
+bun run build
+node dist/cli/index.js --help
+node dist/cli/index.js init
+node dist/cli/index.js doctor
+node dist/cli/index.js verify --attest
+node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs
+openspec validate --all --strict
+```
+
+Node.js 24 LTS is the supported runtime; Bun is used for development. The CLI currently provides `init`, `doctor`, and `verify` on top of the local SQLite store.
+
 ## ライセンス
 
 MIT（[`LICENSE`](LICENSE)）。

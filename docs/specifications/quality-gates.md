@@ -20,7 +20,7 @@ GitHub Actionsが利用できない環境でも、ローカルで再現可能な
 | ランタイム（開発） | Bun（互換） | インストール・テスト高速化。ロックファイルは1つに統一 |
 | 言語 | TypeScript（strict） | `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` 等を検討 |
 | ビルド/型 | TypeScript Compiler（`tsc`） | 型検査は `--noEmit`、ビルドは別設定 |
-| フォーマット/Lint | Biome | formatter + linter。unsafe自動修正は既定禁止 |
+| フォーマット/Lint | Biome | コードと設定（TS/JS/JSON）の formatter + linter。unsafe自動修正は既定禁止。Markdown仕様は `tools/spec` のリンタで検査する |
 | テスト | Vitest | unit / integration / e2e を分離 |
 | フック | Lefthook | 既存フックを上書きしない |
 | 依存境界 | dependency-cruiser | `docs/architecture/overview.md` の依存ルール |
@@ -80,7 +80,7 @@ pre-commit:
   parallel: true
   commands:
     biome:
-      glob: "*.{ts,tsx,js,jsx,json,jsonc,md}"
+      glob: "*.{ts,tsx,js,jsx,json,jsonc}"
       run: bunx biome check --staged --no-errors-on-unmatched
     secrets:
       run: bunx gitleaks protect --staged --redact

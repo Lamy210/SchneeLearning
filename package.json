@@ -1,0 +1,52 @@
+{
+  "name": "schneelearning",
+  "version": "0.0.0",
+  "description": "Local-first learning substrate for AI coding agents",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "schnee": "./dist/cli/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests tools vitest.config.ts .dependency-cruiser.cjs",
+    "format": "biome format --write src tests tools vitest.config.ts .dependency-cruiser.cjs",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "check": "bun run typecheck && bun run lint && bun run test && bun run check:arch",
+    "check:arch": "depcruise src --config .dependency-cruiser.cjs",
+    "openspec:validate": "openspec validate --all --strict"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
+    "@swc/core": "^1.16.31",
+    "@types/node": "^24",
+    "dependency-cruiser": "^18.9.1",
+    "lefthook": "^2.3.3",
+    "secretlint": "^14.1.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "bun@1.4.2"
+}

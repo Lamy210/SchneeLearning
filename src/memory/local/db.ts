@@ -1,0 +1,107 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export interface Migration {
+  id: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    id: "0001_initial",
+    sql: `
+CREATE TABLE events (
+  id TEXT PRIMARY KEY,
+  event_key TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  session_id TEXT,
+  scope_key TEXT NOT NULL,
+  trust TEXT NOT NULL,
+  occurred_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  redaction TEXT NOT NULL
+);
+CREATE INDEX events_session_time ON events (session_id, occurred_at);
+
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  priority INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  available_at TEXT NOT NULL,
+  lease_owner TEXT,
+  lease_expires_at TEXT,
+  lease_fencing_token INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX jobs_ready ON jobs (state, available_at, priority);
+`,
+  },
+];
+
+export function openDatabase(path: string): DatabaseSync {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(
+    "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+  );
+  return db;
+}
+
+export function migrate(db: DatabaseSync): string[] {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
+  );
+  const applied: string[] = [];
+  for (const migration of MIGRATIONS) {
+    const row = db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id);
+    if (row) continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(
+        migration.id,
+        new Date().toISOString(),
+      );
+      db.exec("COMMIT");
+      applied.push(migration.id);
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  return applied;
+}
+
+export function schemaVersion(db: DatabaseSync): string | undefined {
+  const row = db.prepare("SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1").get() as
+    | { id?: string }
+    | undefined;
+  return row?.id;
+}
+
+export function integrityCheck(db: DatabaseSync): string {
+  const row = db.prepare("PRAGMA integrity_check").get() as
+    | { integrity_check?: string }
+    | undefined;
+  return row?.integrity_check ?? "unknown";
+}
+
+export function hasFts5(db: DatabaseSync): boolean {
+  try {
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS __fts5_probe USING fts5(x, tokenize='trigram')");
+    db.exec("DROP TABLE __fts5_probe");
+    return true;
+  } catch {
+    return false;
+  }
+}
