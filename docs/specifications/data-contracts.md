@@ -1,0 +1,535 @@
+# データ契約仕様
+
+| 項目 | 値 |
+| --- | --- |
+| Status | Proposed |
+| Version | 0.1 |
+| Date | 2026-12-17 |
+| Related | ADR-0004, ADR-0014, ADR-0022, ADR-0023 |
+| Requirements | DATA-001〜DATA-0xx |
+
+## 1. 共通規約
+
+| ID | 規約 |
+| --- | --- |
+| DATA-001 | すべての永続レコードは `schemaVersion` を持ち、Zodスキーマで検証する。 |
+| DATA-002 | IDは `<prefix>_<ULID>`（例: `kn_01J...`）。大文字小文字を区別する。 |
+| DATA-003 | 日時はUTCのISO 8601（`2026-12-17T03:00:00.000Z`）。ローカル表示はUIで行う。 |
+| DATA-004 | 内容ハッシュは正規化JSON（キーソート、UTF-8）のSHA-256（hex）。 |
+| DATA-005 | 未知の列挙値は「未知」として保持し、破壊的に落とさない（前方互換）。 |
+| DATA-006 | 機密区分 `D0`〜`D3` をレコード・フィールド単位で持てる。`D3` は永続化しない。 |
+| DATA-007 | スキーマ変更は `schema_migrations`（SQLite）と Gitレコードの `schemaVersion` で管理する。 |
+| DATA-008 | Gitレコードは1ファイル1レコード、決定的シリアライズ（2スペースインデント、末尾改行）とする。 |
+| DATA-009 | 列挙は将来拡張のため `unknown` フォールバックを持つ。 |
+
+### ID接頭辞
+
+| 接頭辞 | 種別 |
+| --- | --- |
+| `kn_` | KnowledgeRecord |
+| `sk_` | SkillRecord |
+| `ev_` | LearningEvent |
+| `ep_` | Episode |
+| `cd_` | LearningCandidate |
+| `ap_` | ApprovalRecord |
+| `rv_` | RevocationRecord |
+| `jz_` | Job |
+| `ses_` | Session |
+| `ss_` | SessionSnapshot |
+| `dg_` | DiagnosticEnvelope |
+| `pol_` | PolicyRecord |
+| `vr_` | VerificationAttestation |
+
+## 2. スコープ
+
+```ts
+type ScopeLevel = "personal" | "organization" | "repository" | "component" | "session";
+
+type ScopeRef =
+  | { level: "session"; sessionId: string; expiresAt: string }        // 一時。永続化・一般化不可
+  | { level: "personal"; ownerId: string }
+  | { level: "organization"; orgId: string }
+  | { level: "repository"; orgId: string; repoId: string }
+  | { level: "component"; orgId: string; repoId: string; component: string };
+```
+
+解決規則:
+
+1. クエリ実行時の有効スコープは `component → repository → organization → personal` の順に積み上げる。
+2. **認可**: ユーザーが所属する組織・アクセス権のあるリポジトリのみ。認可外は検索条件で除外。
+3. **優先**: 制約（`constraint`）は広いスコープ（organization）が強い。個人のプライバシー設定は常に最優先。それ以外の知識は加算的に候補化し、矛盾は `Contradiction` として扱う（`docs/specifications/learning-engine.md` 6.2）。
+4. `repoId` はリモートURLに依存しないよう、正規化したリモートURLのSHA-256先頭16文字＋表示名を設定に保存する。
+
+## 3. テキスト
+
+```ts
+interface TextRecord {
+  original: string;
+  normalized: string;
+  language: "ja" | "en" | "mixed" | "unknown";
+  spans: { start: number; end: number; lang: "ja" | "en" | "other" }[];
+  segments: string[];
+  translations: TranslationRecord[];
+  aliases: string[];
+  termRefs: string[];
+}
+
+interface TranslationRecord {
+  lang: "ja" | "en";
+  text: string;
+  provenance: "human" | "dictionary" | "llm";
+  confidence: number;   // 0..1
+  createdAt: string;
+}
+```
+
+`original` は必須かつ不変。`normalized` は NFKC + 小文字化（自然言語のみ）。コード・識別子・パス・診断IDは `original` を保持し、正規化は別表現に限定する。
+
+## 4. 知識レコード
+
+```ts
+type KnowledgeKind =
+  | "fact" | "lesson" | "preference" | "decision" | "procedure"
+  | "skill" | "negative_knowledge" | "constraint" | "hypothesis"
+  | "regression_test_candidate" | "quality_rule_candidate";
+
+type KnowledgeStatus =
+  | "proposed" | "active" | "quarantined" | "superseded"
+  | "deprecated" | "revoked" | "expired";
+
+interface EvidenceRef {
+  type: "event" | "commit" | "file" | "test" | "diagnostic" | "review" | "url" | "session" | "skill";
+  id: string;
+  locator?: string;     // パス、行、URL
+  digest?: string;      // 内容ハッシュ
+  note?: string;
+}
+
+interface KnowledgeRecord {
+  schemaVersion: 1;
+  id: string;                 // kn_
+  kind: KnowledgeKind;
+  scope: ScopeRef;
+  title: string;
+  statement: string;          // 規範的な内容
+  rationale?: string;
+  applicability?: {
+    appliesWhen: string[];
+    notAppliesWhen: string[];
+    languages?: string[];
+    paths?: string[];
+  };
+  confidence: number;         // 0..1（根拠の強さ。事実=1を強制しない）
+  risk: "R0" | "R1" | "R2";
+  status: KnowledgeStatus;
+  version: number;            // 単調増加
+  supersedes: string[];       // kn_
+  supersededBy?: string;
+  related: string[];          // kn_
+  contradicts: string[];
+  evidence: EvidenceRef[];
+  sourceEvents: string[];     // ev_
+  text: TextRecord;
+  tags: string[];
+  approvalRef?: string;       // ap_
+  createdAt: string;
+  updatedAt: string;
+  reviewAfter?: string;
+  expiresAt?: string;
+  classification: "D0" | "D1" | "D2";
+  contentHash: string;
+  extensions?: Record<string, unknown>;
+}
+```
+
+- `hypothesis` は `confidence < 0.5` かつ `status` が `active` でも「未検証」ラベルを検索時に付与する。
+- `constraint` と実行可能 `skill` は R2 を既定とする。
+- `supersededBy` があるレコードは検索で返さない（履歴参照は明示モードのみ）。
+- `quarantined` は検索・ロードから除外され、復帰には新しい承認を要する。
+
+## 5. イベント
+
+```ts
+type LearningEventType =
+  | "prompt.submitted" | "user.correction" | "agent.response"
+  | "tool.completed" | "tool.failed" | "file.changed"
+  | "git.commit" | "pr.created" | "pr.updated" | "review.comment"
+  | "lint.diagnostic" | "type.diagnostic" | "test.result" | "build.result"
+  | "design.decision" | "session.started" | "session.ended"
+  | "subagent.result" | "session.imported"
+  | "skill.used" | "skill.feedback" | "quality.diagnostic";
+
+interface RedactionReport {
+  applied: boolean;
+  detectors: string[];
+  fields: string[];        // 例: payload.userMessage
+  classification: "D0" | "D1" | "D2";
+}
+
+interface LearningEvent {
+  schemaVersion: 1;
+  id: string;              // ev_
+  type: LearningEventType;
+  source: {
+    client: "claude-code" | "opencode" | "git" | "cli" | "quality" | "importer" | "system";
+    clientVersion?: string;
+    trust: "T0" | "T1" | "T2" | "T3";
+  };
+  sessionId?: string;      // ses_
+  scope: ScopeRef;
+  occurredAt: string;
+  recordedAt: string;
+  externalId?: string;
+  contentHash: string;
+  redaction: RedactionReport;
+  payload: Record<string, unknown>;  // 型ごとの判別共用体（Zod）
+}
+```
+
+各 `type` のペイロードはZodの判別共用体で定義する。未知の `type` は保存し、学習では無視する。
+
+## 6. Episode・候補
+
+```ts
+interface Episode {
+  schemaVersion: 1;
+  id: string;              // ep_
+  episodeKey: string;
+  sessionId?: string;
+  scope: ScopeRef;
+  eventIds: string[];
+  startedAt: string;
+  endedAt: string;
+  taskSummary?: string;
+  groupingVersion: string;
+}
+
+type CandidateDisposition =
+  | "new" | "created" | "updated" | "merged" | "held" | "rejected" | "related";
+
+interface LearningCandidate {
+  schemaVersion: 1;
+  id: string;              // cd_
+  episodeId: string;
+  proposedKind: KnowledgeKind | "skill";
+  scope: ScopeRef;
+  title: string;
+  statement: string;
+  evidence: EvidenceRef[];
+  facts: string[];
+  inferences: { text: string; basis: string[]; confidence: number }[];
+  hypotheses: { text: string; testPlan?: string }[];
+  generalizationBasis?: string;
+  risk: "R0" | "R1" | "R2";
+  riskReasons: string[];
+  disposition: CandidateDisposition;
+  dispositionReason?: string;
+  relatedKnowledge: string[];
+  contradictions: string[];
+  skillRequired: boolean;
+  pipelineVersion: string;
+  contentHash: string;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+## 7. 診断
+
+```ts
+interface DiagnosticEnvelope {
+  schemaVersion: 1;
+  id: string;              // dg_
+  source: "biome" | "tsc" | "vitest" | "build" | "ci" | "review" | "hook" | "client";
+  ruleId?: string;         // 例: lint/suspicious/noExplicitAny
+  code?: string;           // 例: TS2345
+  severity: "info" | "warning" | "error" | "fatal";
+  message: string;
+  file?: string;
+  range?: { start: number; end: number; line?: number; column?: number };
+  fingerprint: string;     // source + ruleId + code + normalized message + file
+  relatedCommit?: string;
+  fix?: { available: boolean; diff?: string; unsafe?: boolean };
+  verification?: { rerunAt?: string; result: "passed" | "failed" | "skipped" };
+  occurrence: { count: number; firstSeenAt: string; lastSeenAt: string; sessions: string[] };
+  recurrence: "new" | "recurring" | "resolved" | "unknown";
+  classification: "D0" | "D1" | "D2";
+}
+```
+
+## 8. Skill
+
+```ts
+type SkillStatus =
+  | "captured" | "candidate" | "validating" | "pending_review" | "pending_approval"
+  | "active" | "quarantined" | "superseded" | "deprecated" | "revoked"
+  | "rejected" | "archived";
+
+interface SkillRecord {
+  schemaVersion: 1;
+  id: string;              // sk_（バージョンごとの不変レコード。状態機械はこのレコード単位）
+  lineageId: string;       // 同一Skillの系譜（バージョン間で共通）
+  name: string;            // Agent Skills の name と一致
+  displayName?: string;
+  version: number;
+  status: SkillStatus;
+  statusVersion: number;   // CAS
+  statusChangedAt: string;
+  scope: ScopeRef;
+  appliesWhen: string[];
+  notAppliesWhen: string[];
+  requires: string[];      // lineageId（Active版へ解決）
+  conflictsWith: string[]; // sk_
+  capabilities: ("read-files" | "write-files" | "run-scripts" | "network" | "spawn-agents")[];
+  sandboxProfile?: string;
+  risk: "R0" | "R1" | "R2";
+  provenance: {
+    eventIds: string[];
+    knowledgeIds: string[];
+    commits: string[];
+    external?: { url: string; commit?: string; license: string; author?: string };
+  };
+  validation: {
+    schema: "passed" | "failed" | "pending";
+    evidence: "passed" | "failed" | "pending";
+    tests?: { passed: number; failed: number; lastRunAt?: string };
+    lastResult?: string;
+  };
+  review?: { reviewerId: string; reviewerType: "human" | "agent"; decision: "approved" | "changes_requested"; at: string; rationale: string };
+  approvalRef?: string;
+  contentHash: string;
+  approvalHash?: string;   // 承認時に束縛したガバナンス射影（contentHash + scope + capabilities + risk + appliesWhen）のハッシュ
+  languages: string[];
+  history: SkillHistoryEntry[];  // append-only
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SkillHistoryEntry {
+  at: string;
+  from?: SkillStatus;
+  to: SkillStatus;
+  version: number;
+  contentHash: string;
+  actor: { type: "system" | "agent" | "human"; id: string };
+  reason: string;
+}
+```
+
+## 9. 承認・失効・監査
+
+```ts
+interface ApprovalRecord {
+  schemaVersion: 1;
+  id: string;              // ap_
+  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string };
+  decision: "approved" | "rejected";
+  risk: "R0" | "R1" | "R2";
+  approver: { type: "human" | "agent" | "policy"; id: string; },
+  rationale: string;
+  evidence: string[];
+  createdAt: string;
+  chainPosition: number;
+  prevHash: string | null; // 監査チェーン
+  hash: string;            // sha256(canonical(record without hash) + prevHash)
+  signature?: string;      // 任意。Git署名コミット/外部アンカーで真正性を補う
+}
+
+// hashチェーンは偶発的な破損と単純な改変を検出するが、鍵なしでは意図的な再計算を防げない。
+// 真正性（誰が承認したか）は署名付き記録・署名付きコミット・push済みアンカーで別途保証する。
+
+interface RevocationRecord {
+  schemaVersion: 1;
+  id: string;              // rv_
+  subject: { type: "knowledge" | "skill" | "policy"; id: string; version?: number };
+  reasonCode: "incorrect" | "obsolete" | "security" | "user-request" | "policy" | "superseded";
+  reason: string;
+  revokedBy: { type: "human" | "agent" | "policy"; id: string };
+  createdAt: string;
+  chainPosition: number;   // スコープ別監査チェーン内の位置
+  prevHash: string | null;
+  hash: string;
+}
+
+// 失効の効力: version 指定がなければ、そのIDの chainPosition 以前に作成された全バージョンに及ぶ。
+// それ以降の新バージョンは、失効を明示参照した新承認なしには有効化できない。
+// 承認と失効は同一スコープの単一チェーンを共有し、追記は排他制御（SQLite排他 or Git ref CAS）で行う。
+// チェーン分岐を検出した場合は自動修復せず、人間レビューへ回す。
+```
+
+承認チェーンは `.schnee/governance/approvals/<id>.json` に1ファイル1レコードで保存し、`prevHash` で連結する。検証は全件走査またはチェックポイントハッシュで行う。
+
+## 10. ジョブ
+
+```ts
+type JobState = "pending" | "leased" | "running" | "succeeded" | "failed" | "dead_letter" | "canceled";
+
+interface Job {
+  schemaVersion: 1;
+  id: string;              // jz_
+  type: string;            // "learning.episode", "session.checkpoint", "index.update", ...
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  state: JobState;
+  priority: number;
+  attempts: number;
+  maxAttempts: number;
+  availableAt: string;
+  leaseOwner?: string;
+  leaseExpiresAt?: string;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+## 11. セッション
+
+```ts
+interface SessionSnapshot {
+  schemaVersion: 1;
+  id: string;              // ss_
+  sessionId: string;       // ses_
+  trigger: "pre-compact" | "post-compact" | "session-end" | "idle" | "manual";
+  sequence: number;        // 同一セッション・同一trigger内の単調増加連番
+  createdAt: string;
+  contentHash: string;     // 偶発的な破損検出用。真正性は署名付きマニフェストで別途
+  client: { id: "claude-code" | "opencode" | "cli"; version: string };
+  repo: { id: string; branch: string; worktree?: string; headCommit?: string; dirty?: boolean };
+  task: { title: string; goal?: string; status: "in_progress" | "blocked" | "paused" | "done" };
+  decisions: { text: string; basis: "fact" | "inference"; confidence: number; evidence?: string[] }[];
+  openTasks: { text: string; blockedBy?: string }[];
+  changedFiles: { path: string; state: "staged" | "unstaged" | "untracked" | "deleted" }[];
+  skillsUsed: { id: string; version: number; status: SkillStatus }[];
+  errors: { text: string; tried?: string[] }[];
+  tests: { status: "passed" | "failed" | "unknown"; summary?: string };
+  review: { status: "none" | "requested" | "approved" | "changes_requested"; notes?: string };
+  knowledgeRefs: string[];
+  nextSteps: string[];
+  redaction: RedactionReport;
+  clientSpecific?: Record<string, unknown>;
+}
+```
+
+## 12. ポリシー
+
+```ts
+interface PolicyRecord {
+  schemaVersion: 1;
+  id: string;              // pol_
+  scope: ScopeRef;
+  name: string;
+  rules: {
+    riskOverrides?: Record<string, "R0" | "R1" | "R2">;
+    approval?: { r0: "auto" | "review"; r1: "review" | "human"; r2: "human" };
+    retention?: Record<string, string>;
+    authorizedScopes?: ScopeRef[];
+    networkAllowlist?: string[];
+    redaction?: { detectors: string[]; customPatterns: string[] };
+    model?: { provider?: string; model?: string; maxTokensPerJob?: number; maxCostPerDay?: number };
+  };
+  version: number;
+  contentHash: string;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+## 13. 検索
+
+```ts
+interface SearchQuery {
+  text: string;
+  scope: ScopeRef;
+  kinds?: SearchDocumentKind[];
+  filters?: { paths?: string[]; tags?: string[]; since?: string; until?: string; status?: string[] };
+  budgetTokens?: number;
+  limit?: number;
+  mode?: "auto" | "lexical" | "hybrid";
+}
+
+interface SearchHit {
+  documentId: string;
+  recordId: string;
+  kind: SearchDocumentKind;
+  rank: number;
+  fusedScore: number;
+  arms: { arm: string; rank: number }[];
+  validity: { status: "active"; checkedAt: string };
+  snippet: string;
+}
+
+interface SearchResult {
+  query: string;
+  plan: { arms: string[]; degraded: string[]; language: string; classification: string };
+  hits: SearchHit[];
+  noAnswer: boolean;
+  noAnswerReason?: string;
+  truncated: boolean;
+  latencyMs: number;
+}
+```
+
+## 14. 検証証跡
+
+```ts
+interface VerificationAttestation {
+  schemaVersion: 1;
+  id: string;              // vr_
+  commit: string;          // 対象SHA
+  dirty: boolean;
+  createdAt: string;
+  environment: { os: string; arch: string; node: string; bun?: string; packageManager: string };
+  toolVersions: Record<string, string>; // biome, tsc, vitest, openspec, lefthook...
+  checks: {
+    name: string;
+    command: string;
+    exitCode: number;
+    durationMs: number;
+    outputDigest: string;
+  }[];
+  result: "passed" | "failed";
+  contentHash: string;
+}
+```
+
+## 15. 保存レイアウト
+
+```text
+<repo>/
+├── schnee.config.json            # Git
+└── .schnee/
+    ├── knowledge/<kind>/<id>.json          # Git 正本
+    ├── skills/<skill-id>/                  # Git 正本
+    ├── policies/<id>.json                  # Git 正本
+    ├── governance/
+    │   ├── approvals/<id>.json             # Git 追記専用
+    │   ├── revocations/<id>.json           # Git 追記専用
+    │   └── audit-head.json                # Git（任意、チェックポイント）
+    ├── sessions/<id>/snapshot.json         # 明示共有時のみGit
+    ├── verify/<sha>.json                   # Git（任意）
+    ├── evaluation/                         # Git（任意）
+    └── local/                              # gitignore 必須
+        ├── schnee.db                       # SQLite (WAL)
+        ├── backups/
+        ├── exports/
+        ├── logs/
+        └── sessions/                       # ローカル生ログ
+```
+
+## 16. 受入条件
+
+| ID | 条件 |
+| --- | --- |
+| DATA-AC-01 | 全レコード型がZodスキーマを持ち、不正レコードを拒否する。 |
+| DATA-AC-02 | 同一内容のレコードが同一の `contentHash` を生む（決定的シリアライズ）。 |
+| DATA-AC-03 | 前方互換: 未知の列挙値・フィールドを読み飛ばして処理継続する。 |
+| DATA-AC-04 | D3検出時にシークレットが永続化されない（テストシークレットで確認）。 |
+| DATA-AC-05 | `.schnee/local/` が `.gitignore` で除外されている。 |
+| DATA-AC-06 | 承認チェーンの改ざんを検出する。 |
+
+## 17. 未決事項
+
+- `repoId` の決定方法（リモートURL正規化の詳細）。
+- 大規模イベントの圧縮・アーカイブ形式（P1）。
+- Git LFS を使うか（初期は使わない）。

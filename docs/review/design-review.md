@@ -1,0 +1,180 @@
+# 設計レビュー記録
+
+| 項目 | 値 |
+| --- | --- |
+| Date | 2026-12-17（初回）, 2026-12-18（再レビュー） |
+| 対象 | 本リポジトリの仕様一式（docs/ 全57ファイル、openspec/changes/ 全26 Change、ADR 30件） |
+| 方法 | 独立サブエージェント4体による領域別レビュー + 本エージェントの機械的自己検査 |
+| 変更 | レビュー担当はファイルを変更していない。修正は本エージェントが行った。 |
+
+## 1. レビューの範囲と分担
+
+| レビュー | 担当領域 | 主な観点 |
+| --- | --- | --- |
+| RV-1 | アーキテクチャ/データ整合性 | 矛盾、欠落、循環、並列競合、Git/SQLite、承認競合、セキュリティ境界 |
+| RV-2 | 検索/評価 | スコア融合、日本語処理、認可、指標、過適合、性能 |
+| RV-3 | 学習/Skill | パイプライン、冪等性、一般化、誤学習、状態遷移、承認分離 |
+| RV-4 | クライアント/OSS/プロセス | 対称性、認証情報、プライバシー、ライセンス、ロードマップ、トレーサビリティ |
+
+重大度: **Critical**（権限昇格・秘密漏洩・承認偽装・任意実行・失効再利用）、**High**（重大な仕様矛盾・実装不能・検証不能）、**Medium**（限定影響・曖昧さ）、**Low**（軽微な不整合）、**Nit**（表記）。
+
+## 2. 総括
+
+| 重大度 | 件数 | 未解決 |
+| --- | --- | --- |
+| Critical | 0 | 0 |
+| High | 17 | 0（すべて修正済み。初回15 + 再レビュー2） |
+| Medium | 42 | 1（性能参照機の未確定。意図的な未決事項として記録） |
+| Low | 12 | 0 |
+| Nit | 1 | 0 |
+
+- 設計上の重大な未解決矛盾はない。ただし、性能SLOの正式値は参照ハードウェア確定まで**暫定**である。
+- 再レビュー（第5節）で新たなCritical/Highが報告された場合、この結論は無効とする。
+
+## 3. 指摘と対応
+
+### 3.1 RV-1 アーキテクチャ/データ整合性
+
+| # | 重大度 | 指摘 | 対応 |
+| --- | --- | --- | --- |
+| 1 | High | 承認チェーン追記の排他・分岐解決がない | `data-contracts.md` §9、`GOV-002`、`skill-lifecycle.md` §5.3に、スコープ別チェーンの排他制御・分岐検出時は自動修復せず人間レビュー、を追加。 |
+| 2 | High | 承認チェーンの真正性が任意署名に依存 | 鍵なしハッシュの限界を明記し、署名付き記録/コミットまたは外部アンカーを要求。`SEC-INV-016`・T-14・`GOV-002`を更新。 |
+| 3 | Medium | D3検出時に「保存しない」と「除去して保存」が矛盾 | 値を除去してイベント保存、全フィールドD3なら破棄、に統一（`security-boundaries.md`、`learning-engine.md` 段階3）。 |
+| 4 | Medium | 知識の `Quarantined` 状態がスキーマにない | `KnowledgeStatus` に `quarantined` を追加し、検索除外・復帰は新承認と定義。 |
+| 5 | Medium | 既定ローカルのスナップショットがGit管理パスに書かれる | 既定は SQLite、`.schnee/sessions/` は `--share` 時のみ、に修正（`data-flow.md`、`session-handoff.md`、`SESS-051`）。 |
+| 6 | Medium | チェックポイント冪等キーの `sequence` が契約にない | `SessionSnapshot` に `trigger`/`sequence` を追加し、`sessionId:trigger:sequence` を冪等キーと定義（`SESS-021`）。 |
+| 7 | Medium | 失効記録がバージョン非束縛で順序未定義 | `RevocationRecord` に `version?`/`chainPosition` を追加し、失効は作成済み全版に及び、以後の新版は失効参照の新承認を要すると定義。 |
+| 8 | Medium | 「セッションスコープ」が `ScopeLevel` にない | `ScopeRef` に `session`（`sessionId`+`expiresAt`、永続化・一般化不可）を追加（ADR-0022更新）。 |
+| 9 | Medium | `ScopeRef` のレベル別必須項目が未検証 | 判別共用体とZod検証で必須項目を強制。欠落は拒否。 |
+| 10 | Medium | Skillの `name` とディレクトリ名一致が正本配置と矛盾 | 一致要件はエクスポート時レイアウトのみに適用。正本は `sk_<ULID>`（`SKILL-002`、`SKL-001`）。 |
+| 11 | Medium | `Active` のみロードと `Deprecated` の猶予期間が矛盾 | 猶予は既エクスポート分のTTL管理のみ。再ロードは禁止（T17）。概要図の `Rejected` も正式表に一致させた。 |
+| 12 | Low | コンポーネント図の矢印が循環・層逆転 | 呼び出し/データ供給の一方向と明記し、逆流は破線へ。`Ho` 重複を `SN` に統合。 |
+| 13 | Low | 段階14-16の冪等キーが仕様と不一致 | 14-15は候補ID+content hash、16はknowledge_id+versionに分割。 |
+| 14 | Low | `event_key` の構成要素が未定義 | `hash(source.client, externalId ?? (type+occurredAt+contentHash))` と定義。 |
+| 15 | Low | `QG-` IDが文書とChangeで別意味 | Change側を `QG-101`〜`QG-109` へ改名。名前空間規約を `traceability.md` §0に追加。 |
+
+### 3.2 RV-2 検索/評価
+
+| # | 重大度 | 指摘 | 対応 |
+| --- | --- | --- | --- |
+| 1 | High | no-answer判定がRRF絶対スコアに依存 | アーム別のスケール不変な証拠と一致種別で判定し、RRFスコアを使わない（`SRCH-038`、§6.4）。 |
+| 2 | High | 語彙一致必須によりdense限定の意味一致を打ち消す | dense有効時はdense類似度も一致証拠として数える。 |
+| 3 | High | MMRでRRFスコアとコサインを同一式に加減算 | MMR前にrelevanceを[0,1]へmin-max正規化し、λはdevで校正。 |
+| 4 | High | dev/test分割がケース単位でクラスタ分離がない | 出所文書・テンプレート・言い換えクラスタ単位で分割し、近似重複を検査。devは調整用/検証用に分割。 |
+| 5 | Medium | ケースに実行者（principal）がない | `principal` と付与スコープを追加し、認可期待値はACL参照実装（評価対象とは別）から導出。 |
+| 6 | Medium | 集計方法・no-answer除外・予算適用前後が未定義 | macro平均、no-answer除外、ランキングは予算前、予算は別指標、と明記。 |
+| 7 | Medium | 合格基準のベースラインが未定義 | ベースラインをB2（BM25）とし、信頼区間下限>0とカテゴリ別非劣化を条件に追加。 |
+| 8 | Medium | 同一devセットの多重利用 | devを調整用/検証用に分割し履歴を記録。ADAPTゲートへの効果量・CI要求は未強化（残存事項）。 |
+| 9 | Medium | Feature Hashing のIDFと差分索引が不整合 | IDFを `indexVersion` に固定して保存し、再構築時のみ再計算。 |
+| 10 | Medium | P0のFeatureベクトル保存先がない | `doc_features(id, vector, dims, idf_version, contentHash)` を設計に追加。 |
+| 11 | Medium | 混在テキストの区間言語が未定義 | `TextRecord.spans` を追加し、区間ごとに分割規則を適用。 |
+| 12 | Medium | p95目標に参照ハードウェアがない | 未決であることを明記し、確定までは「未検証の暫定値」かつ相対比較を併用（残存事項）。 |
+| 13 | Medium | `SRCH-*` / `RB-*` のID再利用 | 検索Change側を `RET-*`、評価Change側を `RB-1xx` へ改名。 |
+| 14 | Medium | 無効知識は質性指標任せ | `Invalid Knowledge Retrieval Rate`（superseded/expired/quarantined）を追加し、0以外は不合格。 |
+| 15 | Low | denseのチャンク集約が未定義 | 文書スコアは最大チャンクコサインを既定とし、代替は評価時のみ（`DENSE-002`）。 |
+
+### 3.3 RV-3 学習/Skill
+
+| # | 重大度 | 指摘 | 対応 |
+| --- | --- | --- | --- |
+| 1 | High | `LEARN-*` のIDが文書とChangeで別意味 | Change側を `LEARN-070`〜`LEARN-090` へ改名（重複なしを確認）。名前空間規約を追加。 |
+| 2 | High | 段階版変更後の「現在の出力」が不定で候補が重複 | チェックポイントに採用 `stageVersion` を記録し、下流は採用版のみ。旧版は `comparisonOnly`。 |
+| 3 | High | 承認が本文ハッシュのみに束縛され、スコープ・権限・リスク変更で再承認されない | 承認をガバナンス射影（contentHash + scope + capabilities + risk + appliesWhen）に束縛（`SKILL-INV-02`、`approvalHash`）。 |
+| 4 | High | Active Skillの更新・進化を表す遷移がない | バージョン単位の不変レコード＋`lineageId` を定義し、原子的置換（INV-13）を追加。 |
+| 5 | High | Deprecatedから失効できない | `Deprecated → Revoked/Quarantined`（T23/T24）を追加し、失効優先を明記。 |
+| 6 | High | 一時制約がConstraintのR2既定と矛盾 | `session` スコープのephemeral制約（R0自動承認・自動失効・一般化不可）として分離。 |
+| 7 | Medium | 置換順序と同名Active禁止が循環 | 原子的置換とINV-11の同一lineage例外で解消。 |
+| 8 | Medium | 矛盾解決の優先順位が内部矛盾し、信頼度がない | 失効事前適用を含む単一順序（明示上書き→時系列→スコープ→権限→信頼度→保留）へ統合し、プライバシー設定を別軸と明記。 |
+| 9 | Medium | 品質診断の閾値が分類単位 | fingerprint（または検証済み共通原因）単位に変更し、既定を「5回以上かつ3セッション以上」と明記。 |
+| 10 | Medium | 品質設定の保護対象が文書間で不一致 | `SEC-INV-016` を正本リストとし、各文書は参照のみ。CI・scripts・`.lefthook/`・policiesを追加。 |
+| 11 | Medium | 段階14-19の担当Changeと処理結果の対応がない | §4.1.1の対応表を追加。`held` は段階11で確定し下流をスキップ。 |
+| 12 | Medium | R2でレビュー担当と承認者が同一でよい | INV-05を拡張し、R2では分離。単一ユーザー例外は理由を記録。 |
+| 13 | Medium | LearningBenchが評価モデルのみ固定 | `evaluationModel` と `generationModel` を分離して両方を固定/記録。 |
+| 14 | Medium | 条件表の意味が未定義でGが複合 | 条件の操作定義を明記し、GをG1（日英検索）とG2（+共有）に分割。 |
+| 15 | Medium | R0自動承認の独立検証がない | R0を狭い知識種別に限定し、独立の決定的再検証＋サンプリング人間監査を要求（`LEARN-090`）。 |
+
+### 3.4 RV-4 クライアント/OSS/プロセス
+
+| # | 重大度 | 指摘 | 対応 |
+| --- | --- | --- | --- |
+| 1 | High | `CLNT-*` IDが親仕様とChangeで衝突 | Change側を `CLNT-UC/CC/OC/CX/PC-*` へ改名。 |
+| 2 | High | `SESS-031` を別意味で再定義 | セッション検索を `SESS-060` に改名し、`SESS-031` は同意のまま。 |
+| 3 | High | 取込要件の所有Changeが矛盾 | トレーサビリティで、P0のクライアントセッション取込（session-handoff）とP1の経験インポーター（IMP）を分割。 |
+| 4 | Medium | MCP SDKのライセンス記載が不一致 | 「npmメタデータはMIT、GitHubはNOASSERTION、LICENSEは実装時に確認」へ統一。 |
+| 5 | Medium | 「認証情報」の範囲が曖昧 | クライアント所有（禁止）とユーザー提供の連携資格情報（接続層のみ、保存・ログ禁止）に分類。 |
+| 6 | Medium | `opencode.db` の直接読取可否が曖昧 | 取込は公式エクスポートのみ、DBは変更しないと明記。 |
+| 7 | Medium | `contentHash` の検出力を過大表現 | 「偶発的な破損の検出」に限定し、真正性は署名付きマニフェストで別途。 |
+| 8 | Medium | C01の非目標とタスク（verify/doctor）が矛盾 | 「製品ドメイン機能は含まないが検証CLI・Doctor・パッケージ骨格は含む」に修正。 |
+| 9 | Medium | npm配布・install/uninstallの所有Changeがない | C01にパッケージングタスクと `QG-109`（パッケージ・可逆インストール・Doctor）を追加。 |
+| 10 | Medium | 共有と同期で競合解決順序が不統一 | 正準リゾルバーを定義し、`SHR-004`/`SHR-013` を統一。 |
+| 11 | Medium | ロードマップ図と表の依存が不一致 | 表を正本とし、クライアント統合の依存に P0-06/P0-08 を追加。 |
+| 12 | Low | クライアント間のイベント非対称 | 共通最小イベント集合と未知イベントの統一ポリシーを追加（`CLNT-009`/`CLNT-010`、idleをStop相当に）。 |
+| 13 | Low | ダッシュボードの外部バインド・CSRF | 非ループバックを常に拒否し、CSRF対策を要件化（`AN-002`）。 |
+| 14 | Low | レジストリのハッシュが同一index由来 | ハッシュは完全性であり真正性ではないと明記し、ユーザー確認済みハッシュ/署名済みカタログを要求。 |
+| 15 | Nit | `**WHEN」` の誤記 | 修正し、全Changeで記法を統一。 |
+
+## 4. 自己検査で発見した問題
+
+| 重大度 | 問題 | 対応 |
+| --- | --- | --- |
+| High | `client-adapters` capability内でクライアント別Changeの要件名が重複（アーカイブ時に衝突） | Claude Code / OpenCode / Codex ごとに要件名を一意化。 |
+| Medium | 各レビュー後の再検査で、OpenSpecの日本語シナリオ記法に、THENマーカーと全角括弧が混ざった誤記が325箇所 | 一括修正し、0件を確認。 |
+| Medium | 評価仕様のトレーサビリティ行が、親仕様の `LEARN-050〜053`（効果測定）をEpisode学習へ誤対応 | LearningBench/Skill進化へ修正。 |
+
+## 5. 再レビュー
+
+### 5.1 決定的検証（本エージェント）
+
+| 検証 | 結果 |
+| --- | --- |
+| `openspec validate --all --strict` | 26 passed, 0 failed |
+| ADR参照の実在 | 全参照が実在 |
+| Change名の実在 | 全参照が実在 |
+| Mermaidフェンス | 全ファイル均衡 |
+| capability内の要件名重複 | 0 |
+| 日本語シナリオ記法の誤記 | 0 |
+| `node tools/spec/check-specs.mjs` | 0 findings（144ファイル） |
+| `node tools/spec/check-ids.mjs` | 0 findings（206 ID） |
+
+### 5.2 独立サブエージェント再レビュー
+
+修正後の再レビューを独立エージェントに依頼し、2026-12-18 に結果を受領した。
+
+**結果**: Critical 0。新規 High 2、Medium 6、Low 4。すべて修正済み。
+
+| # | 重大度 | 指摘 | 対応 |
+| --- | --- | --- | --- |
+| 1 | High | `LB-*` が learningbench.md とChangeで同一ID・別意味。traceability §0 が `LB` をChange固有としていた | Change側を `LB-1xx` へ改名。§0で `LB`/`QFL`/`RB` を規範IDと明記 |
+| 2 | High | `QFL-*` が quality-feedback-learning.md とChangeで同一ID・別意味。閾値の意味も不一致 | Change側を `QFL-1xx` へ改名し、閾値を fingerprint単位の「5回以上かつ3セッション以上」に統一 |
+| 3 | Medium | G1/G2分割後も「7条件」と `--conditions ...G` が残存 | 8条件（A〜G2）へ統一（文書・OpenSpec・CLI・AC） |
+| 4 | Medium | RecallBench例の `scope` に `orgId` が欠落 | ケース/コーパス例を修正 |
+| 5 | Medium | `Invalid Knowledge Retrieval Rate` が合格基準・失敗条件・RB-AC-03に未反映 | 追加して整合 |
+| 6 | Medium | `requires/conflictsWith` がバージョン単位IDを参照し、置換で依存が壊れる | lineageId へ解決し Active 版を参照、循環も lineage 単位 |
+| 7 | Medium | 引き継ぎの冪等キーに `trigger` が欠落 | `sessionId:trigger:sequence` へ修正 |
+| 8 | Medium | `ScopeLevel` に `session` が未反映 | 追加 |
+| 9 | Low | `SRCH-033` が存在しない `revokedAt` を参照 | `RevocationRecord` 不在条件へ修正 |
+| 10 | Low | `authorized` の測り方が曖昧 | 参照期待値とエンジンACL判定の役割を明確化 |
+| 11 | Low | MMRのsimilarityが[0,1]に写像されていない | `(1+cos)/2` と明記 |
+| 12 | Low | traceabilityのID範囲が実在と不一致 | 規範IDとChange-local IDを分けて修正 |
+
+**問題なしと確認された主要観点**: ID名前空間（クライアント・学習・検索・QG帯）、Skillのバージョン/承認/失効モデル、no-answerとdense、IDF固定、RecallBenchの集計・分割・ベースライン、ScopeRefとクエリ拒否、アーキテクチャ図の層構造。
+
+新規Highは2件とも修正し、その後の機械検証（仕様リンタ、ID検査、OpenSpec strict）で0 findingsを確認した。意味内容の再々レビューは人間の最終確認に委ねる。
+
+## 6. 残存事項（受容または延期）
+
+| ID | 内容 | 状態 | 理由 |
+| --- | --- | --- | --- |
+| OPEN-01 | 参照ハードウェアの最低ラインと正式SLO | 未決 | 実測が必要。確定まで全性能値を暫定扱い。 |
+| OPEN-02 | 要件IDの個別行へのトレーサビリティ展開 | 延期 | 現在はファミリー単位。実装時に詳細化。 |
+| OPEN-03 | 適応検索ゲートの効果量・信頼区間要求の強化 | 延期 | RecallBench実測後に校正。 |
+| OPEN-04 | 承認記録の署名方式（Git署名/Sigstore/外部アンカー） | 未決 | 実装時に選択。検出限界は文書化済み。 |
+| OPEN-05 | サンドボックス実装（OS別） | 未決 | 実装フェーズ。 |
+| OPEN-06 | 各クライアントのセッション履歴取込の公式手段 | 未確認 | 実装時に公式仕様を確認。 |
+
+## 7. 設計完了の判定
+
+- Critical: 0。
+- High: 17件（初回15 + 再レビュー2）すべて修正済み。再レビュー後の新規Critical/Highは0。
+- 機械検証: 仕様リンタ・ID検査・OpenSpec strict がいずれも0 findings。
+- 本記録は「仕様の正式版」ではなく、レビュー可能な設計提案である。ADRの `Proposed` 項目と `OPEN-*` は実装・実測で確定する。
