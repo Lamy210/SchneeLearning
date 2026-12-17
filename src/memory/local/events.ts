@@ -1,13 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalEventKey } from "../../shared/event-key.js";
 import { newId } from "../../shared/ids.js";
-
-export interface RedactionReport {
-  applied: boolean;
-  detectors: string[];
-  fields: string[];
-  classification: "D0" | "D1" | "D2";
-}
+import type { RedactionReport } from "../../shared/schemas.js";
 
 export interface AppendEventInput {
   type: string;

@@ -1,3 +1,4 @@
+export * from "./learning/pipeline.js";
 export * from "./memory/local/db.js";
 export * from "./memory/local/events.js";
 export * from "./memory/local/jobs.js";
@@ -11,4 +12,7 @@ export * from "./shared/event-key.js";
 export * from "./shared/hash.js";
 export * from "./shared/ids.js";
 export * from "./shared/result.js";
+export * from "./shared/schemas.js";
+export * from "./skill/lifecycle.js";
+export * from "./skill/record.js";
 export * from "./verify/attestation.js";
