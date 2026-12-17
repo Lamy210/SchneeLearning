@@ -2,6 +2,7 @@ export * from "./learning/pipeline.js";
 export * from "./memory/local/db.js";
 export * from "./memory/local/events.js";
 export * from "./memory/local/jobs.js";
+export * from "./quality/diagnostic.js";
 export * from "./retrieval/engine.js";
 export * from "./retrieval/feature-hash.js";
 export * from "./retrieval/fuse.js";
