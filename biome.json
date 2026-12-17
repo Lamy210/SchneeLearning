@@ -17,5 +17,16 @@
       "quoteStyle": "double",
       "semicolons": "always"
     }
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!docs/**",
+      "!openspec/**",
+      "!node_modules/**",
+      "!dist/**",
+      "!coverage/**",
+      "!.schnee/**"
+    ]
   }
 }

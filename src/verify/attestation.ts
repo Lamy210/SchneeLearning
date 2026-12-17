@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, availableParallelism, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import { canonicalJson, sha256 } from "../shared/hash.js";
 import { newId } from "../shared/ids.js";
 
@@ -67,7 +68,12 @@ export function computeSubject(cwd: string): AttestationSubject {
   };
   if (dirty) {
     const diff = git(cwd, ["diff", "HEAD"]);
-    subject.worktreeDiffDigest = sha256(`${diff}\n${status}`);
+    const untracked = git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    const files = untracked.split("\0").filter(Boolean).sort();
+    const untrackedDigest = files
+      .map((file) => `${file}:${sha256(readFileSync(join(cwd, file)))}`)
+      .join("\n");
+    subject.worktreeDiffDigest = sha256(`${diff}\n${status}\n${untrackedDigest}`);
   }
   return subject;
 }
@@ -115,8 +121,11 @@ export function runChecks(cwd: string, names: string[]): CheckResult[] {
 }
 
 export function createAttestation(cwd: string, checkNames: string[]): VerificationAttestation {
-  const subject = computeSubject(cwd);
+  const before = computeSubject(cwd);
   const checks = runChecks(cwd, checkNames);
+  const after = computeSubject(cwd);
+  const stable = compareSubjects(before, after).length === 0;
+  const subject = stable ? before : after;
   const bun = bunVersion();
   const environment: VerificationAttestation["environment"] = {
     os: platform(),
@@ -133,9 +142,10 @@ export function createAttestation(cwd: string, checkNames: string[]): Verificati
     environment,
     toolVersions: toolVersions(cwd),
     checks,
-    result: checks.every((check) => check.exitCode === 0)
-      ? ("passed" as const)
-      : ("failed" as const),
+    result:
+      checks.length > 0 && stable && checks.every((check) => check.exitCode === 0)
+        ? ("passed" as const)
+        : ("failed" as const),
   };
   return { ...base, contentHash: sha256(canonicalJson(base)) };
 }
@@ -149,8 +159,44 @@ export function writeAttestation(path: string, attestation: VerificationAttestat
   writeFileSync(path, `${JSON.stringify(attestation, null, 2)}\n`);
 }
 
+const subjectSchema = z.object({
+  commit: z.string().min(1),
+  treeHash: z.string().min(1),
+  dirty: z.boolean(),
+  worktreeDiffDigest: z.string().optional(),
+  configDigest: z.string(),
+});
+
+const attestationSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: z.string().min(1),
+  subject: subjectSchema,
+  createdAt: z.string(),
+  environment: z.object({
+    os: z.string(),
+    arch: z.string(),
+    node: z.string(),
+    bun: z.string().optional(),
+    packageManager: z.string(),
+  }),
+  toolVersions: z.record(z.string(), z.string()),
+  checks: z.array(
+    z.object({
+      name: z.string(),
+      command: z.string(),
+      exitCode: z.number().int(),
+      durationMs: z.number().int().nonnegative(),
+      outputDigest: z.string(),
+    }),
+  ),
+  result: z.enum(["passed", "failed"]),
+  contentHash: z.string(),
+});
+
 export function readAttestation(path: string): VerificationAttestation {
-  return JSON.parse(readFileSync(path, "utf8")) as VerificationAttestation;
+  return attestationSchema.parse(
+    JSON.parse(readFileSync(path, "utf8")),
+  ) as unknown as VerificationAttestation;
 }
 
 export function compareSubjects(
@@ -178,6 +224,14 @@ export function checkAttestation(
   attestation: VerificationAttestation,
 ): AttestationCheck {
   const mismatches = compareSubjects(attestation.subject, computeSubject(cwd));
+  const { contentHash: storedHash, ...base } = attestation;
+  if (sha256(canonicalJson(base)) !== storedHash) mismatches.push("contentHash");
+  if (attestation.result !== "passed") mismatches.push("result");
+  const expected =
+    attestation.checks.length > 0 && attestation.checks.every((check) => check.exitCode === 0)
+      ? "passed"
+      : "failed";
+  if (attestation.result !== expected) mismatches.push("result-consistency");
   const parallelism = availableParallelism();
   if (parallelism < 1) mismatches.push("parallelism");
   return { ok: mismatches.length === 0, mismatches };

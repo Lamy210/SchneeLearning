@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
@@ -52,5 +55,25 @@ describe("event store", () => {
     appendEvent(db, input);
     appendEvent(db, { ...input, sessionId: "ses-2" });
     expect(countEvents(db)).toBe(2);
+  });
+});
+
+describe("concurrent event store", () => {
+  it("serializes duplicate appends across two connections", () => {
+    const dir = mkdtempSync(join(tmpdir(), "schnee-events-"));
+    const path = join(dir, "test.db");
+    const first = openDatabase(path);
+    migrate(first);
+    const second = openDatabase(path);
+    try {
+      const a = appendEvent(first, input);
+      const b = appendEvent(second, input);
+      expect([a.status, b.status].sort()).toEqual(["duplicate", "inserted"]);
+      expect(countEvents(first)).toBe(1);
+    } finally {
+      first.close();
+      second.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

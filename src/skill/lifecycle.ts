@@ -1,6 +1,6 @@
 import type { ApprovalBinding, SkillStatus, SkillVersionRecord } from "./record.js";
 
-export type ActorType = "system" | "agent" | "human" | "security";
+export type ActorType = "system" | "agent" | "human" | "security" | "policy";
 
 export interface TransitionContext {
   actor: { type: ActorType; id: string };
@@ -9,6 +9,29 @@ export interface TransitionContext {
   approval?: ApprovalBinding;
   replacementId?: string;
   replacementStatus?: SkillStatus;
+}
+
+export interface SkillStore {
+  get(id: string): SkillVersionRecord | undefined;
+  save(record: SkillVersionRecord, expectedStatusVersion: number): boolean;
+}
+
+/** In-memory store with compare-and-swap on statusVersion. */
+export class MemorySkillStore implements SkillStore {
+  private readonly records = new Map<string, SkillVersionRecord>();
+
+  get(id: string): SkillVersionRecord | undefined {
+    const record = this.records.get(id);
+    return record ? structuredClone(record) : undefined;
+  }
+
+  save(record: SkillVersionRecord, expectedStatusVersion: number): boolean {
+    const current = this.records.get(record.id);
+    const actual = current?.statusVersion ?? 0;
+    if (actual !== expectedStatusVersion) return false;
+    this.records.set(record.id, structuredClone(record));
+    return true;
+  }
 }
 
 export type TransitionResult =
@@ -26,7 +49,7 @@ const ALLOWED: Readonly<Record<SkillStatus, readonly SkillStatus[]>> = {
   pending_review: ["pending_approval", "candidate"],
   pending_approval: ["active", "rejected"],
   active: ["quarantined", "superseded", "deprecated", "revoked"],
-  quarantined: ["active", "revoked"],
+  quarantined: ["candidate", "active", "revoked"],
   superseded: ["archived"],
   deprecated: ["revoked", "quarantined", "archived"],
   revoked: ["archived"],
@@ -37,6 +60,18 @@ const ALLOWED: Readonly<Record<SkillStatus, readonly SkillStatus[]>> = {
 export function isAllowedTransition(from: SkillStatus, to: SkillStatus): boolean {
   return (ALLOWED[from] ?? []).includes(to);
 }
+
+const ACTOR_RULES: Partial<Record<string, readonly ActorType[]>> = {
+  "pending_review->pending_approval": ["human", "agent"],
+  "pending_approval->active": ["human", "agent", "policy"],
+  "active->quarantined": ["system", "security", "human"],
+  "active->revoked": ["system", "security", "human"],
+  "active->superseded": ["system", "human"],
+  "active->deprecated": ["human"],
+  "quarantined->active": ["human"],
+  "quarantined->revoked": ["system", "security", "human"],
+  "deprecated->revoked": ["system", "security", "human"],
+};
 
 function validateApproval(
   record: SkillVersionRecord,
@@ -52,8 +87,16 @@ function validateApproval(
   if (approval.approvalEpoch !== record.approvalEpoch) {
     return { ok: false, code: "approval", reason: "approval is bound to a different epoch" };
   }
-  if (approval.expiresAt <= now) {
-    return { ok: false, code: "approval", reason: "approval has expired" };
+  const expiresAt = Date.parse(approval.expiresAt);
+  const nowMs = Date.parse(now);
+  if (Number.isNaN(expiresAt) || Number.isNaN(nowMs) || expiresAt <= nowMs) {
+    return { ok: false, code: "approval", reason: "approval has expired or is invalid" };
+  }
+  if (approval.subjectId !== record.id || approval.subjectVersion !== record.version) {
+    return { ok: false, code: "approval", reason: "approval is bound to another subject" };
+  }
+  if (approval.contentHash !== record.contentHash || approval.risk !== record.risk) {
+    return { ok: false, code: "approval", reason: "approval does not match content or risk" };
   }
   if (approval.approverPrincipalId === record.generatedByPrincipalId) {
     return { ok: false, code: "separation", reason: "generator cannot approve" };
@@ -62,7 +105,10 @@ function validateApproval(
     if (!approval.humanProofId) {
       return { ok: false, code: "approval", reason: "R2 requires a human approval proof" };
     }
-    if (record.lastReviewerId && record.lastReviewerId === approval.approverPrincipalId) {
+    if (!record.lastReviewerId) {
+      return { ok: false, code: "separation", reason: "R2 requires a recorded reviewer" };
+    }
+    if (record.lastReviewerId === approval.approverPrincipalId) {
       return { ok: false, code: "separation", reason: "R2 reviewer and approver must differ" };
     }
   }
@@ -89,6 +135,20 @@ export function transition(
   if (!isAllowedTransition(record.status, to)) {
     return { ok: false, code: "illegal", reason: `${record.status} -> ${to} is not allowed` };
   }
+  const requiredActors = ACTOR_RULES[`${record.status}->${to}`];
+  if (requiredActors && !requiredActors.includes(ctx.actor.type)) {
+    return {
+      ok: false,
+      code: "separation",
+      reason: `actor ${ctx.actor.type} may not perform ${record.status}->${to}`,
+    };
+  }
+  if (to === "active" && ctx.approval && ctx.approval.approverPrincipalId !== ctx.actor.id) {
+    return { ok: false, code: "separation", reason: "actor must be the recorded approver" };
+  }
+  if (to === "active" && record.risk === "R2" && ctx.actor.type !== "human") {
+    return { ok: false, code: "separation", reason: "R2 activation requires a human actor" };
+  }
 
   if (to === "active") {
     const invalid = validateApproval(record, ctx.approval, now);
@@ -113,6 +173,9 @@ export function transition(
 
   const next: SkillVersionRecord = {
     ...record,
+    ...(record.status === "pending_review" && to === "pending_approval"
+      ? { lastReviewerId: ctx.actor.id }
+      : {}),
     status: to,
     statusVersion: record.statusVersion + 1,
     history: [
@@ -148,7 +211,8 @@ export function replaceActive(
   previous: SkillVersionRecord,
   next: SkillVersionRecord,
   ctx: TransitionContext,
-  expectedPreviousVersion: number = previous.statusVersion,
+  expectedPreviousVersion: number,
+  expectedNextVersion: number,
 ): { ok: true; result: ReplacementResult } | Extract<TransitionResult, { ok: false }> {
   if (previous.lineageId !== next.lineageId) {
     return { ok: false, code: "dependency", reason: "replacement must share the lineage" };
@@ -156,7 +220,7 @@ export function replaceActive(
   if (next.status !== "pending_approval") {
     return { ok: false, code: "illegal", reason: "replacement must be pending_approval" };
   }
-  const activated = transition(next, "active", ctx);
+  const activated = transition(next, "active", ctx, expectedNextVersion);
   if (!activated.ok) return activated;
   const superseded = transition(
     previous,

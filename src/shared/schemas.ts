@@ -197,41 +197,60 @@ export const learningCandidateSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
-export const approvalRecordSchema = z.object({
-  schemaVersion: z.literal(1),
-  id: prefixedId("ap"),
-  subject: z.object({
-    type: z.enum(["knowledge", "skill", "policy", "scope-grant"]),
-    id: z.string().min(1),
-    version: z.number().int().positive(),
-    contentHash: z.string().regex(/^[a-f0-9]{64}$/),
-    manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  }),
-  approvalEpoch: z.number().int().nonnegative(),
-  decision: z.enum(["approved", "rejected"]),
-  risk: riskSchema,
-  approver: z.object({
-    type: z.enum(["human", "agent", "policy"]),
-    id: z.string().min(1),
-    principalId: z.string().min(1),
-    role: z.string().min(1),
-    requestedRole: z.string().min(1),
-  }),
-  rationale: z.string().min(1),
-  evidence: z.array(z.string()).default([]),
-  createdAt: z.iso.datetime(),
-  expiresAt: z.iso.datetime(),
-  chainPosition: z.number().int().nonnegative(),
-  scopeKey: z.string().min(1),
-  modelUsage: z.record(z.string(), z.unknown()).optional(),
-  prevHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .nullable(),
-  hash: z.string().regex(/^[a-f0-9]{64}$/),
-  signature: z.string().optional(),
-  humanProofRef: prefixedId("hap").optional(),
-});
+export const approvalRecordSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    id: prefixedId("ap"),
+    subject: z.object({
+      type: z.enum(["knowledge", "skill", "policy", "scope-grant"]),
+      id: z.string().min(1),
+      version: z.number().int().positive(),
+      contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+      manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
+    approvalEpoch: z.number().int().nonnegative(),
+    decision: z.enum(["approved", "rejected"]),
+    risk: riskSchema,
+    approver: z.object({
+      type: z.enum(["human", "agent", "policy"]),
+      id: z.string().min(1),
+      principalId: z.string().min(1),
+      role: z.string().min(1),
+      requestedRole: z.string().min(1),
+    }),
+    rationale: z.string().min(1),
+    evidence: z.array(z.string()).default([]),
+    createdAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+    chainPosition: z.number().int().nonnegative(),
+    scopeKey: z.string().min(1),
+    modelUsage: z.record(z.string(), z.unknown()).optional(),
+    prevHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    hash: z.string().regex(/^[a-f0-9]{64}$/),
+    signature: z.string().optional(),
+    humanProofRef: prefixedId("hap").optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.risk !== "R2") return;
+    if (!value.humanProofRef) {
+      ctx.addIssue({
+        code: "custom",
+        message: "R2 requires humanProofRef",
+        path: ["humanProofRef"],
+      });
+    }
+    if (value.approver.type !== "human") {
+      ctx.addIssue({
+        code: "custom",
+        message: "R2 approver must be human",
+        path: ["approver", "type"],
+      });
+    }
+  });
 
 export type KnowledgeRecord = z.infer<typeof knowledgeRecordSchema>;
 export type LearningCandidate = z.infer<typeof learningCandidateSchema>;

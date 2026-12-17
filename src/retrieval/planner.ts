@@ -13,6 +13,11 @@ export interface QueryPlan {
 }
 
 const ERROR_CODE = /^(?:[A-Z][A-Z0-9]*[_-]?\d{2,}|TS\d+|SQLITE_[A-Z_]+|E[A-Z]{2,})$/;
+
+/** Tokens with structure (digits, separators, camel case, all caps) are worth exact matching. */
+export function isExactTerm(token: string): boolean {
+  return /[_\d/]/.test(token) || /[a-z][A-Z]/.test(token) || /^[A-Z]{2,}$/.test(token);
+}
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PATH = /^(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+$/;
 
@@ -36,7 +41,7 @@ export function planQuery(raw: string): QueryPlan {
   const tokens = tokenizeWords(raw);
   const exactTerms = new Set<string>();
   for (const token of tokens) {
-    if (ERROR_CODE.test(token) || IDENTIFIER.test(token) || token.includes("/")) {
+    if (isExactTerm(token) || ERROR_CODE.test(token) || token.includes("/")) {
       exactTerms.add(token);
       exactTerms.add(token.toLowerCase());
     }

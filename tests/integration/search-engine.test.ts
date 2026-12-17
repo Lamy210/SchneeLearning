@@ -60,22 +60,22 @@ describe("search engine", () => {
   });
 
   it("finds English knowledge", () => {
-    const result = engine.search("cache key");
+    const result = engine.search("cache key", { scopeKey: "org-a__repo-a" });
     expect(result.hits.map((hit) => hit.documentId)).toContain("en");
   });
 
   it("finds identifiers", () => {
-    const result = engine.search("getUserId");
+    const result = engine.search("getUserId", { scopeKey: "org-a__repo-a" });
     expect(result.hits.map((hit) => hit.documentId)).toContain("ident");
   });
 
   it("ranks error codes exactly", () => {
-    const result = engine.search("TS2345");
+    const result = engine.search("TS2345", { scopeKey: "org-a__repo-a" });
     expect(result.hits[0]?.documentId).toBe("ident");
   });
 
   it("handles mixed Japanese/English queries", () => {
-    const result = engine.search("キャッシュ cache");
+    const result = engine.search("キャッシュ cache", { scopeKey: "org-a__repo-a" });
     const ids = result.hits.map((hit) => hit.documentId);
     expect(ids).toContain("ja");
     expect(ids).toContain("en");
@@ -97,25 +97,29 @@ describe("search engine", () => {
   });
 
   it("is deterministic", () => {
-    const first = engine.search("キャッシュ").hits.map((hit) => hit.documentId);
-    const second = engine.search("キャッシュ").hits.map((hit) => hit.documentId);
+    const first = engine
+      .search("キャッシュ", { scopeKey: "org-a__repo-a" })
+      .hits.map((hit) => hit.documentId);
+    const second = engine
+      .search("キャッシュ", { scopeKey: "org-a__repo-a" })
+      .hits.map((hit) => hit.documentId);
     expect(second).toEqual(first);
   });
 
   it("returns noAnswer for unrelated queries", () => {
-    const result = engine.search("zzzq wobble");
+    const result = engine.search("zzzq wobble", { scopeKey: "org-a__repo-a" });
     expect(result.noAnswer).toBe(true);
     expect(result.hits).toEqual([]);
   });
 
   it("reports match evidence and arm degradation", () => {
-    const result = engine.search("cache key");
+    const result = engine.search("cache key", { scopeKey: "org-a__repo-a" });
     expect(result.hits[0]?.arms.length).toBeGreaterThan(0);
     expect(Array.isArray(result.plan.degraded)).toBe(true);
   });
 
   it("truncates to the token budget", () => {
-    const result = engine.search("cache key", { budgetTokens: 10 });
+    const result = engine.search("cache key", { scopeKey: "org-a__repo-a", budgetTokens: 10 });
     expect(result.truncated).toBe(true);
     expect(result.hits.length).toBeLessThan(3);
   });

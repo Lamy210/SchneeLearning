@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isAllowedTransition,
+  MemorySkillStore,
   replaceActive,
   type TransitionContext,
   transition,
@@ -43,6 +44,10 @@ function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord
 function approval(overrides: Partial<ApprovalBinding> = {}): ApprovalBinding {
   return {
     approvalId: "ap_1",
+    subjectId: "sk_1",
+    subjectVersion: 1,
+    contentHash: "c".repeat(64),
+    risk: "R1",
     manifestDigest: MANIFEST,
     approvalEpoch: 3,
     expiresAt: "2099-01-01T00:00:00.000Z",
@@ -112,13 +117,13 @@ describe("skill lifecycle", () => {
   it("requires a human proof for R2 and separates reviewer/approver", () => {
     const noProof = transition(record({ risk: "R2" }), "active", {
       ...ctx,
-      approval: approval(),
+      approval: approval({ risk: "R2" }),
     });
     expect(noProof.ok).toBe(false);
 
     const samePerson = transition(record({ risk: "R2", lastReviewerId: "user-1" }), "active", {
       ...ctx,
-      approval: approval({ humanProofId: "hap_1" }),
+      approval: approval({ risk: "R2", humanProofId: "hap_1" }),
     });
     expect(samePerson.ok).toBe(false);
     if (samePerson.ok) return;
@@ -126,7 +131,7 @@ describe("skill lifecycle", () => {
 
     const okProof = transition(record({ risk: "R2", lastReviewerId: "reviewer-2" }), "active", {
       ...ctx,
-      approval: approval({ humanProofId: "hap_1" }),
+      approval: approval({ risk: "R2", humanProofId: "hap_1" }),
     });
     expect(okProof.ok).toBe(true);
   });
@@ -155,7 +160,13 @@ describe("skill lifecycle", () => {
   it("replaces an active skill atomically", () => {
     const previous = record({ id: "sk_old", status: "active", statusVersion: 5 });
     const next = record({ id: "sk_new", version: 2 });
-    const result = replaceActive(previous, next, { ...ctx, approval: approval() });
+    const result = replaceActive(
+      previous,
+      next,
+      { ...ctx, approval: approval({ subjectId: "sk_new", subjectVersion: 2 }) },
+      previous.statusVersion,
+      next.statusVersion,
+    );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.result.previous.status).toBe("superseded");
@@ -165,21 +176,49 @@ describe("skill lifecycle", () => {
   it("rejects replacement across lineages", () => {
     const previous = record({ id: "sk_old", status: "active" });
     const next = record({ id: "sk_new", lineageId: "lin_2" });
-    const result = replaceActive(previous, next, { ...ctx, approval: approval() });
+    const result = replaceActive(
+      previous,
+      next,
+      { ...ctx, approval: approval({ subjectId: "sk_new", subjectVersion: 2 }) },
+      previous.statusVersion,
+      next.statusVersion,
+    );
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("skill store", () => {
+  it("rejects the losing writer with compare-and-swap", () => {
+    const store = new MemorySkillStore();
+    const initial = record({ status: "pending_approval", statusVersion: 1 });
+    expect(store.save(initial, 0)).toBe(true);
+    const snapshotA = store.get("sk_1");
+    const snapshotB = store.get("sk_1");
+    if (!snapshotA || !snapshotB) throw new Error("expected records");
+    const a = transition(snapshotA, "active", { ...ctx, approval: approval() });
+    const b = transition(snapshotB, "active", { ...ctx, approval: approval() });
+    if (!a.ok || !b.ok) throw new Error("expected transitions");
+    expect(store.save(a.record, snapshotA.statusVersion)).toBe(true);
+    expect(store.save(b.record, snapshotB.statusVersion)).toBe(false);
   });
 });
 
 describe("skill manifest", () => {
   it("is deterministic and independent of file order", () => {
-    const a = computeArtifactDigest([
-      { path: "SKILL.md", sha256: "a", mode: 420 },
-      { path: "scripts/run.ts", sha256: "b", mode: 420 },
-    ]);
-    const b = computeArtifactDigest([
-      { path: "scripts/run.ts", sha256: "b", mode: 420 },
-      { path: "SKILL.md", sha256: "a", mode: 420 },
-    ]);
+    const a = computeArtifactDigest(
+      [
+        { path: "SKILL.md", sha256: "a", mode: 420 },
+        { path: "scripts/run.ts", sha256: "b", mode: 420 },
+      ],
+      "lin_1",
+    );
+    const b = computeArtifactDigest(
+      [
+        { path: "scripts/run.ts", sha256: "b", mode: 420 },
+        { path: "SKILL.md", sha256: "a", mode: 420 },
+      ],
+      "lin_1",
+    );
     expect(a).toBe(b);
   });
 
@@ -195,8 +234,11 @@ describe("skill manifest", () => {
       conflictsWith: [],
       revocationRefs: [],
     };
-    const one = computeManifestDigest("art", base);
-    expect(computeManifestDigest("art", { ...base, capabilities: ["run-scripts"] })).not.toBe(one);
-    expect(computeManifestDigest("art", { ...base, risk: "R2" })).not.toBe(one);
+    const one = computeManifestDigest("art", base, "lin_1");
+    expect(
+      computeManifestDigest("art", { ...base, capabilities: ["run-scripts"] }, "lin_1"),
+    ).not.toBe(one);
+    expect(computeManifestDigest("art", { ...base, risk: "R2" }, "lin_1")).not.toBe(one);
+    expect(computeManifestDigest("art", base, "lin_2")).not.toBe(one);
   });
 });

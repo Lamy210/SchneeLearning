@@ -44,6 +44,7 @@ export interface SearchHit {
   fusedScore: number;
   arms: { arm: string; rank: number }[];
   snippet: string;
+  validity: { status: "active"; checkedAt: string };
 }
 
 export interface SearchResponse {
@@ -55,12 +56,24 @@ export interface SearchResponse {
 }
 
 export interface SearchOptions {
-  scopeKey?: string;
+  /** Resolved from the Principal's grants by the caller; never optional. */
+  scopeKey: string;
   limit?: number;
   budgetTokens?: number;
 }
 
 const FEATURE_MIN_SIMILARITY = 0.08;
+
+function normalizeExpiry(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) throw new Error(`invalid expiresAt: ${value}`);
+  return new Date(ms).toISOString();
+}
+
+function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export class SearchEngine {
   constructor(
@@ -86,7 +99,7 @@ export class SearchEngine {
         input.scopeKey,
         status,
         status === "revoked" ? 1 : 0,
-        input.expiresAt ?? null,
+        normalizeExpiry(input.expiresAt),
         contentHash(input),
         input.title,
         detectLanguage(body),
@@ -160,17 +173,13 @@ export class SearchEngine {
   }
 
   private visibleClause(options: SearchOptions, now: string): { sql: string; params: string[] } {
-    const params = [now];
-    let sql =
-      "m.status = 'active' AND m.revoked = 0 AND (m.expires_at IS NULL OR m.expires_at > ?)";
-    if (options.scopeKey) {
-      sql += " AND m.scope_key = ?";
-      params.push(options.scopeKey);
-    }
-    return { sql, params };
+    return {
+      sql: "m.status = 'active' AND m.revoked = 0 AND (m.expires_at IS NULL OR m.expires_at > ?) AND m.scope_key = ?",
+      params: [now, options.scopeKey],
+    };
   }
 
-  search(raw: string, options: SearchOptions = {}): SearchResponse {
+  search(raw: string, options: SearchOptions): SearchResponse {
     const plan = planQuery(raw);
     const degraded: string[] = [];
     const arms: RankedList[] = [];
@@ -190,14 +199,14 @@ export class SearchEngine {
       };
     }
 
-    const exactTerms = [...new Set([...plan.exactTerms, ...plan.tokens])];
+    const exactTerms = [...new Set(plan.exactTerms)];
     if (exactTerms.length > 0) {
       try {
         const placeholders = exactTerms.map(() => "?").join(",");
         const rows = this.db
           .prepare(
             `SELECT DISTINCT e.id FROM doc_exact e JOIN doc_meta m ON m.id = e.id
-             WHERE ${visible.sql} AND e.value IN (${placeholders}) LIMIT ?`,
+             WHERE ${visible.sql} AND e.value IN (${placeholders}) ORDER BY e.id LIMIT ?`,
           )
           .all(...visible.params, ...exactTerms, candidates) as { id: string }[];
         const ids = rows.map((row) => row.id);
@@ -212,11 +221,14 @@ export class SearchEngine {
     const bm25Tokens = [...new Set([...analyze(raw), ...segmentJapanese(raw)])];
     if (bm25Tokens.length > 0) {
       try {
-        const match = bm25Tokens.map(escapeFtsToken).join(" OR ");
+        const match = [
+          ...bm25Tokens.map(escapeFtsToken),
+          ...plan.quoted.map((phrase) => escapeFtsToken(phrase)),
+        ].join(" OR ");
         const rows = this.db
           .prepare(
             `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
-             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25) LIMIT ?`,
+             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25), doc_bm25.id LIMIT ?`,
           )
           .all(...visible.params, match, candidates) as { id: string }[];
         arms.push({ arm: "bm25", ids: rows.map((row) => row.id) });
@@ -225,13 +237,14 @@ export class SearchEngine {
       }
     }
 
-    const normalizedQuery = normalizeForMatching(raw);
+    const normalizedQuery = normalizeForMatching(plan.quoted[0] ?? raw);
     if ([...normalizedQuery].length >= 3) {
       try {
         const rows = this.db
           .prepare(
             `SELECT doc_trigram.id AS id FROM doc_trigram JOIN doc_meta m ON m.id = doc_trigram.id
-             WHERE ${visible.sql} AND doc_trigram MATCH ? LIMIT ?`,
+             WHERE ${visible.sql} AND doc_trigram MATCH ?
+             ORDER BY bm25(doc_trigram), doc_trigram.id LIMIT ?`,
           )
           .all(...visible.params, escapeFtsToken(normalizedQuery), candidates) as { id: string }[];
         arms.push({ arm: "trigram", ids: rows.map((row) => row.id) });
@@ -256,7 +269,7 @@ export class SearchEngine {
         const scored = rows
           .map((row) => ({ id: row.id, similarity: cosine(query, fromBlob(row.vector)) }))
           .filter((row) => row.similarity >= FEATURE_MIN_SIMILARITY)
-          .sort((a, b) => b.similarity - a.similarity || a.id.localeCompare(b.id))
+          .sort((a, b) => b.similarity - a.similarity || compareIds(a.id, b.id))
           .slice(0, candidates);
         arms.push({ arm: "feature", ids: scored.map((row) => row.id) });
       } catch {
@@ -270,11 +283,14 @@ export class SearchEngine {
     for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
     const ordered = [...fused.entries()]
       .sort(([idA, scoreA], [idB, scoreB]) => {
+        const tierA = exactRank.has(idA) ? 0 : 1;
+        const tierB = exactRank.has(idB) ? 0 : 1;
+        if (tierA !== tierB) return tierA - tierB;
         if (scoreB !== scoreA) return scoreB - scoreA;
         const rankA = exactRank.get(idA) ?? Number.POSITIVE_INFINITY;
         const rankB = exactRank.get(idB) ?? Number.POSITIVE_INFINITY;
         if (rankA !== rankB) return rankA - rankB;
-        return idA.localeCompare(idB);
+        return compareIds(idA, idB);
       })
       .slice(0, limit);
 
@@ -287,15 +303,21 @@ export class SearchEngine {
       });
     }
 
+    const hasEvidence = exactRank.size > 0 || arms.some((list) => list.ids.length > 0);
+    const checkedAt = new Date().toISOString();
     const budget = options.budgetTokens ?? 2000;
     let used = 0;
     let truncated = false;
     const hits: SearchHit[] = [];
-    for (const [index, [documentId, fusedScore]] of ordered.entries()) {
-      const meta = this.db.prepare("SELECT title FROM doc_meta WHERE id = ?").get(documentId) as
+    const validityStatement = this.db.prepare(
+      `SELECT title FROM doc_meta m WHERE m.id = ? AND ${visible.sql}`,
+    );
+    for (const [documentId, fusedScore] of ordered) {
+      const meta = validityStatement.get(documentId, ...visible.params) as
         | { title: string }
         | undefined;
-      const snippet = meta?.title ?? "";
+      if (!meta) continue; // revoked or out of scope since the arms ran
+      const snippet = meta.title;
       const cost = Math.ceil(snippet.length / 4) + 8;
       if (used + cost > budget) {
         truncated = true;
@@ -304,10 +326,11 @@ export class SearchEngine {
       used += cost;
       hits.push({
         documentId,
-        rank: index + 1,
+        rank: hits.length + 1,
         fusedScore,
         arms: armRanks.get(documentId) ?? [],
         snippet,
+        validity: { status: "active", checkedAt },
       });
     }
 
@@ -320,7 +343,7 @@ export class SearchEngine {
         degraded,
       },
       hits,
-      noAnswer: hits.length === 0,
+      noAnswer: !hasEvidence,
       truncated,
     };
   }

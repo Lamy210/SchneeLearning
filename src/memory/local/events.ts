@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { canonicalEventKey } from "../../shared/event-key.js";
 import { newId } from "../../shared/ids.js";
 import type { RedactionReport } from "../../shared/schemas.js";
+import { withTransaction } from "./db.js";
+import { type EnqueueJobInput, enqueueJob } from "./jobs.js";
 
 export interface AppendEventInput {
   type: string;
@@ -93,22 +95,35 @@ export function appendEvent(db: DatabaseSync, input: AppendEventInput): AppendRe
 
   const id = newId("ev");
   const recordedAt = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO events (id, event_key, type, session_id, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    id,
-    eventKey,
-    input.type,
-    input.sessionId ?? null,
-    input.scopeKey,
-    input.trust,
-    input.occurredAt,
-    recordedAt,
-    input.contentHash,
-    JSON.stringify(input.payload),
-    JSON.stringify(input.redaction),
-  );
+  const result = db
+    .prepare(
+      `INSERT INTO events (id, event_key, type, session_id, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(event_key) DO NOTHING`,
+    )
+    .run(
+      id,
+      eventKey,
+      input.type,
+      input.sessionId ?? null,
+      input.scopeKey,
+      input.trust,
+      input.occurredAt,
+      recordedAt,
+      input.contentHash,
+      JSON.stringify(input.payload),
+      JSON.stringify(input.redaction),
+    );
+  if (Number(result.changes) === 0) {
+    const row = db.prepare("SELECT * FROM events WHERE event_key = ?").get(eventKey) as unknown as
+      | EventRow
+      | undefined;
+    if (!row) throw new Error("event missing after conflict");
+    return {
+      status: row.content_hash === input.contentHash ? "duplicate" : "conflict",
+      event: toEvent(row),
+    };
+  }
 
   return {
     status: "inserted",
@@ -126,6 +141,19 @@ export function appendEvent(db: DatabaseSync, input: AppendEventInput): AppendRe
       redaction: input.redaction,
     },
   };
+}
+
+/** Event write and its derived job in one transaction (Outbox). */
+export function appendEventWithJob(
+  db: DatabaseSync,
+  event: AppendEventInput,
+  job: EnqueueJobInput,
+): { event: AppendResult; job: { id: string; created: boolean } } {
+  return withTransaction(db, () => {
+    const appended = appendEvent(db, event);
+    const enqueued = enqueueJob(db, job);
+    return { event: appended, job: enqueued };
+  });
 }
 
 export function countEvents(db: DatabaseSync): number {

@@ -79,3 +79,25 @@ describe("job queue", () => {
     expect(leaseJob(db, "worker-a", { now: new Date(Date.now() + 120_000) })).toBeDefined();
   });
 });
+
+describe("job recovery", () => {
+  it("dead-letters jobs that exhaust attempts through lease recovery", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {}, maxAttempts: 1 });
+    const job = leaseJob(db, "worker-a");
+    if (!job) throw new Error("expected a lease");
+    const future = new Date(Date.now() + 120_000);
+    expect(recoverExpiredJobs(db, future)).toBe(0);
+    const row = db.prepare("SELECT state FROM jobs WHERE id = ?").get(job.id) as { state: string };
+    expect(row.state).toBe("dead_letter");
+  });
+
+  it("rejects a stale failure after a new lease", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {}, maxAttempts: 5 });
+    const first = leaseJob(db, "worker-a");
+    if (!first) throw new Error("expected a lease");
+    recoverExpiredJobs(db, new Date(Date.now() + 120_000));
+    const second = leaseJob(db, "worker-b");
+    expect(second).toBeDefined();
+    expect(failJob(db, first, "late")).toBe("stale");
+  });
+});

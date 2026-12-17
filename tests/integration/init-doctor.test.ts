@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,5 +37,23 @@ describe("init", () => {
     const blocking = report.checks.filter((check) => check.blocking);
     expect(blocking.every((check) => check.ok)).toBe(true);
     expect(report.ok).toBe(true);
+  });
+});
+
+describe("permissions and broken state", () => {
+  it("restricts the local directory and database", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-init-"));
+    const result = runInit({ cwd: dir });
+    expect(statSync(join(dir, ".schnee")).mode & 0o777).toBe(0o700);
+    expect(statSync(result.databasePath).mode & 0o777).toBe(0o600);
+  });
+
+  it("reports a broken database instead of crashing", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-init-"));
+    mkdirSync(join(dir, ".schnee", "local"), { recursive: true });
+    writeFileSync(join(dir, ".schnee", "local", "schnee.db"), "not a database");
+    const report = runDoctor({ cwd: dir });
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((check) => check.name === "database")?.ok).toBe(false);
   });
 });

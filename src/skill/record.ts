@@ -26,7 +26,7 @@ export interface SkillHistoryEntry {
   to: SkillStatus;
   version: number;
   contentHash: string;
-  actor: { type: "system" | "agent" | "human" | "security"; id: string };
+  actor: { type: "system" | "agent" | "human" | "security" | "policy"; id: string };
   reason: string;
 }
 
@@ -57,18 +57,29 @@ export interface SkillVersionRecord {
 /** A recorded approval bound to a manifest digest and epoch. */
 export interface ApprovalBinding {
   approvalId: string;
+  subjectId: string;
+  subjectVersion: number;
+  contentHash: string;
   manifestDigest: string;
   approvalEpoch: number;
+  risk: "R0" | "R1" | "R2";
   expiresAt: string;
   approverPrincipalId: string;
   approverRole: string;
   humanProofId?: string;
 }
 
-/** Skill artifact identity: Merkle-like root over sorted (path, sha256, mode). */
-export function computeArtifactDigest(files: readonly SkillFile[]): string {
-  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
-  return sha256(sorted.map((file) => `${file.path}\0${file.sha256}\0${file.mode}`).join("\n"));
+function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Skill artifact identity: root over sorted (path, sha256, mode) plus the lineage. */
+export function computeArtifactDigest(files: readonly SkillFile[], lineageId: string): string {
+  const sorted = [...files].sort((a, b) => compareCodePoints(a.path, b.path));
+  const entries = sorted.map(
+    (file) => `${file.path.length}:${file.path}\0${file.sha256}\0${file.mode}`,
+  );
+  return sha256(`${lineageId}\n${entries.join("\n")}`);
 }
 
 export interface ManifestGovernance {
@@ -91,12 +102,12 @@ export interface ManifestGovernance {
 export function computeManifestDigest(
   artifactDigest: string,
   governance: ManifestGovernance,
-  lineageId?: string,
+  lineageId: string,
 ): string {
   return sha256(
     canonicalJson({
       artifactDigest,
-      ...(lineageId ? { lineageId } : {}),
+      lineageId,
       governance: {
         scopeKey: governance.scopeKey,
         classification: governance.classification,
@@ -107,7 +118,11 @@ export function computeManifestDigest(
         requires: [...governance.requires].sort(),
         conflictsWith: [...governance.conflictsWith].sort(),
         ...(governance.sandboxProfile ? { sandboxProfile: governance.sandboxProfile } : {}),
-        revocationRefs: [...governance.revocationRefs].sort((a, b) => a.id.localeCompare(b.id)),
+        revocationRefs: [
+          ...new Map(
+            governance.revocationRefs.map((ref) => [`${ref.id}:${ref.hash}`, ref]),
+          ).values(),
+        ].sort((a, b) => compareCodePoints(`${a.id}:${a.hash}`, `${b.id}:${b.hash}`)),
       },
     }),
   );

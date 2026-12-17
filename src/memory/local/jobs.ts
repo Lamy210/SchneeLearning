@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { newId } from "../../shared/ids.js";
+import { withTransaction } from "./db.js";
 
 export interface EnqueueJobInput {
   type: string;
@@ -39,20 +40,31 @@ export function enqueueJob(
 
   const id = newId("jz");
   const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO jobs (id, type, idempotency_key, payload, state, priority, max_attempts, available_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
-  ).run(
-    id,
-    input.type,
-    input.idempotencyKey,
-    JSON.stringify(input.payload),
-    input.priority ?? 0,
-    input.maxAttempts ?? 5,
-    input.availableAt ?? now,
-    now,
-    now,
-  );
+  const result = db
+    .prepare(
+      `INSERT INTO jobs (id, type, idempotency_key, payload, state, priority, max_attempts, available_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+       ON CONFLICT(idempotency_key) DO NOTHING`,
+    )
+    .run(
+      id,
+      input.type,
+      input.idempotencyKey,
+      JSON.stringify(input.payload),
+      input.priority ?? 0,
+      input.maxAttempts ?? 5,
+      input.availableAt ?? now,
+      now,
+      now,
+    );
+  if (Number(result.changes) === 0) {
+    const row = db
+      .prepare("SELECT id FROM jobs WHERE idempotency_key = ?")
+      .get(input.idempotencyKey) as {
+      id: string;
+    };
+    return { id: row.id, created: false };
+  }
   return { id, created: true };
 }
 
@@ -65,19 +77,15 @@ export function leaseJob(
   const nowIso = now.toISOString();
   const expiresAt = new Date(now.getTime() + (options.leaseMs ?? 60_000)).toISOString();
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  return withTransaction(db, () => {
     const row = db
       .prepare(
         `SELECT * FROM jobs
-         WHERE state = 'pending' AND available_at <= ?
+         WHERE state = 'pending' AND attempts < max_attempts AND available_at <= ?
          ORDER BY priority DESC, available_at ASC, id ASC LIMIT 1`,
       )
       .get(nowIso) as JobRow | undefined;
-    if (!row) {
-      db.exec("COMMIT");
-      return undefined;
-    }
+    if (!row) return undefined;
     const token = row.lease_fencing_token + 1;
     const result = db
       .prepare(
@@ -86,7 +94,6 @@ export function leaseJob(
          WHERE id = ? AND state = 'pending' AND lease_fencing_token = ?`,
       )
       .run(owner, expiresAt, token, nowIso, row.id, row.lease_fencing_token);
-    db.exec("COMMIT");
     if (Number(result.changes) !== 1) return undefined;
     return {
       id: row.id,
@@ -95,10 +102,7 @@ export function leaseJob(
       attempts: row.attempts + 1,
       fencingToken: token,
     };
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
 }
 
 /** Extends the lease only for the current fencing token. */
@@ -137,33 +141,48 @@ export function failJob(
   options: { now?: Date; backoffMs?: number } = {},
 ): "pending" | "dead_letter" | "stale" {
   const now = options.now ?? new Date();
-  const row = db
-    .prepare(
-      "SELECT attempts, max_attempts FROM jobs WHERE id = ? AND lease_fencing_token = ? AND state IN ('leased','running')",
-    )
-    .get(job.id, job.fencingToken) as { attempts: number; max_attempts: number } | undefined;
-  if (!row) return "stale";
+  return withTransaction(db, () => {
+    const row = db
+      .prepare(
+        "SELECT attempts, max_attempts FROM jobs WHERE id = ? AND lease_fencing_token = ? AND state IN ('leased','running')",
+      )
+      .get(job.id, job.fencingToken) as { attempts: number; max_attempts: number } | undefined;
+    if (!row) return "stale" as const;
 
-  const exhausted = row.attempts >= row.max_attempts;
-  const nextState = exhausted ? "dead_letter" : "pending";
-  const availableAt = exhausted
-    ? now.toISOString()
-    : new Date(now.getTime() + (options.backoffMs ?? 1000) * 2 ** row.attempts).toISOString();
+    const exhausted = row.attempts >= row.max_attempts;
+    const nextState = exhausted ? "dead_letter" : "pending";
+    const backoff = Math.min(
+      (options.backoffMs ?? 1000) * 2 ** Math.min(row.attempts, 20),
+      86_400_000,
+    );
+    const availableAt = exhausted
+      ? now.toISOString()
+      : new Date(now.getTime() + backoff).toISOString();
 
-  db.prepare(
-    `UPDATE jobs SET state = ?, available_at = ?, lease_owner = NULL, lease_expires_at = NULL,
-     last_error = ?, updated_at = ? WHERE id = ? AND lease_fencing_token = ?`,
-  ).run(nextState, availableAt, error, now.toISOString(), job.id, job.fencingToken);
-  return nextState;
+    const result = db
+      .prepare(
+        `UPDATE jobs SET state = ?, available_at = ?, lease_owner = NULL, lease_expires_at = NULL,
+         last_error = ?, updated_at = ? WHERE id = ? AND lease_fencing_token = ? AND state IN ('leased','running')`,
+      )
+      .run(nextState, availableAt, error, now.toISOString(), job.id, job.fencingToken);
+    return Number(result.changes) === 1 ? nextState : ("stale" as const);
+  });
 }
 
 /** Returns expired leases to pending; the next lease gets a new fencing token. */
 export function recoverExpiredJobs(db: DatabaseSync, now: Date = new Date()): number {
-  const result = db
-    .prepare(
-      `UPDATE jobs SET state = 'pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
-       WHERE state IN ('leased','running') AND lease_expires_at < ?`,
-    )
-    .run(now.toISOString(), now.toISOString());
-  return Number(result.changes);
+  const nowIso = now.toISOString();
+  return withTransaction(db, () => {
+    db.prepare(
+      `UPDATE jobs SET state = 'dead_letter', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+       WHERE state IN ('leased','running') AND lease_expires_at < ? AND attempts >= max_attempts`,
+    ).run(nowIso, nowIso);
+    const result = db
+      .prepare(
+        `UPDATE jobs SET state = 'pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+         WHERE state IN ('leased','running') AND lease_expires_at < ?`,
+      )
+      .run(nowIso, nowIso);
+    return Number(result.changes);
+  });
 }

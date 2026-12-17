@@ -81,25 +81,42 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
+export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const value = fn();
+    db.exec("COMMIT");
+    return value;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // preserve the original error
+    }
+    throw error;
+  }
+}
+
 export function migrate(db: DatabaseSync): string[] {
   db.exec(
     "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
   );
   const applied: string[] = [];
   for (const migration of MIGRATIONS) {
-    const row = db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id);
-    if (row) continue;
-    db.exec("BEGIN IMMEDIATE");
+    if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) continue;
     try {
-      db.exec(migration.sql);
-      db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(
-        migration.id,
-        new Date().toISOString(),
-      );
-      db.exec("COMMIT");
-      applied.push(migration.id);
+      withTransaction(db, () => {
+        // another process may have applied it between our check and the transaction
+        if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) return;
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(
+          migration.id,
+          new Date().toISOString(),
+        );
+        applied.push(migration.id);
+      });
     } catch (error) {
-      db.exec("ROLLBACK");
+      if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) continue;
       throw error;
     }
   }

@@ -74,23 +74,37 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
 
   const databasePath = join(options.cwd, ".schnee", "local", "schnee.db");
   if (existsSync(databasePath)) {
-    const db = openDatabase(databasePath);
     try {
-      const integrity = integrityCheck(db);
+      const db = openDatabase(databasePath);
+      try {
+        const integrity = integrityCheck(db);
+        checks.push({
+          name: "database",
+          ok: integrity === "ok",
+          blocking: true,
+          detail: `${databasePath} (${schemaVersion(db) ?? "no migrations"})`,
+        });
+      } finally {
+        db.close();
+      }
+    } catch (error) {
       checks.push({
         name: "database",
-        ok: integrity === "ok",
+        ok: false,
         blocking: true,
-        detail: `${databasePath} (${schemaVersion(db) ?? "no migrations"})`,
+        detail: error instanceof Error ? error.message : String(error),
       });
+    }
+    const probe = openDatabase(":memory:");
+    try {
       checks.push({
         name: "fts5",
-        ok: hasFts5(db),
+        ok: hasFts5(probe),
         blocking: true,
         detail: "FTS5 trigram availability",
       });
     } finally {
-      db.close();
+      probe.close();
     }
   } else {
     checks.push({

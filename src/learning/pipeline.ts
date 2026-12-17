@@ -42,6 +42,8 @@ export interface CheckpointStore {
   get(episodeId: string, stage: number): StageCheckpoint | undefined;
   list(episodeId: string, stage: number): StageCheckpoint[];
   save(checkpoint: StageCheckpoint): void;
+  /** Explicitly adopt a previously comparison-only version. */
+  promote(episodeId: string, stage: number, stageVersion: string): boolean;
 }
 
 export class MemoryCheckpointStore implements CheckpointStore {
@@ -58,7 +60,22 @@ export class MemoryCheckpointStore implements CheckpointStore {
   }
 
   save(checkpoint: StageCheckpoint): void {
-    this.checkpoints.push(checkpoint);
+    const index = this.checkpoints.findIndex(
+      (existing) =>
+        existing.episodeId === checkpoint.episodeId &&
+        existing.stage === checkpoint.stage &&
+        existing.stageVersion === checkpoint.stageVersion,
+    );
+    if (index >= 0) this.checkpoints[index] = checkpoint;
+    else this.checkpoints.push(checkpoint);
+  }
+
+  promote(episodeId: string, stage: number, stageVersion: string): boolean {
+    const entries = this.list(episodeId, stage);
+    const target = entries.find((entry) => entry.stageVersion === stageVersion);
+    if (!target) return false;
+    for (const entry of entries) entry.comparisonOnly = entry.stageVersion !== stageVersion;
+    return true;
   }
 }
 
@@ -87,6 +104,8 @@ export async function runPipeline(options: {
   stages: readonly RunnableStage[];
   store: CheckpointStore;
   fromStage?: number;
+  /** Re-run stages from this number even when an adopted checkpoint exists. */
+  rerunFrom?: number;
   now?: () => string;
 }): Promise<PipelineResult> {
   const now = options.now ?? (() => new Date().toISOString());
@@ -95,9 +114,14 @@ export async function runPipeline(options: {
   const stages = [...options.stages].sort((a, b) => a.number - b.number);
 
   for (const stage of stages) {
-    if (options.fromStage !== undefined && stage.number < options.fromStage) continue;
+    if (options.fromStage !== undefined && stage.number < options.fromStage) {
+      const earlier = options.store.get(options.episodeId, stage.number);
+      if (earlier) previous = earlier.output;
+      continue;
+    }
+    const rerun = options.rerunFrom !== undefined && stage.number >= options.rerunFrom;
     const checkpoint = options.store.get(options.episodeId, stage.number);
-    if (checkpoint && checkpoint.stageVersion === stage.version) {
+    if (checkpoint && checkpoint.stageVersion === stage.version && !rerun) {
       result.skipped.push(stage.number);
       previous = checkpoint.output;
       result.adopted[stage.number] = checkpoint.output;

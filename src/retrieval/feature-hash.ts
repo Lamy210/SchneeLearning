@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { analyze } from "./text.js";
+import { analyze, normalizeForMatching } from "./text.js";
 
 export const FEATURE_DIMS = 2048;
 
@@ -18,7 +18,7 @@ export function textFeatures(text: string): Float64Array {
     const { bucket, sign } = bucketAndSign(feature);
     vector[bucket] = (vector[bucket] ?? 0) + sign * weight;
   };
-  for (const word of analyze(text)) {
+  for (const word of analyze(normalizeForMatching(text))) {
     add(`word:${word}`, 2);
     const chars = [...word];
     for (const size of [2, 3]) {
@@ -67,21 +67,29 @@ export function cosine(left: Float32Array, right: Float32Array): number {
   return sum;
 }
 
+// Little-endian host assumption (documented); values are copied so later
+// mutations of the source array cannot change an already-written BLOB.
 export function toBlob(vector: Float32Array): Uint8Array {
-  return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+  return new Uint8Array(
+    vector.buffer.slice(vector.byteOffset, vector.byteOffset + vector.byteLength),
+  );
 }
 
 export function fromBlob(blob: Uint8Array): Float32Array {
+  if (blob.byteLength % 4 !== 0) throw new Error("invalid float32 blob length");
   const copy = new Uint8Array(blob.byteLength);
   copy.set(blob);
   return new Float32Array(copy.buffer);
 }
 
 export function float64ToBlob(vector: Float64Array): Uint8Array {
-  return new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
+  return new Uint8Array(
+    vector.buffer.slice(vector.byteOffset, vector.byteOffset + vector.byteLength),
+  );
 }
 
 export function float64FromBlob(blob: Uint8Array): Float64Array {
+  if (blob.byteLength % 8 !== 0) throw new Error("invalid float64 blob length");
   const copy = new Uint8Array(blob.byteLength);
   copy.set(blob);
   return new Float64Array(copy.buffer);
