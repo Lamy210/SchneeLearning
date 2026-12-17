@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDoctor } from "../../src/cli/commands/doctor.js";
 import { runInit } from "../../src/cli/commands/init.js";
-import { openDatabase, schemaVersion } from "../../src/memory/local/db.js";
+import { MIGRATIONS, openDatabase, schemaVersion } from "../../src/memory/local/db.js";
 
 let dir: string | undefined;
 
@@ -22,7 +22,7 @@ describe("init", () => {
     expect(existsSync(first.databasePath)).toBe(true);
 
     const db = openDatabase(first.databasePath);
-    expect(schemaVersion(db)).toBe("0001_initial");
+    expect(schemaVersion(db)).toBe(MIGRATIONS.at(-1)?.id);
     db.close();
 
     const second = runInit({ cwd: dir });

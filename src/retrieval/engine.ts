@@ -1,0 +1,327 @@
+import type { DatabaseSync } from "node:sqlite";
+import { contentHash, sha256 } from "../shared/hash.js";
+import {
+  cosine,
+  float64FromBlob,
+  float64ToBlob,
+  fromBlob,
+  idfWeights,
+  textFeatures,
+  toBlob,
+  weightedNormalized,
+} from "./feature-hash.js";
+import { type RankedList, reciprocalRankFusion } from "./fuse.js";
+import { planQuery } from "./planner.js";
+import {
+  analyze,
+  detectLanguage,
+  escapeFtsToken,
+  normalizeForMatching,
+  segmentJapanese,
+  tokenizeWords,
+} from "./text.js";
+
+export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
+  bm25: 1.0,
+  trigram: 0.8,
+  feature: 0.6,
+};
+
+export interface SearchDocumentInput {
+  id: string;
+  kind: string;
+  scopeKey: string;
+  title: string;
+  text: string;
+  tags?: string[];
+  status?: "active" | "revoked" | "superseded" | "expired" | "quarantined";
+  expiresAt?: string;
+}
+
+export interface SearchHit {
+  documentId: string;
+  rank: number;
+  fusedScore: number;
+  arms: { arm: string; rank: number }[];
+  snippet: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  plan: { klass: string; language: string; arms: string[]; degraded: string[] };
+  hits: SearchHit[];
+  noAnswer: boolean;
+  truncated: boolean;
+}
+
+export interface SearchOptions {
+  scopeKey?: string;
+  limit?: number;
+  budgetTokens?: number;
+}
+
+const FEATURE_MIN_SIMILARITY = 0.08;
+
+export class SearchEngine {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly weights: Readonly<Record<string, number>> = DEFAULT_ARM_WEIGHTS,
+    private readonly k = 60,
+  ) {}
+
+  upsertDocument(input: SearchDocumentInput): void {
+    const status = input.status ?? "active";
+    const body = [input.title, input.text, ...(input.tags ?? [])].join("\n");
+    this.db
+      .prepare(
+        `INSERT INTO doc_meta (id, kind, scope_key, status, revoked, expires_at, content_hash, title, language)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, scope_key=excluded.scope_key, status=excluded.status,
+           revoked=excluded.revoked, expires_at=excluded.expires_at, content_hash=excluded.content_hash,
+           title=excluded.title, language=excluded.language`,
+      )
+      .run(
+        input.id,
+        input.kind,
+        input.scopeKey,
+        status,
+        status === "revoked" ? 1 : 0,
+        input.expiresAt ?? null,
+        contentHash(input),
+        input.title,
+        detectLanguage(body),
+      );
+
+    this.removeIndexRows(input.id);
+    const segmented = [
+      ...tokenizeWords(body).map((word) => word.toLowerCase()),
+      ...segmentJapanese(body),
+    ].join(" ");
+    this.db
+      .prepare("INSERT INTO doc_bm25 (id, title, body, tags) VALUES (?, ?, ?, ?)")
+      .run(input.id, input.title, segmented, (input.tags ?? []).join(" "));
+    this.db
+      .prepare("INSERT INTO doc_trigram (id, body) VALUES (?, ?)")
+      .run(input.id, normalizeForMatching(body));
+    const insertExact = this.db.prepare(
+      "INSERT OR IGNORE INTO doc_exact (id, field, value) VALUES (?, ?, ?)",
+    );
+    for (const term of analyze(body)) insertExact.run(input.id, "term", term);
+    for (const token of tokenizeWords(body)) {
+      if (token.includes("/") || /\d/.test(token)) insertExact.run(input.id, "token", token);
+    }
+    this.db
+      .prepare("INSERT INTO doc_feature_raw (id, features, content_hash) VALUES (?, ?, ?)")
+      .run(input.id, float64ToBlob(textFeatures(body)), contentHash(input));
+  }
+
+  private removeIndexRows(id: string): void {
+    this.db.prepare("DELETE FROM doc_bm25 WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM doc_trigram WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM doc_exact WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM doc_feature_raw WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM doc_features WHERE id = ?").run(id);
+  }
+
+  removeDocument(id: string): void {
+    this.removeIndexRows(id);
+    this.db.prepare("DELETE FROM doc_meta WHERE id = ?").run(id);
+  }
+
+  /** Recomputes corpus IDF and dense vectors. Required after corpus changes. */
+  rebuildFeatures(): void {
+    const rows = this.db
+      .prepare("SELECT id, features, content_hash FROM doc_feature_raw ORDER BY id")
+      .all() as { id: string; features: Uint8Array; content_hash: string }[];
+    const vectors = rows.map((row) => float64FromBlob(row.features));
+    const idf = idfWeights(vectors);
+    const idfVersion = sha256(new Uint8Array(idf.buffer)).slice(0, 16);
+    const upsert = this.db.prepare(
+      "INSERT OR REPLACE INTO doc_features (id, vector, idf_version, content_hash) VALUES (?, ?, ?, ?)",
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM doc_features").run();
+      rows.forEach((row, index) => {
+        const weighted = weightedNormalized(vectors[index] ?? new Float64Array(), idf);
+        upsert.run(row.id, toBlob(weighted), idfVersion, row.content_hash);
+      });
+      this.db
+        .prepare("INSERT OR REPLACE INTO feature_meta (key, value) VALUES ('idf', ?)")
+        .run(JSON.stringify([...idf]));
+      this.db
+        .prepare("INSERT OR REPLACE INTO feature_meta (key, value) VALUES ('idf_version', ?)")
+        .run(idfVersion);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private visibleClause(options: SearchOptions, now: string): { sql: string; params: string[] } {
+    const params = [now];
+    let sql =
+      "m.status = 'active' AND m.revoked = 0 AND (m.expires_at IS NULL OR m.expires_at > ?)";
+    if (options.scopeKey) {
+      sql += " AND m.scope_key = ?";
+      params.push(options.scopeKey);
+    }
+    return { sql, params };
+  }
+
+  search(raw: string, options: SearchOptions = {}): SearchResponse {
+    const plan = planQuery(raw);
+    const degraded: string[] = [];
+    const arms: RankedList[] = [];
+    const exactRank = new Map<string, number>();
+    const limit = options.limit ?? 10;
+    const candidates = Math.min(100, Math.max(limit * 3, 24));
+    const now = new Date().toISOString();
+    const visible = this.visibleClause(options, now);
+
+    if (plan.klass === "empty") {
+      return {
+        query: raw,
+        plan: { klass: plan.klass, language: plan.language, arms: [], degraded },
+        hits: [],
+        noAnswer: true,
+        truncated: false,
+      };
+    }
+
+    const exactTerms = [...new Set([...plan.exactTerms, ...plan.tokens])];
+    if (exactTerms.length > 0) {
+      try {
+        const placeholders = exactTerms.map(() => "?").join(",");
+        const rows = this.db
+          .prepare(
+            `SELECT DISTINCT e.id FROM doc_exact e JOIN doc_meta m ON m.id = e.id
+             WHERE ${visible.sql} AND e.value IN (${placeholders}) LIMIT ?`,
+          )
+          .all(...visible.params, ...exactTerms, candidates) as { id: string }[];
+        const ids = rows.map((row) => row.id);
+        ids.forEach((id, index) => {
+          exactRank.set(id, index);
+        });
+      } catch {
+        degraded.push("exact");
+      }
+    }
+
+    const bm25Tokens = [...new Set([...analyze(raw), ...segmentJapanese(raw)])];
+    if (bm25Tokens.length > 0) {
+      try {
+        const match = bm25Tokens.map(escapeFtsToken).join(" OR ");
+        const rows = this.db
+          .prepare(
+            `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
+             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25) LIMIT ?`,
+          )
+          .all(...visible.params, match, candidates) as { id: string }[];
+        arms.push({ arm: "bm25", ids: rows.map((row) => row.id) });
+      } catch {
+        degraded.push("bm25");
+      }
+    }
+
+    const normalizedQuery = normalizeForMatching(raw);
+    if ([...normalizedQuery].length >= 3) {
+      try {
+        const rows = this.db
+          .prepare(
+            `SELECT doc_trigram.id AS id FROM doc_trigram JOIN doc_meta m ON m.id = doc_trigram.id
+             WHERE ${visible.sql} AND doc_trigram MATCH ? LIMIT ?`,
+          )
+          .all(...visible.params, escapeFtsToken(normalizedQuery), candidates) as { id: string }[];
+        arms.push({ arm: "trigram", ids: rows.map((row) => row.id) });
+      } catch {
+        degraded.push("trigram");
+      }
+    }
+
+    const idfRow = this.db.prepare("SELECT value FROM feature_meta WHERE key = 'idf'").get() as
+      | { value: string }
+      | undefined;
+    if (idfRow) {
+      try {
+        const idf = JSON.parse(idfRow.value) as number[];
+        const query = weightedNormalized(textFeatures(raw), idf);
+        const rows = this.db
+          .prepare(
+            `SELECT f.id AS id, f.vector AS vector FROM doc_features f JOIN doc_meta m ON m.id = f.id
+             WHERE ${visible.sql}`,
+          )
+          .all(...visible.params) as { id: string; vector: Uint8Array }[];
+        const scored = rows
+          .map((row) => ({ id: row.id, similarity: cosine(query, fromBlob(row.vector)) }))
+          .filter((row) => row.similarity >= FEATURE_MIN_SIMILARITY)
+          .sort((a, b) => b.similarity - a.similarity || a.id.localeCompare(b.id))
+          .slice(0, candidates);
+        arms.push({ arm: "feature", ids: scored.map((row) => row.id) });
+      } catch {
+        degraded.push("feature");
+      }
+    } else {
+      degraded.push("feature");
+    }
+
+    const fused = reciprocalRankFusion(arms, this.weights, this.k);
+    for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
+    const ordered = [...fused.entries()]
+      .sort(([idA, scoreA], [idB, scoreB]) => {
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        const rankA = exactRank.get(idA) ?? Number.POSITIVE_INFINITY;
+        const rankB = exactRank.get(idB) ?? Number.POSITIVE_INFINITY;
+        if (rankA !== rankB) return rankA - rankB;
+        return idA.localeCompare(idB);
+      })
+      .slice(0, limit);
+
+    const armRanks = new Map<string, { arm: string; rank: number }[]>();
+    for (const list of arms) {
+      list.ids.forEach((id, index) => {
+        const entry = armRanks.get(id) ?? [];
+        entry.push({ arm: list.arm, rank: index + 1 });
+        armRanks.set(id, entry);
+      });
+    }
+
+    const budget = options.budgetTokens ?? 2000;
+    let used = 0;
+    let truncated = false;
+    const hits: SearchHit[] = [];
+    for (const [index, [documentId, fusedScore]] of ordered.entries()) {
+      const meta = this.db.prepare("SELECT title FROM doc_meta WHERE id = ?").get(documentId) as
+        | { title: string }
+        | undefined;
+      const snippet = meta?.title ?? "";
+      const cost = Math.ceil(snippet.length / 4) + 8;
+      if (used + cost > budget) {
+        truncated = true;
+        break;
+      }
+      used += cost;
+      hits.push({
+        documentId,
+        rank: index + 1,
+        fusedScore,
+        arms: armRanks.get(documentId) ?? [],
+        snippet,
+      });
+    }
+
+    return {
+      query: raw,
+      plan: {
+        klass: plan.klass,
+        language: plan.language,
+        arms: arms.map((list) => list.arm),
+        degraded,
+      },
+      hits,
+      noAnswer: hits.length === 0,
+      truncated,
+    };
+  }
+}

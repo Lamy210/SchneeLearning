@@ -46,6 +46,30 @@ CREATE TABLE jobs (
 CREATE INDEX jobs_ready ON jobs (state, available_at, priority);
 `,
   },
+  {
+    id: "0002_search",
+    sql: `
+CREATE TABLE doc_meta (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  content_hash TEXT NOT NULL,
+  title TEXT NOT NULL,
+  language TEXT NOT NULL
+);
+CREATE INDEX doc_meta_scope ON doc_meta (scope_key, status);
+CREATE VIRTUAL TABLE doc_bm25 USING fts5(id UNINDEXED, title, body, tags, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE doc_trigram USING fts5(id UNINDEXED, body, tokenize='trigram');
+CREATE TABLE doc_exact (id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (id, field, value));
+CREATE INDEX doc_exact_value ON doc_exact (value);
+CREATE TABLE doc_feature_raw (id TEXT PRIMARY KEY, features BLOB NOT NULL, content_hash TEXT NOT NULL);
+CREATE TABLE doc_features (id TEXT PRIMARY KEY, vector BLOB NOT NULL, idf_version TEXT NOT NULL, content_hash TEXT NOT NULL);
+CREATE TABLE feature_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {
