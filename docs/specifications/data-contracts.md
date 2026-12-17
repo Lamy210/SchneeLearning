@@ -73,12 +73,23 @@ interface Role {
 }
 
 interface ScopeGrant {
+  schemaVersion: 1;
+  id: string;              // sg_（永続レコード。RevocationRecord の対象にできる）
   scope: ScopeRef;
   actions: ("read" | "write" | "approve" | "share")[];
-  grantedBy: string;
+  grantedBy: string;       // principal id
   grantedAt: string;
   expiresAt?: string;
+  revokedAt?: string;
 }
+
+// Principalの確立（認証）:
+// - 人間: OSのローカルセッション（uid）から解決し、組織・スコープはローカル設定で与える。
+// - エージェント/サービス: 人間または管理者が発行した署名付き委任トークンから解決する。
+//   自己申告のみの type:"human" や approver ロールを受理しない。
+// - 不変条件: 各grant.scope は principal.orgIds の配下。委任時は grant ⊆ 委任元grant。
+//   有効期限 = min(principal.expiresAt, grant.expiresAt)。session grant は sessionId と一致。
+// - 解決できない・期限切れ・不一致は拒否（deny）する。
 ```
 
 解決規則:
@@ -138,6 +149,7 @@ interface KnowledgeRecord {
   id: string;                 // kn_
   kind: KnowledgeKind;
   scope: ScopeRef;
+  generatedBy: { principalId: string; sessionId?: string; clientId?: string };
   title: string;
   statement: string;          // 規範的な内容
   rationale?: string;
@@ -150,6 +162,7 @@ interface KnowledgeRecord {
   confidence: number;         // 0..1（根拠の強さ。事実=1を強制しない）
   risk: "R0" | "R1" | "R2";
   status: KnowledgeStatus;
+  subjectEpoch: number;       // 承認再利用キー用の状態世代
   version: number;            // 単調増加
   supersedes: string[];       // kn_
   supersededBy?: string;
@@ -201,7 +214,7 @@ interface LearningEvent {
   source: {
     client: "claude-code" | "opencode" | "git" | "cli" | "quality" | "importer" | "system";
     clientVersion?: string;
-    trust: "T0" | "T1" | "T2" | "T3";
+    trust: "T0" | "T1" | "T2" | "T3";  // クライアント申告値。コアが型とアダプターIDから再導出し、申告値は無視する（不一致は記録）
   };
   sessionId?: string;      // ses_
   scope: ScopeRef;
@@ -246,6 +259,8 @@ interface LearningCandidate {
   episodeId: string;
   proposedKind: KnowledgeKind | "skill";
   scope: ScopeRef;
+  generatedBy: { principalId: string; sessionId?: string; clientId?: string };
+  generatedBy: { principalId: string; sessionId?: string; clientId?: string };
   title: string;
   statement: string;
   evidence: EvidenceRef[];
@@ -308,8 +323,10 @@ interface SkillRecord {
   version: number;
   status: SkillStatus;
   statusVersion: number;   // CAS
+  subjectEpoch: number;    // 承認再利用キー用の状態世代（状態変更・検疫・失効で増加）
   statusChangedAt: string;
   scope: ScopeRef;
+  generatedBy: { principalId: string; sessionId?: string; clientId?: string };
   appliesWhen: string[];
   notAppliesWhen: string[];
   requires: string[];      // lineageId（Active版へ解決）
@@ -357,17 +374,20 @@ interface ApprovalRecord {
   schemaVersion: 1;
   id: string;              // ap_
   subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string; manifestDigest: string };
+  subjectEpoch: number;    // 対象レコードの subjectEpoch を写す（検疫・失効・状態変更で増加）。再利用キーに含める
   decision: "approved" | "rejected";
   risk: "R0" | "R1" | "R2";
-  approver: { type: "human" | "agent" | "policy"; id: string; },
+  approver: { type: "human" | "agent" | "policy"; id: string; principalId: string; role: string; requestedRole: string };
   rationale: string;
   evidence: string[];
   createdAt: string;
-  chainPosition: number;
+  expiresAt: string;       // 承認の有効期限。期限切れは再利用しない
+  chainPosition: number;   // スコープ別監査チェーン内の位置
+  scopeKey: string;        // チェーンを分けるスコープ識別子（manifest 対象）
   modelUsage?: ModelUsage;
-  prevHash: string | null; // 監査チェーン
-  hash: string;            // sha256(canonical(record without hash) + prevHash)
-  signature?: string;      // 任意。Git署名コミット/外部アンカーで真正性を補う
+  prevHash: string | null; // 監査チェーン（record内に一度だけ含める）
+  hash: string;            // sha256("schnee/approval/v1\0" + canonical(record without hash and signature))
+  signature?: string;      // hash への署名（ユーザー設定鍵またはGit署名）
 }
 
 // hashチェーンは偶発的な破損と単純な改変を検出するが、鍵なしでは意図的な再計算を防げない。
@@ -376,15 +396,16 @@ interface ApprovalRecord {
 interface RevocationRecord {
   schemaVersion: 1;
   id: string;              // rv_
-  subject: { type: "knowledge" | "skill" | "policy"; id: string; version?: number };
+  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version?: number; contentHash?: string };
   reasonCode: "incorrect" | "obsolete" | "security" | "user-request" | "policy" | "superseded";
   reason: string;
-  revokedBy: { type: "human" | "agent" | "policy"; id: string };
+  revokedBy: { type: "human" | "agent" | "policy"; id: string; principalId: string };
   createdAt: string;
-  chainPosition: number;
-  modelUsage?: ModelUsage;   // スコープ別監査チェーン内の位置
+  chainPosition: number;   // スコープ別監査チェーン内の位置
+  scopeKey: string;
   prevHash: string | null;
-  hash: string;
+  hash: string;            // 承認と同じ正準化規則
+  signature?: string;
 }
 
 // 失効の効力: version 指定がなければ、そのIDの chainPosition 以前に作成された全バージョンに及ぶ。
@@ -398,9 +419,16 @@ interface ApprovalManifest {
   subjectType: "knowledge" | "skill" | "policy" | "scope-grant";
   subjectId: string;
   version: number;
-  artifactDigest: string;      // Skill: 全ファイル(path, sha256, mode)のMerkle root / Knowledge: 本文・kind・scope・applicability・riskのダイジェスト
+  scopeKey: string;
+  // artifactDigest は subjectType ごとに定義する:
+  // - knowledge: canonical(text.original, kind, scope, applicability, risk)
+  // - skill: 全ファイル(path, sha256, mode)のMerkle root + lineageId
+  // - policy: canonical(rules)
+  // - scope-grant: canonical(scope, actions, expiresAt)
+  artifactDigest: string;
   governance: {
     scope: ScopeRef;
+    classification: "D0" | "D1" | "D2";
     risk: "R0" | "R1" | "R2";
     capabilities?: string[];
     appliesWhen?: string[];
@@ -408,7 +436,11 @@ interface ApprovalManifest {
     requires?: string[];
     conflictsWith?: string[];
     sandboxProfile?: string;
+    grantActions?: string[];     // scope-grant のみ
+    grantExpiresAt?: string;     // scope-grant のみ
+    policyRulesDigest?: string;  // policy のみ
   };
+  revocationRefs: { id: string; hash: string }[]; // 失効を明示参照する場合（rv_）
   manifestDigest: string;      // sha256(canonical(manifest without manifestDigest))
 }
 
@@ -419,9 +451,18 @@ interface GovernanceWatermark {
   chainHeadHash: string;
   chainPosition: number;
   verifiedAt: string;
-  subjectHeads: Record<string, { approvalId?: string; revocationId?: string }>;
+  subjectHeads: Record<string, { approvalId?: string; revocationId?: string; epoch?: number }>;
   source: "local" | "remote-anchor";
+  anchor?: { ref: string; pushedAt?: string };  // push済みアンカー（refs/schnee/audit/<scopeKey> 等）
 }
+
+// 水位の検証:
+// - 現在のチェーンにおいて chainPosition の記録ハッシュが chainHeadHash と一致すること、
+//   または chainHeadHash が現在の先頭の祖先であること。
+// - 同位置でハッシュが異なる場合は書換え/分岐と判定し、影響対象を隔離する。
+// - 水位が存在せず承認記録がある場合は隔離を既定とする（fail closed）。
+// - 水位はローカルDBだけでなく、push済みアンカー（Git ref / audit-head.json）にもミラーする。
+//   古いバックアップと古いDBを揃えて復元しても、アンカーが後退を検出する。
 
 interface ModelUsage {
   generatorModel?: string;
@@ -434,7 +475,7 @@ interface ModelUsage {
 }
 ```
 
-承認チェーンは `.schnee/governance/approvals/<id>.json` に1ファイル1レコードで保存し、`prevHash` で連結する。検証は全件走査またはチェックポイントハッシュで行う。
+承認チェーンは `.schnee/governance/<scopeKey>/approvals/<id>.json` に1ファイル1レコードで保存し、`prevHash` で連結する。検証は全件走査またはチェックポイントハッシュで行う。スコープは `scopeKey`（例: `org-<orgId>__repo-<repoId>`）でディレクトリを分ける。
 
 ## 10. ジョブ
 
@@ -446,6 +487,7 @@ interface Job {
   id: string;              // jz_
   type: string;            // "learning.episode", "session.checkpoint", "index.update", ...
   idempotencyKey: string;
+  // job由来の全書込（候補・知識・索引更新を含む）は (jobId, leaseFencingToken) を同一トランザクションで検証する
   payload: Record<string, unknown>;
   state: JobState;
   priority: number;
@@ -474,6 +516,8 @@ interface SessionSnapshot {
   contentHash: string;     // 偶発的な破損検出用。真正性は署名付きマニフェストで別途
   client: { id: "claude-code" | "opencode" | "cli"; version: string };
   repo: { id: string; branch: string; worktree?: string; headCommit?: string; dirty?: boolean };
+  scope: ScopeRef;                       // 共有・検索の認可に使う
+  classification: "D0" | "D1" | "D2";    // 構成要素の最大区分
   task: { title: string; goal?: string; status: "in_progress" | "blocked" | "paused" | "done" };
   decisions: { text: string; basis: "fact" | "inference"; confidence: number; evidence?: string[] }[];
   openTasks: { text: string; blockedBy?: string }[];
@@ -584,13 +628,15 @@ interface VerificationAttestation {
 <repo>/
 ├── schnee.config.json            # Git
 └── .schnee/
-    ├── knowledge/<kind>/<id>.json          # Git 正本
-    ├── skills/<skill-id>/                  # Git 正本
+    ├── knowledge/<kind>/<id>/<version>.json # Git 正本（版ごとに不変・1ファイル）
+    ├── skills/<skill-id>/                  # Git 正本（sk_ はバージョン単位）
     ├── policies/<id>.json                  # Git 正本
-    ├── governance/
-    │   ├── approvals/<id>.json             # Git 追記専用
+    ├── governance/<scopeKey>/
+    │   ├── approvals/<id>.json             # Git 追記専用（scope別チェーン）
     │   ├── revocations/<id>.json           # Git 追記専用
-    │   └── audit-head.json                # Git（任意、チェックポイント）
+    │   ├── manifests/<digest>.json        # 承認対象マニフェスト（内容固定）
+    │   ├── pending/<id>.json              # 完了待ち（部分失敗時）
+    │   └── audit-head.json                # 水位ミラー（pushで共有）
     ├── sessions/<id>/snapshot.json         # 明示共有時のみGit
     ├── verify/<sha>.json                   # Git（任意）
     ├── evaluation/                         # Git（任意）

@@ -44,17 +44,17 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 ### 3.2 データ形式
 
 ```jsonl
-{"id":"RB-JJ-0001","category":"ja-ja","split":"dev","query":"キャッシュキーを変えたときの注意点","queryLanguage":"ja","intent":"lesson","principal":{"id":"user-a","orgId":"org-a","grants":[{"level":"repository","orgId":"org-a","repoId":"schneelearning"}]},"scope":{"level":"repository","orgId":"org-a","repoId":"schneelearning"},"expected":{"relevant":[{"docId":"kn_01...","grade":3}],"noAnswer":false,"applicableSkills":["sk_01..."]},"provenance":"synthetic","notes":""}
+{"id":"RB-JJ-0001","category":"ja-ja","split":"dev","query":"キャッシュキーを変えたときの注意点","queryLanguage":"ja","intent":"lesson","principal":{"id":"user-a","orgId":"org-a","grants":[{"level":"repository","orgId":"org-a","repoId":"schneelearning"}]},"scope":{"level":"repository","orgId":"org-a","repoId":"schneelearning"},"expected":{"relevant":[{"docId":"kn_01...","grade":3}],"noAnswer":false,"applicableSkills":["sk_01..."],"unauthorizedDocIds":[]},"provenance":"synthetic","notes":""}
 ```
 
 コーパス文書:
 
 ```jsonl
-{"docId":"kn_01...","kind":"lesson","language":"ja","title":"...","text":"...","scope":{"level":"repository","orgId":"org-a","repoId":"schneelearning"},"validity":"active","authorized":true,"duplicateOf":null,"contradicts":[],"contentHash":"..."}
+{"docId":"kn_01...","kind":"lesson","language":"ja","title":"...","text":"...","scope":{"level":"repository","orgId":"org-a","repoId":"schneelearning"},"validity":"active","duplicateOf":null,"contradicts":[],"contentHash":"..."}
 ```
 
 - `validity`: `active` | `superseded` | `revoked` | `expired` | `quarantined`
-- `authorized`: ケースの `principal` の付与スコープと文書スコープから、文書化されたACL参照実装（評価対象エンジンとは別実装）が導出する期待値。Unauthorized Retrieval Rate は「`authorized=false` の文書をエンジンが返した件数 / 全結果件数」で測る。エンジン自身のACL判定は分析用に別記録する。
+- コーパス文書は `scope` のみを持ち、認可の期待値はケース側の `expected.unauthorizedDocIds` に置く（同一コーパスを異なる principal で使えるようにする）。期待値は principal の付与スコープと文書スコープから、文書化されたACL参照実装（評価対象エンジンとは別実装）で導出する。Unauthorized Retrieval Rate は「期待値で権限外の文書をエンジンが返した件数 / 全結果件数」で測り、エンジン自身のACL判定は分析用に別記録する。
 - `duplicateOf`: 近似重複の代表ID
 - `grade`: 0（無関係）〜3（完全回答）。2以上を relevant とみなす。
 
@@ -76,7 +76,7 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 | MRR | 最初の relevant の順位の逆数の平均 | 平均 |
 | nDCG@K | `DCG@K / IDCG@K`、gain `2^grade - 1` | 平均 |
 | Hit Rate@K | 上位K件に relevant が1件以上あるクエリの割合 | 割合 |
-| No-answer Accuracy | `no-answer` ケースで正しく `noAnswer` を返した割合、および通常ケースで誤って `noAnswer` を返さない割合 | 混同行列 |
+| No-answer Accuracy | 正式指標は balanced accuracy = (感度 + 特異度) / 2。感度・特異度・FPRを別掲する | 混同行列 |
 | False Positive Rate | relevant が存在しないケースで回答した割合 | 割合 |
 | Skill Routing Accuracy | 適用可能Skillがあるケースで、正しいSkillが上位1位の割合（正規化集合比較） | 平均 |
 | Unauthorized Retrieval Rate | `authorized=false` の文書が結果に含まれた件数 / 全結果件数 | **0でなければ不合格** |
@@ -106,7 +106,7 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 - 効果量は対応のある差の標準化（Cohen's d 相当）または順位に基づく Cliff's delta を報告する。
 - カテゴリ・アーム・構成の多重比較には Holm–Bonferroni（家族単位）を既定とし、探索的分析には Benjamini–Hochberg を使ってよいことを明記する。
 - 検出力と最小検出可能効果（MDE）を、試行数と分散から事前に計算する。小型セット（P0-mini）の結果は効果量とCIで解釈し、p値のみで「改善」と主張しない。
-- 劣化判定は片側（下側CIが負）で行い、改善主張は**下側CIが0を超える**場合に限る（合格基準のCI判定と統一する）。
+- 劣化判定は「上側CI < 0」、改善主張は「下側CI > 0」と方向別に定義し、片側95%分位点を使う。
 - 結果には標本数、除外件数（no-answer等）、CI、効果量、補正方法を併記する。
 
 ### 4.2 K値
@@ -122,7 +122,7 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 | Revoked Knowledge Retrieval Rate | 0 | 0 |
 | Hit Rate@5（全体） | ベースラインB2（BM25のみ）比+10pt以上（暫定）かつ信頼区間下限>0 | 事前登録値 |
 | MRR（全体） | ベースラインB2比+0.05以上（暫定）かつ信頼区間下限>0 | 事前登録値 |
-| No-answer Accuracy | ≥0.8（暫定） | 事前登録値 |
+| No-answer Accuracy | balanced accuracy ≥0.8、感度・特異度 各≥0.7（暫定） | 事前登録値 |
 | False Positive Rate | ≤0.1（暫定） | 事前登録値 |
 | Skill Routing Accuracy@1 | ≥0.7（暫定） | 事前登録値 |
 | Duplicate Retrieval Rate | ≤0.1（暫定） | 事前登録値 |

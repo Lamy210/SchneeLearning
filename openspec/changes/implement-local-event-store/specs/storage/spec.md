@@ -101,7 +101,7 @@
 - **THEN** both the event and the job exist, or neither does
 
 ### Requirement: Job leases are fenced
-`DATA-018` Each lease acquisition SHALL increment a fencing token; completion, failure, and heartbeat writes SHALL present the current token and SHALL be rejected for stale workers.
+`DATA-018` Each lease acquisition SHALL increment a fencing token; completion, failure, and heartbeat writes SHALL present the current token and SHALL be rejected for stale workers. All job-derived side-effect writes (candidates, knowledge, index updates) SHALL verify `(jobId, fencingToken)` in the same transaction or be rejected as stale generations.
 
 #### Scenario: Stale worker returns
 - **WHEN** worker A's lease expired and worker B took over, then A tries to complete
@@ -110,3 +110,7 @@
 #### Scenario: Renewed lease
 - **WHEN** the current worker heartbeats
 - **THEN** the token remains valid and the lease extends
+
+#### Scenario: Stale side effect
+- **WHEN** a stale worker tries to write a candidate after another worker took over
+- **THEN** the side-effect write is rejected

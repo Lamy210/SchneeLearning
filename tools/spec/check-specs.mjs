@@ -28,6 +28,8 @@ const mdFiles = [
   ...walk(join(root, "docs")),
   ...walk(join(root, "openspec")),
   join(root, "README.md"),
+  join(root, "SECURITY.md"),
+  join(root, "CONTRIBUTING.md"),
 ].filter((f) => f.endsWith(".md"));
 
 const linkRe = /\[[^\]]*\]\(([^)#]+)(?:#[^)]*)?\)/g;

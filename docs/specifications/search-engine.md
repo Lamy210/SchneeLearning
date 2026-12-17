@@ -63,7 +63,7 @@
 
 ### 3.3 Feature Hashing
 
-- 次元数 2048（既定、設定可）。符号付きハッシュ（sha256の先頭バイトでバケット、次バイトのLSBで符号）。
+- 次元数 2048（既定、設定可）。符号付きハッシュ: `bucket = digest.readUInt32LE(0) % dims`、`sign = (digest[4] & 1) ? -1 : 1`（SHA-256のダイジェストに対して）。
 - 特徴: `word:<token>` 重み2、`char2:<...>` 重み1、`char3:<...>` 重み1（NFKC + lowercase後）。
 - コーパスの文書頻度から IDF を計算し、L2正規化する。
 - 言語非依存の文字N-gramを含むため、日英混在の表記近似に寄与するが、**意味の翻訳は行わない**。
@@ -94,7 +94,7 @@ interface TextRecord {
   original: string;            // 原文。コード/識別子/パス/診断IDは常に保持
   normalized: string;          // NFKC + case fold（自然言語向け）
   language: "ja" | "en" | "mixed" | "unknown";
-  spans: { start: number; end: number; lang: "ja" | "en" | "other" }[]; // 混在時の区間言語
+  spans: { start: number; end: number; lang: "ja" | "en" | "other" }[]; // 混在時の区間言語。offsetはoriginalのUTF-16コード単位
   segments: string[];          // 日本語: Intl.Segmenter(word) / 英語: 単語分割
   translations: {
     lang: "ja" | "en";
@@ -182,7 +182,6 @@ k = 60（既定）
 
 | アーム | 初期重み（暫定） | 根拠 |
 | --- | --- | --- |
-| exact | 1.5 | 識別子・エラーコードは決定的に強い |
 | bm25 | 1.0 | 汎用の基準 |
 | trigram | 0.8 | CJK・部分一致、ノイズあり |
 | feature | 0.6 | 近似、意味なし |
@@ -190,7 +189,8 @@ k = 60（既定）
 | dense（P1） | 1.0 | 意味一致、言語で重みを調整 |
 
 - 重みは**初期値**であり、RecallBenchの開発用データセットで調整し、最終テストで検証する。過適合を避けるため、重みの変更は変更履歴と評価結果を伴う。
-- 完全一致はRRFスコアに対するタイブレーク（同一スコア時）として適用し、生スコアを加算しない。
+- `exact` はRRFのアームではなく、優先候補の保証とタイブレーク（同一RRFスコア時）として適用する。RRF重みを持たず、生スコアを加算しない。
+- `spans` の offset は `original` の UTF-16 コード単位を基準とする。NFKCにより文字数が変わる場合は、正規化前後の対応写像を保持する。
 - 正規化スコアを表示用に併記してよいが、融合には使わない。
 
 ### 6.2 再ランキング

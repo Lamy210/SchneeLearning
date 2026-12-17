@@ -132,7 +132,7 @@
 | HTTP（P2） | Hono 5.0.3 / Fastify / node:http | Hono（必要時のみ） | 軽量、Web標準 |
 | 機密検査 | secretlint 14.1.0 / gitleaks / trufflehog | secretlint（第一候補）、gitleaksは任意 | npm完結。gitleaksのnpmパッケージは公式Goバイナリと同一とは限らないため |
 | 依存境界検査 | dependency-cruiser 18.9.1 / madge / 自作 | dependency-cruiser | ルール表現、成熟 |
-| MCP | @modelcontextprotocol/sdk 1.32.2 | 採用 | 公式SDK、MIT |
+| MCP | @modelcontextprotocol/sdk 1.32.2 | 採用 | 公式SDK。ライセンスはnpmメタデータMIT / GitHubメタデータNOASSERTION。LICENSEは実装時に確認 |
 | 形式/整形 | Biome 2.6.11 | 採用（確定） | 高速、Lint+Format一体 |
 | フック | Lefthook 2.3.3 | 採用（確定） | 並列、言語非依存 |
 

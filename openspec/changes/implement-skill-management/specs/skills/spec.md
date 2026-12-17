@@ -137,7 +137,7 @@
 - **THEN** executable or high-risk skills are not auto-exported and the limitation is reported
 
 ### Requirement: Approval decisions are reusable and idempotent
-`SKL-013` Approval SHALL be keyed by `(manifestDigest, risk, requiredApproverRole)`, reused while unchanged and unexpired, re-evaluated only on change, and idempotent on retry; decision states SHALL be explicit.
+`SKL-013` Approval SHALL be keyed by `(manifestDigest, subjectEpoch, risk, requiredApproverRole)`, reused only while unchanged and unexpired, re-evaluated on change or epoch bump, and idempotent on retry; decision states SHALL be explicit.
 
 #### Scenario: Unchanged subject
 - **WHEN** the same subject is requested again in a new session

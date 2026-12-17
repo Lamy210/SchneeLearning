@@ -10,7 +10,7 @@
 - [ ] 2.1 Precision@K、Recall@K、MRR、nDCG@K、Hit Rate@K を実装する。
 - [ ] 2.2 No-answer Accuracy、False Positive Rate を実装する。
 - [ ] 2.3 Skill Routing Accuracy、Duplicate Retrieval Rate を実装する。
-- [ ] 2.4 Unauthorized Retrieval Rate、Revoked Knowledge Retrieval Rate を実装し、0以外は不合格とする。
+- [ ] 2.4 Unauthorized Retrieval Rate、Revoked Knowledge Retrieval Rate、Invalid Knowledge Retrieval Rate（superseded/expired/quarantined）を実装し、0以外は不合格とする。
 - [ ] 2.5 レイテンシ分位点、メモリ、CPU、索引容量、更新時間、コンテキストトークンを記録する。
 
 ## 3. ランナー

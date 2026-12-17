@@ -6,7 +6,7 @@
 
 - データセットスキーマ（ケース、コーパス、正解、スコープ、有効性、権限、split）を実装する。
 - 8分類（日本語→日本語、英語→英語、日本語→英語、英語→日本語、混在、識別子、no-answer、古い/競合/失効/権限外）のP0縮小版を作成する。
-- 指標（Precision@K、Recall@K、MRR、nDCG@K、Hit Rate、No-answer Accuracy、False Positive Rate、Skill Routing Accuracy、Unauthorized Retrieval Rate、Revoked Knowledge Retrieval Rate、Duplicate Retrieval Rate、レイテンシp50/p95/p99、メモリ、CPU、索引容量、索引更新時間、コンテキストトークン）を実装する。
+- 指標（Precision@K、Recall@K、MRR、nDCG@K、Hit Rate、No-answer Accuracy、False Positive Rate、Skill Routing Accuracy、Unauthorized Retrieval Rate、Revoked Knowledge Retrieval Rate、Invalid Knowledge Retrieval Rate（superseded/expired/quarantined）、Duplicate Retrieval Rate、レイテンシp50/p95/p99、メモリ、CPU、索引容量、索引更新時間、コンテキストトークン）を実装する。
 - 比較対象（なし、キーワード、BM25、trigram、Feature Hashing、repo-lessons方式、ハイブリッド、完全パイプライン）のランナーを実装する。
 - 環境情報とデータセットハッシュを記録する再現可能なレポートを実装する。
 - dev/test分離とP0-miniの明示を行う。

@@ -108,7 +108,7 @@
 - **THEN** 承認チェーンが検証され、`doctor` に合格する
 
 ### Requirement: Governance chain rollback is detected
-`GOV-010` The system SHALL compare the Git approval/revocation chain head with a local `GovernanceWatermark` and, on regression, SHALL quarantine affected subjects and require explicit human confirmation before activation.
+`GOV-010` The system SHALL compare the Git approval/revocation chain head with a `GovernanceWatermark` and, on regression, SHALL quarantine affected subjects and require explicit human confirmation before activation. The watermark SHALL be mirrored to a pushed anchor when available; verification SHALL detect same-position rewrites by hash mismatch; and a missing watermark with existing approvals SHALL quarantine by default.
 
 #### Scenario: Branch switch to an older state
 - **WHEN** the working tree is switched to a branch from before a revocation
@@ -119,7 +119,7 @@
 - **THEN** subjects with newer known approvals or revocations are quarantined until verified
 
 ### Requirement: Approval manifests bind all artifacts
-`GOV-011` An approval SHALL bind an `ApprovalManifest` digest covering every artifact file and the governance fields (scope, capabilities, risk, appliesWhen, notAppliesWhen, requires, conflictsWith, sandbox profile); any change SHALL invalidate the approval.
+`GOV-011` An approval SHALL bind an `ApprovalManifest` digest covering every artifact file and the governance fields (scope, classification, capabilities, risk, appliesWhen, notAppliesWhen, requires, conflictsWith, sandbox profile, revocation refs, grant actions/expiry for scope grants, and policy rules digest for policies). `artifactDigest` SHALL be defined per subject type, and any change SHALL invalidate the approval.
 
 #### Scenario: Bundled script changed
 - **WHEN** a script changes but SKILL.md does not
@@ -139,3 +139,37 @@
 #### Scenario: Parallel worktrees
 - **WHEN** two worktrees append to the same chain
 - **THEN** the shared lock or ref CAS serializes them and both records verify in order
+
+#### Scenario: Watermark deleted
+- **WHEN** the local database and watermark are deleted but approvals exist in Git
+- **THEN** affected subjects are quarantined until a human verifies the chain
+
+#### Scenario: Same-position rewrite
+- **WHEN** the chain at the watermark position has a different hash
+- **THEN** it is treated as a rewrite and quarantined
+
+### Requirement: Approvals expire and are epoch-bound
+`GOV-013` Approval records SHALL include `expiresAt`, `subjectEpoch`, and `scopeKey`; reuse SHALL require the same manifest digest, an unexpired approval, and the current epoch; activation after quarantine SHALL require an approval of a newer epoch.
+
+#### Scenario: Expired approval
+- **WHEN** an approval is past `expiresAt`
+- **THEN** it is not reused
+
+#### Scenario: After quarantine
+- **WHEN** a subject is cleared from quarantine
+- **THEN** the old approval's epoch is stale and a new approval is required
+
+#### Scenario: Revocation reference
+- **WHEN** a new approval follows a revocation
+- **THEN** its manifest lists the revocation id and hash
+
+### Requirement: Governance layout is scope-addressed
+`GOV-014` Approval, revocation, manifest, pending and audit-head records SHALL live under `.schnee/governance/<scopeKey>/`, and knowledge versions SHALL be stored at version-specific paths so version-scoped revocations resolve.
+
+#### Scenario: Version-specific revocation
+- **WHEN** revocation targets knowledge `kn_x` version 3
+- **THEN** the corresponding version file is identifiable in the Git tree
+
+#### Scenario: Scope isolation
+- **WHEN** two organizations have separate scope keys
+- **THEN** their chains and watermarks do not mix

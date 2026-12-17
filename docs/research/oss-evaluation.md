@@ -114,7 +114,7 @@
 ### 3.10 MCP
 
 - 設計適合: 5。`@modelcontextprotocol/sdk`（npm 1.32.2）を依存候補として採用。
-- ライセンス: GitHubメタデータはNOASSERTION → 実装時にLICENSEを確認する（未確認）。
+- ライセンス: npmメタデータはMIT、GitHubメタデータはNOASSERTION → 実装時にLICENSEを確認する。
 
 ### 3.11 OpenSpec
 

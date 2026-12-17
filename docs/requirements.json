@@ -49,6 +49,8 @@
     { "prefix": "LEARN-08", "change": "implement-episode-learning" },
     { "prefix": "LEARN-09", "change": "implement-episode-learning" },
     { "prefix": "RB-1", "change": "implement-retrieval-benchmark" },
-    { "prefix": "SESS-1", "change": "implement-session-handoff" }
+    { "prefix": "SESS-1", "change": "implement-session-handoff" },
+    { "prefix": "LB-1", "change": "implement-learning-benchmark" },
+    { "prefix": "QFL-1", "change": "implement-quality-feedback-collection" }
   ]
 }

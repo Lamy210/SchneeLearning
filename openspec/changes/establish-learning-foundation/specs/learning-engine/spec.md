@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 学習イベントは共通エンベロープを持つ
-`LEARN-070` 収集するすべての経験は、ID、種別、出所（クライアントと信頼度）、スコープ、時刻、任意の外部ID、内容ハッシュ、除去レポート、型付きペイロードを持つ `LearningEvent` として表現しなければならない（SHALL）。
+`LEARN-070` 収集するすべての経験は、ID、種別、出所（クライアントと信頼度）、スコープ、時刻、任意の外部ID、内容ハッシュ、除去レポート、型付きペイロードを持つ `LearningEvent` として表現しなければならない（SHALL）。クライアントが申告する信頼度は無視し、コアがイベント種別とアダプターIDから再導出しなければならず（SHALL）、不一致は記録しなければならない（SHALL）。
 
 #### Scenario: クライアントイベントの正規化
 - **WHEN** Claude Code の `PostToolUse` フックまたは OpenCode の `tool.execute.after` イベントを収集する

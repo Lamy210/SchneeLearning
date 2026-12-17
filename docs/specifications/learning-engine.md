@@ -49,7 +49,7 @@
 | `skill.used` / `skill.feedback` | Skill利用と結果 | T1 | アダプター |
 | `quality.diagnostic` | 正規化済み診断 | T0/T1 | SchneeQuality |
 
-信頼度区分（T）: T0=ツール/ユーザー明示の一次情報、T1=クライアントの構造化イベント、T2=LLM生成または外部本文、T3=外部の未検証コンテンツ。T3は学習材料にできるが、独立レビューなしに有効化できない。
+信頼度区分（T）: T0=ツール/ユーザー明示の一次情報、T1=クライアントの構造化イベント、T2=LLM生成または外部本文、T3=外部の未検証コンテンツ。クライアントが送る値は参考に過ぎず、コアがイベント種別とアダプターIDから再導出する。T3は学習材料にできるが、独立レビューなしに有効化できない。
 
 ### 3.2 共通イベントエンベロープ
 
@@ -148,7 +148,7 @@ interface LearningEvent {
 | 15 | 承認（R0再検証/独立レビュー/人間） | implement-skill-management, implement-git-memory-store |
 | 16 | 有効化（Git正本へ） | implement-git-memory-store |
 | 17 | 索引更新 | implement-bilingual-search |
-| 18 | 効果測定 | implement-learning-benchmark（P1）, implement-skill-evolution（P1） |
+| 18 | 効果測定 | implement-feedback-learning（P0: 実行時の利用記録・`EffectivenessReport`）、implement-skill-evolution（P1: 改善・統合）。LearningBenchは評価手法の検証用で、運用データの生成元ではない。 |
 | 19 | 改善・失効 | implement-skill-evolution（P1）, implement-git-memory-store |
 
 `held` は段階11で確定し、人間レビューへ渡る。段階14の不合格は候補へ差し戻す。
@@ -214,19 +214,20 @@ interface CauseAnalysis {
 
 | Kind | 定義 | 例 | 既定スコープ | 既定リスク | 既定の承認 |
 | --- | --- | --- | --- | --- | --- |
-| `fact` | 確認済みの事実 | 「Node 24の組込SQLiteはFTS5 trigramを利用できる」 | repo/component | R0 | 自動（根拠検証済み） |
+| `fact` | 確認済みの事実 | 「Node 24の組込SQLiteはFTS5 trigramを利用できる」 | repo/component | R1（componentかつ決定的根拠はR0） | 独立レビュー（R0は自動） |
 | `lesson` | 再発防止・改善の教訓 | 「キャッシュキー変更時は古いエントリの削除方法を書く」 | repo | R1 | 独立レビュー |
-| `preference` | ユーザーの継続的な好み | 「回答は箇条書きより表を好む」 | personal/repo | R1 | 独立レビュー（個人は自動可） |
-| `decision` | 設計・運用上の決定 | 「SQLiteはWAL運用、端末間共有しない」 | repo/org | R1 | 独立レビュー |
-| `procedure` | 再利用可能な手順 | 「リリース手順」 | repo/org | R1 | 独立レビュー |
+| `preference` | ユーザーの継続的な好み | 「回答は箇条書きより表を好む」 | personal/repo | R1 | 独立レビュー（個人スコープはユーザー確認） |
+| `decision` | 設計・運用上の決定 | 「SQLiteはWAL運用、端末間共有しない」 | repo/org | R1（orgはR2） | 独立レビュー（orgは人間承認） |
+| `procedure` | 再利用可能な手順 | 「リリース手順」 | repo/org | R1（orgはR2） | 独立レビュー（orgは人間承認） |
 | `skill` | エージェントが実行可能な知識（Skill本体への参照） | 「PRレビューSkill」 | repo | R2 | 人間承認 |
 | `negative_knowledge` | 避けるべき失敗手法 | 「`git add -A` を並列エージェント環境で使わない」 | repo | R1 | 独立レビュー |
 | `constraint` | 遵守すべき制約（永続） | 「このリポジトリは外部DB禁止」 | repo/org | R2 | 人間承認 |
-| `hypothesis` | 未検証の仮説 | 「遅延はインデックス未使用が原因かもしれない」 | repo | R0 | 自動（未検証と明示） |
+| `hypothesis` | 未検証の仮説 | 「遅延はインデックス未使用が原因かもしれない」 | repo | R1（検証済みのみR0） | 独立レビュー |
 | `regression_test_candidate` | 回帰テスト候補 | 「同じ入力で再発するテスト」 | repo | R1 | 独立レビュー |
 | `quality_rule_candidate` | 品質検査ルール候補 | 「このパターンはBiomeで未検出」 | repo | R1 | 独立レビュー＋設定変更はR2 |
 
 - `hypothesis` は検索時に「未検証」ラベルを必須とし、制約や手順として適用しない。
+- 既定リスクは §7.1 の許可/禁止条件に従属する。既定より低いリスクを付ける場合は理由を必須とし、記録する。
 - **一時制約（ephemeral）**: セッションスコープの期限付き制約は `durability: "ephemeral"` とし、R0自動承認・自動失効・一般化不可とする。永続的な `constraint`（R2）とは別物であり、セッション終了時に失効する。
 - Skill本体は `KnowledgeRecord(kind=skill)` から `SkillRecord` を参照する。二重管理しない。
 
@@ -306,9 +307,11 @@ interface CauseAnalysis {
 - リスクポリシー版が承認済みで、独立の決定的再検証に合格
 - サンプリング人間監査が記録される
 
+**例外**: セッションスコープの一時制約（`durability: "ephemeral"`、`expiresAt` 必須、一般化不可、セッション外へ注入しない、実行可能コンテンツなし）は R0 を許可する。永続 `constraint` は禁止のまま。
+
 **禁止**:
 
-- Skill（実行権限の有無を問わず）、`constraint`、組織スコープ、外部由来コンテンツ
+- Skill（実行権限の有無を問わず）、永続 `constraint`、組織スコープ、外部由来コンテンツ
 - 推論のみを根拠とする候補、矛盾が未解決の候補
 - 制御プレーン（ポリシー・品質設定・フック）に影響する候補
 - 承認者IDが生成者と同一

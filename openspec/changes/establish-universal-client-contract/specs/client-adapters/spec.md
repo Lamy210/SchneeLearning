@@ -74,7 +74,7 @@
 - **THEN** they normalize to the same `LearningEvent` (client metadata only in `source`)
 
 ### Requirement: Every entry point authorizes a resolved principal
-`CLNT-UC-008` Search, event ingest, approval, revocation, skill fetch, export, and sync SHALL resolve a `Principal` (human/agent/service) and check `ScopeGrant` and `Role`; a client-declared scope alone SHALL NOT be trusted.
+`CLNT-UC-008` Search, event ingest, approval, revocation, skill fetch, export, and sync SHALL resolve a `Principal` (human/agent/service) and check `ScopeGrant` and `Role`; a client-declared scope alone SHALL NOT be trusted. Principal authentication SHALL follow `docs/specifications/data-contracts.md` §2: humans from the OS session, agents/services from a signed delegation token; self-declared roles, expired grants, or grants outside the delegator's authority SHALL be rejected.
 
 #### Scenario: Unauthorized search
 - **WHEN** an agent requests another organization's scope without a grant
@@ -87,3 +87,11 @@
 #### Scenario: Approval without role
 - **WHEN** a principal without an approver role attempts R2 approval
 - **THEN** it is rejected
+
+#### Scenario: Self-declared human is rejected
+- **WHEN** an agent submits an event with `type: "human"` and an approver role but no signed delegation
+- **THEN** the principal is rejected and the attempt is audited
+
+#### Scenario: Expired grant
+- **WHEN** the effective expiry (`min(principal, grant)`) has passed
+- **THEN** the operation is denied

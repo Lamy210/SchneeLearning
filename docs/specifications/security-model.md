@@ -223,7 +223,7 @@
 | SEC-INV-013 | 外部Skillのスクリプトはサンドボックス外で実行されない。 |
 | SEC-INV-014 | D3はどの永続化層・ログ・LLM送信にも現れない（テストで検証）。 |
 | SEC-INV-015 | 承認・失効記録の検証に失敗した知識は `Quarantined` として扱い、検索・ロードしない。 |
-| SEC-INV-016 | 保護対象の制御プレーン（正本リスト）: `.schnee/policies/`、承認・失効記録、`biome.json`、`.lefthook.yml`、`tsconfig.json`、`vitest.config.*`、CIワークフロー、`package.json` scripts、`.lefthook/`、`.git/hooks/*`、製品ソース、依存、実行権限。学習プロセスはこれらを変更できない。 |
+| SEC-INV-016 | 保護対象の制御プレーン（正本リスト）: `.schnee/policies/`、承認・失効記録、`schnee.config.json`、`.mcp.json`、`.claude/settings.json`、`opencode.json(c)`、`biome.json`、`.lefthook.yml`、`tsconfig.json`、`vitest.config.*`、CIワークフロー、`package.json` scripts、`.lefthook/`、`.git/hooks/*`、製品ソース、依存、実行権限。学習プロセスはこれらを変更できない。 |
 | SEC-INV-017 | 承認チェーンの巻き戻し（ブランチ切替、force push、古いバックアップ）を検出した場合、影響対象を `Quarantined` として扱い、人間の明示確認なしに有効化しない（fail closed）。 |
 | SEC-INV-018 | 承認は ApprovalManifest の digest に束縛され、成果物・スコープ・権限・リスク・適用条件のいずれかの変更で無効になる。 |
 

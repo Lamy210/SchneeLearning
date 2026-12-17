@@ -16,7 +16,7 @@ SchneeLearningは自身の経験から知識・Skillを更新する。将来は�
 学習プロセスが書き込める対象を**ホワイトリスト**で制限する:
 
 - 許可: 学習候補、Episode、知識レコード（承認後）、Skill本体（承認後）、評価記録、利用履歴。
-- 禁止: `.schnee/policies/`、承認・失効記録（承認サービス経由のみ）、`biome.json`、`.lefthook.yml`、`tsconfig.json`、`vitest.config.*`、CIワークフロー、`package.json` の scripts、`.lefthook/`、フック設定、`.git/hooks/*`、SchneeLearning自身のソースコード、依存、インストール済みSkillの実行権限。
+- 禁止: `.schnee/policies/`、承認・失効記録（承認サービス経由のみ）、`schnee.config.json`、`.mcp.json`、クライアント設定（`.claude/settings.json`、`opencode.json(c)`）、`biome.json`、`.lefthook.yml`、`tsconfig.json`、`vitest.config.*`、CIワークフロー、`package.json` の scripts、`.lefthook/`、フック設定、`.git/hooks/*`、SchneeLearning自身のソースコード、依存、インストール済みSkillの実行権限。
 
 追加の境界:
 

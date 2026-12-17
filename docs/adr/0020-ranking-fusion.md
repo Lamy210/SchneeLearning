@@ -19,7 +19,7 @@ Reciprocal Rank Fusion（RRF）を採用する。
 score(d) = Σ_arm w_arm / (k + rank_arm(d)),  k = 60
 ```
 
-初期重み（暫定）: exact 1.5、bm25 1.0、trigram 0.8、feature 0.6、dictionary 0.6、dense 1.0。完全一致はタイブレークとして扱う。重みはRecallBenchのdevで調整し、testで固定する。再ランキングは融合後に行い、RRFスコアを再計算しない（順位の並べ替えのみ）。MMRで多様性を確保する。
+初期重み（暫定）: bm25 1.0、trigram 0.8、feature 0.6、dictionary 0.6、dense 1.0。完全一致はRRFのアームではなく、優先候補の保証とタイブレークとして扱う（重みを持たない）。重みはRecallBenchのdevで調整し、testで固定する。再ランキングは融合後に行い、RRFスコアを再計算しない（順位の並べ替えのみ）。MMRで多様性を確保する。
 
 ## Alternatives
 

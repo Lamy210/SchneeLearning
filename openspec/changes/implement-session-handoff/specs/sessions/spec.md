@@ -87,3 +87,14 @@
 #### Scenario: 削除
 - **WHEN** `schnee session forget <id>` を実行する
 - **THEN** 対象のセッションとスナップショットが削除され、結果が記録される
+
+### Requirement: Snapshot carries scope and classification
+`SESS-170` A `SessionSnapshot` SHALL include its `scope` and `classification` (maximum of its parts), and sharing or import SHALL verify them.
+
+#### Scenario: Shared snapshot
+- **WHEN** a snapshot is shared
+- **THEN** its classification is checked and D2 is not committed to Git without explicit approval
+
+#### Scenario: Search authorization
+- **WHEN** a snapshot is searched by another user
+- **THEN** the scope filter applies

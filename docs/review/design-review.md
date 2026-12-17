@@ -134,7 +134,7 @@
 | capability内の要件名重複 | 0 |
 | 日本語シナリオ記法の誤記 | 0 |
 | `node tools/spec/check-specs.mjs` | 0 findings（144ファイル） |
-| `node tools/spec/check-ids.mjs` | 0 findings（206 ID） |
+| `node tools/spec/check-ids.mjs` | 0 findings（594 ID。206は H-07 以前の検出数） |
 
 ### 5.2 独立サブエージェント再レビュー
 
@@ -244,3 +244,72 @@ PR #1 に対して追加の設計・仕様レビューを受領した（Request 
 - 署名鍵の運用（信頼鍵の配布・失効）。
 - 仕様リンタのAST化（現在は表の先頭セルのみ）。
 - SLOの実測、Embeddingの品質、Shadow評価などのP1項目。
+
+
+## 9. 追加サブエージェントレビュー（2026-12-18、PR #1 修正後）
+
+PR #1 の追加レビュー対応後に、独立レビューを3領域で再実行した（ガバナンス/セキュリティ、学習/Skill/検索、文書/プロセス整合性）。
+
+### 9.1 文書・プロセス整合性レビュー（完了）
+
+結果: Medium 5、Low 6、Nit 1。Critical/High なし。全件修正済み。
+
+| 重大度 | 指摘 | 対応 |
+| --- | --- | --- |
+| Medium | トレーサビリティに新規ID（LEARN-035〜038, SRCH-013, SKILL-050〜055, SKILL-INV-13, SEC-INV-017/018, DATA-017/018, QG-080〜084, QG-110〜113）が未反映 | ファミリー範囲を実IDへ更新 |
+| Medium | `PR-UX-001〜007` が未追跡 | PR-UX行を追加 |
+| Medium | P0-B の P0-13/14 が P0-C の P0-10 に依存しウェーブ順と矛盾 | P0-10 を P0-B へ移動 |
+| Medium | `requirements.json` の `$schema` 参照先が存在しない | `docs/requirements.schema.md` を作成 |
+| Medium | `LB-1`/`QFL-1` の予約がなくChange-local IDを検査できない | `reservedChangePrefixes` に追加 |
+| Low | P1表が空行で分断 | 修正 |
+| Low | P番号とC番号の対応が不明 | 対応表を traceability §4 に追加 |
+| Low | レビュー記録のID検出数が206のまま | 594へ更新（206はH-07以前） |
+| Low | MCP SDKライセンスの記載が文書間で不一致 | npm MIT / GitHub NOASSERTION / LICENSE要確認に統一 |
+| Low | traceabilityのDATA/QG行が重複 | 統合 |
+| Low | `integrate-*` が実在しないChange名 | 実名を列挙 |
+| Nit | 「后」「。。」 | 修正 |
+
+### 9.2 ガバナンス/セキュリティレビュー（完了）
+
+結果: Critical 1、High 5、Medium 6。全件修正済み。
+
+| 重大度 | 指摘 | 対応 |
+| --- | --- | --- |
+| Critical | Principal の確立・認証が未定義（承認偽装） | data-contracts §2 に認証規則（人間=OSセッション、エージェント=署名付き委任）、grant ⊆ org、委任時部分集合、有効期限の交差、session一致、`sg_`永続化と失効対象化を追加。`CLNT-UC-008` にシナリオ追加 |
+| High | 生成者 principal がレコードにない | KnowledgeRecord / LearningCandidate / SkillRecord に `generatedBy`、ApprovalRecord の approver に `principalId`/`role`/`requestedRole` を追加 |
+| High | 水位の保存先・祖先検証・不在時の扱いが不明 | push済みアンカーへのミラー、同位置ハッシュ不一致の検出、水位不在+承認ありは隔離、失効記録への署名を追加 |
+| High | 承認の有効期限・世代がない | `expiresAt`、`subjectEpoch`、`GOV-013`、`SKL-013` を追加。検疫解除は新世代の承認を要求 |
+| High | 失効の版範囲と再承認参照がない | `RevocationRecord.subject.version/contentHash`、`ApprovalManifest.revocationRefs`、版別パスを定義 |
+| High | artifactDigest が policy/grant 未定義。分類・grant権限・policy rules が対象外 | subjectType 別の定義と governance 項目を追加 |
+| Medium | ハッシュ計算の循環（signature が hash 対象） | `sha256(domain || canonical(record without hash and signature))` に修正 |
+| Medium | scopeKey がレコードになく、レイアウトがスコープ別でない | `scopeKey` を追加し `.schnee/governance/<scopeKey>/` に分離 |
+| Medium | Fencing token が副作用書込に適用されない | `(jobId, fencingToken)` を全ジョブ由来書込で検証（`DATA-018`） |
+| Medium | 信頼度がクライアント申告 | コアが再導出し申告値を無視（`LEARN-070`） |
+| Medium | スナップショットに scope/classification がない | `SESS-170` で追加 |
+| Medium | 制御プレーン一覧に設定・クライアント設定がない | `SEC-INV-016` と ADR-0030 に追加 |
+
+### 9.3 学習/Skill/検索レビュー（完了）
+
+結果: High 2、Medium 10。Criticalなし。全件修正済み。
+
+| 重大度 | 指摘 | 対応 |
+| --- | --- | --- |
+| High | 既定リスク表と §7.1 が矛盾（hypothesis R0、repo fact R0、org decision R1） | hypothesis は R1（検証済みのみ R0）、fact は component かつ決定的根拠のみ R0、org の decision/procedure は R2 へ整合 |
+| High | exact を RRFアーム（重み1.5）とタイブレーク専用で二重定義 | exact を優先候補保証+タイブレーク専用に確定し、重み表から削除（search-engine §6.1、ADR-0020、design） |
+| Medium | `spans` の offset 基準が不明 | `original` の UTF-16 コード単位と明記し、正規化写像を保持 |
+| Medium | Feature Hashing のバケットが8bitのみ | `readUInt32LE(0) % dims` と `digest[4]&1` の符号に固定 |
+| Medium | 共有コーパスの `authorized` が複数 principal で不定 | ケース側 `expected.unauthorizedDocIds` へ移し参照ACLで導出 |
+| Medium | No-answer Accuracy が2成分で基準が単一 | balanced accuracy を正式指標とし、感度・特異度・FPRを別掲・別閾値 |
+| Medium | 片側CIの向きが誤り | 劣化は「上側CI<0」、改善は「下側CI>0」 |
+| Medium | レイテンシ測定回数が不一致（100 vs 30） | 正式100回、スモーク30回と役割を明記 |
+| Medium | LearningBench の提案/タスクが A〜G のまま | A〜G2（8条件）へ更新 |
+| Medium | 検索ベンチの提案/タスクに無効知識指標がない | `Invalid Knowledge Retrieval Rate` を追加 |
+| Medium | INV-02（version 束縛）と SKILL-050（version なしキー）が矛盾 | 承認は manifestDigest に束縛し、version は記録、同一 digest は再利用と統一 |
+| Medium | 段階18の担当が P1 表記で、LearningBench を運用データの生成元と誤認 | P0 に修正し、`EffectivenessReport` の所有者を implement-feedback-learning に明記 |
+
+### 9.4 現時点の判定
+
+- 第9節の3レビューで新規に報告された Critical 1、High 7、Medium 16 はすべて修正済み（Low/Nit は §9.1）。
+- 最終の独立検証（8項目）: 5項目は即時「解消」、3項目（承認epoch、リスク表、exactアーム）は「部分解消」→ 修正済み。最終状態で未解決の Critical/High は 0。
+- 実装段階で検証すべき項目（管理型MCPによる失効強制、署名鍵運用、実クライアントのセッション手段）は `OPEN-*` として残る。
+- これ以降の新規指摘は、PRレビューまたは実装フェーズで扱い、本記録を更新する。

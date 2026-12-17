@@ -62,8 +62,8 @@ flowchart LR
 | ウェーブ | 目的 | 対象 |
 | --- | --- | --- |
 | P0-A 安全な基盤 | 保存・承認・契約・品質の土台 | P0-01, P0-02, P0-03, P0-04, P0-05 |
-| P0-B 最小の自律学習ループ | 収集→候補→承認→検索→適用 | P0-06, P0-07, P0-08, P0-09, P0-13, P0-14 |
-| P0-C 品質評価と初期リリース | 引き継ぎ・品質・評価・配布 | P0-10, P0-11, P0-12, P0-15 |
+| P0-B 最小の自律学習ループ | 収集→候補→承認→検索→引き継ぎ→適用 | P0-06, P0-07, P0-08, P0-09, P0-10, P0-13, P0-14 |
+| P0-C 品質評価と初期リリース | 品質・評価・配布 | P0-11, P0-12, P0-15 |
 
 ### 3.3 Change一覧
 
@@ -87,7 +87,7 @@ flowchart LR
 
 ### 3.4 Exit Criteria（P0）
 
-1. `schnee init` 后、設定なしでイベント収集と検索が動く。
+1. `schnee init` 後、設定なしでイベント収集と検索が動く。
 2. Claude Code と OpenCode の両方で基本ループの統合テストが通る。
 3. RecallBench P0-mini が実行でき、権限外取得・失効混入が0。
 4. 日英8分類の縮小セットで基本検索が動作（Embeddingなし）。
@@ -110,7 +110,6 @@ Skillの自動生成・評価・進化、多言語Embedding、複数エージェ
 | P1-15 | `implement-multilingual-embeddings` | e5-small、Transformers.js、ベクトル保存・無効化、正確スキャン、フォールバック | P0-08, P0-12 |
 | P1-16 | `implement-experience-importer` | 過去セッション、Git履歴、PR、レビューの取込と同意・匿名化 | P0-10, P0-02 |
 | P1-17 | `implement-skill-evolution` | Skillコンパイラ、バイリンガル生成、評価、更新・統合、ロールバック | P0-09, P0-12 |
-
 | P1-18 | `implement-cross-client-sharing` | クライアント間の知識共有、帰属、競合解決 | P0-13, P0-14 |
 | P1-19 | `implement-organization-sync` | 組織スコープ同期、認可、暗号化、競合 | P1-18 |
 

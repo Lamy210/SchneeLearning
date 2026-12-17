@@ -150,7 +150,7 @@ stateDiagram-v2
 | ID | 不変条件 |
 | --- | --- |
 | SKILL-INV-01 | `Active` のSkillのみがクライアントへエクスポート・ロードされる。 |
-| SKILL-INV-02 | 承認は `ApprovalManifest.manifestDigest`（全成果物ファイル + scope + capabilities + risk + appliesWhen + notAppliesWhen + requires + conflictsWith + sandboxProfile）と `version` に束縛され、いずれかの変更で自動無効。 |
+| SKILL-INV-02 | 承認は `ApprovalManifest.manifestDigest`（全成果物ファイル + scope + classification + capabilities + risk + appliesWhen + notAppliesWhen + requires + conflictsWith + sandboxProfile + 失効参照）に束縛され、いずれかの変更で自動無効。`version` は承認記録に保存するが、`manifestDigest` が同一なら再利用キーは同一とする（SKILL-050）。 |
 | SKILL-INV-03 | `Revoked` は終端。再有効化は新IDのSkillとしてのみ。 |
 | SKILL-INV-04 | 状態遷移は `statusVersion` のCASで行い、並行遷移の敗者は再読込する。 |
 | SKILL-INV-05 | 生成者と R1/R2 の承認者を分離する（同一エージェント不可）。R2ではレビュー担当と承認者も分離する（単一ユーザー環境は例外として理由を記録）。 |
@@ -199,7 +199,7 @@ stateDiagram-v2
 
 ## 8.1 承認の再利用と冪等性
 
-- SKILL-050: 承認キーは `(manifestDigest, risk, requiredApproverRole)` で一意化し、同一キーへの再承認要求を抑止する。
+- SKILL-050: 承認キーは `(manifestDigest, subjectEpoch, risk, requiredApproverRole)` で一意化し、同一キーへの再承認要求を抑止する。`subjectEpoch` は対象レコードが保持する単調増加カウンタで、状態変更・検疫・失効・承認無効化のたびに増加する。
 - SKILL-051: `manifestDigest` が不変で有効期限内の承認は、新しいセッション・クライアントでも再利用する。成果物・スコープ・権限・リスク・適用条件が変わった場合のみ再評価する。
 - SKILL-052: 承認操作は冪等である。同一リクエストの再送は同一結果を返し、承認記録を二重作成しない。
 - SKILL-053: 承認状態を `approved` / `rejected` / `conflict` / `expired` / `revoked` として明示し、競合時は正準リゾルバーと人間レビューに従う。
