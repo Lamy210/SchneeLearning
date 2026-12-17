@@ -1,0 +1,148 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export interface Migration {
+  id: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    id: "0001_initial",
+    sql: `
+CREATE TABLE events (
+  id TEXT PRIMARY KEY,
+  event_key TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  session_id TEXT,
+  scope_key TEXT NOT NULL,
+  trust TEXT NOT NULL,
+  occurred_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  redaction TEXT NOT NULL
+);
+CREATE INDEX events_session_time ON events (session_id, occurred_at);
+
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  priority INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  available_at TEXT NOT NULL,
+  lease_owner TEXT,
+  lease_expires_at TEXT,
+  lease_fencing_token INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX jobs_ready ON jobs (state, available_at, priority);
+`,
+  },
+  {
+    id: "0002_search",
+    sql: `
+CREATE TABLE doc_meta (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  revoked INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT,
+  content_hash TEXT NOT NULL,
+  title TEXT NOT NULL,
+  language TEXT NOT NULL
+);
+CREATE INDEX doc_meta_scope ON doc_meta (scope_key, status);
+CREATE VIRTUAL TABLE doc_bm25 USING fts5(id UNINDEXED, title, body, tags, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE doc_trigram USING fts5(id UNINDEXED, body, tokenize='trigram');
+CREATE TABLE doc_exact (id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (id, field, value));
+CREATE INDEX doc_exact_value ON doc_exact (value);
+CREATE TABLE doc_feature_raw (id TEXT PRIMARY KEY, features BLOB NOT NULL, content_hash TEXT NOT NULL);
+CREATE TABLE doc_features (id TEXT PRIMARY KEY, vector BLOB NOT NULL, idf_version TEXT NOT NULL, content_hash TEXT NOT NULL);
+CREATE TABLE feature_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`,
+  },
+];
+
+export function openDatabase(path: string): DatabaseSync {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(
+    "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+  );
+  return db;
+}
+
+export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const value = fn();
+    db.exec("COMMIT");
+    return value;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // preserve the original error
+    }
+    throw error;
+  }
+}
+
+export function migrate(db: DatabaseSync): string[] {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
+  );
+  const applied: string[] = [];
+  for (const migration of MIGRATIONS) {
+    if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) continue;
+    try {
+      withTransaction(db, () => {
+        // another process may have applied it between our check and the transaction
+        if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) return;
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(
+          migration.id,
+          new Date().toISOString(),
+        );
+        applied.push(migration.id);
+      });
+    } catch (error) {
+      if (db.prepare("SELECT id FROM schema_migrations WHERE id = ?").get(migration.id)) continue;
+      throw error;
+    }
+  }
+  return applied;
+}
+
+export function schemaVersion(db: DatabaseSync): string | undefined {
+  const row = db.prepare("SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1").get() as
+    | { id?: string }
+    | undefined;
+  return row?.id;
+}
+
+export function integrityCheck(db: DatabaseSync): string {
+  const row = db.prepare("PRAGMA integrity_check").get() as
+    | { integrity_check?: string }
+    | undefined;
+  return row?.integrity_check ?? "unknown";
+}
+
+export function hasFts5(db: DatabaseSync): boolean {
+  try {
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS __fts5_probe USING fts5(x, tokenize='trigram')");
+    db.exec("DROP TABLE __fts5_probe");
+    return true;
+  } catch {
+    return false;
+  }
+}

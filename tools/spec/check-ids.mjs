@@ -3,7 +3,7 @@
 // - 同一IDが異なる意味で定義されていないか
 // - すべてのIDが docs/requirements.json の名前空間に属するか
 // - Change-local の予約接頭辞が所有Changeの外で使われていないか
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,9 +56,7 @@ const findings = [];
 for (const [id, entries] of definitions) {
   const contexts = new Set(entries.map((e) => e.context));
   if (contexts.size > 1) {
-    findings.push(
-      `AMBIGUOUS ${id}: ${entries.map((e) => `${e.file}:${e.line}`).join(", ")}`,
-    );
+    findings.push(`AMBIGUOUS ${id}: ${entries.map((e) => `${e.file}:${e.line}`).join(", ")}`);
   }
   const family = registry.families
     .filter((f) => id.startsWith(f.prefix))
@@ -72,14 +70,19 @@ for (const r of registry.reservedChangePrefixes) {
     if (!id.startsWith(r.prefix)) continue;
     for (const e of entries) {
       if (!e.file.startsWith(owned)) {
-        findings.push(`OUT_OF_NAMESPACE ${id} (${r.prefix} is reserved for ${r.change}) at ${e.file}:${e.line}`);
+        findings.push(
+          `OUT_OF_NAMESPACE ${id} (${r.prefix} is reserved for ${r.change}) at ${e.file}:${e.line}`,
+        );
       }
     }
   }
 }
 
 function textOf(path) {
-  if (statSync(path).isDirectory()) return walk(path).map((f) => readFileSync(f, "utf8")).join("\n");
+  if (statSync(path).isDirectory())
+    return walk(path)
+      .map((f) => readFileSync(f, "utf8"))
+      .join("\n");
   return readFileSync(path, "utf8");
 }
 for (const f of registry.families) {
@@ -97,5 +100,7 @@ for (const f of registry.families) {
 
 findings.sort();
 for (const f of findings) console.log(f);
-console.log(`checked ${definitions.size} ids across ${files.length} files; findings: ${findings.length}`);
+console.log(
+  `checked ${definitions.size} ids across ${files.length} files; findings: ${findings.length}`,
+);
 process.exit(findings.length ? 1 : 0);

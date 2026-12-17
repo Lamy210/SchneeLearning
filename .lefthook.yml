@@ -1,0 +1,22 @@
+min_version: 2.0.0
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{ts,tsx,js,jsx,json,jsonc}"
+      run: bunx biome check --staged --no-errors-on-unmatched
+    secrets:
+      run: bunx secretlint --maskSecrets "**/*"
+    openspec:
+      run: bun run openspec:validate
+pre-push:
+  parallel: false
+  commands:
+    typecheck:
+      run: bun run typecheck
+    unit:
+      run: bun run test:unit
+    build:
+      run: bun run build
+    arch:
+      run: bun run check:arch

@@ -62,16 +62,20 @@ for (const file of mdFiles) {
 // ADR索引とファイルの一致
 const adrDir = join(root, "docs/adr");
 const adrIndex = readFileSync(join(adrDir, "README.md"), "utf8");
-const adrFiles = readdirSync(adrDir).filter((f) => /^\d{4}-.*\.md$/.test(f)).sort();
+const adrFiles = readdirSync(adrDir)
+  .filter((f) => /^\d{4}-.*\.md$/.test(f))
+  .sort();
 for (const f of adrFiles) {
   if (!adrIndex.includes(f)) add(join(adrDir, "README.md"), `ADR not listed: ${f}`);
   const status = readFileSync(join(adrDir, f), "utf8").match(/^\| Status \| (.+?) \|$/m)?.[1] ?? "";
   const kind = (status.match(/(Accepted|Proposed|Superseded|Rejected)/) ?? [])[1];
   const row = adrIndex.split("\n").find((l) => l.includes(f)) ?? "";
-  if (kind && !row.includes(kind)) add(join(adrDir, "README.md"), `status mismatch for ${f}: file=${kind}`);
+  if (kind && !row.includes(kind))
+    add(join(adrDir, "README.md"), `status mismatch for ${f}: file=${kind}`);
 }
 for (const m of adrIndex.matchAll(/\[ADR-\d{4}\]\((\d{4}-[^)]+\.md)\)/g)) {
-  if (!adrFiles.includes(m[1])) add(join(adrDir, "README.md"), `index references missing ADR: ${m[1]}`);
+  if (!adrFiles.includes(m[1]))
+    add(join(adrDir, "README.md"), `index references missing ADR: ${m[1]}`);
 }
 
 // OpenSpec構造
@@ -98,7 +102,8 @@ for (const name of readdirSync(changesDir)) {
     let currentReq = null;
     let scenarios = 0;
     const flush = () => {
-      if (currentReq !== null && scenarios === 0) add(spec, `requirement without scenario: ${currentReq}`);
+      if (currentReq !== null && scenarios === 0)
+        add(spec, `requirement without scenario: ${currentReq}`);
     };
     lines.forEach((line) => {
       if (line.startsWith("### Requirement:")) {
