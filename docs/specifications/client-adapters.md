@@ -87,7 +87,7 @@ interface ModelProvider {
 | CLNT-008 | 収集するデータは最小限で、機密除去をクライアント境界で行う（多層防御の一層目）。 |
 | CLNT-009 | 共通最小イベント集合を定義する: session.started/ended、prompt.submitted、tool.completed/failed、agent.response（`Stop` または idle 相当）、checkpoint。クライアントが欠くイベントは利用可能な代替で補い、欠落を記録する。 |
 | CLNT-010 | 未知のイベント/フックは全クライアントで同一方針: 保存して記録し、学習では無視し、警告は `schnee doctor` に集約する。クライアントごとに挙動を変えない。 |
-| CLNT-011 | 実行主体は `Principal`（human/agent/service）として解決し、`ScopeGrant` と `Role` により、検索・イベント登録・承認・失効・Skill取得・エクスポート・同期の全入口で認可する。クライアントが申告したスコープのみを信頼しない。 |
+| CLNT-011 | 実行主体は `Principal`（human/agent/service）として解決し、`ScopeGrant` と `Role` により、検索・イベント登録・承認・失効・Skill取得・エクスポート・同期の全入口で認可する。クライアントが申告したスコープのみを信頼しない。OSユーザーIDは人間とAIを区別しないため、R2承認は独立した `ApprovalBroker` が発行する `HumanApprovalProof` を必須とし、非対話CLI操作を人間承認として扱わない。 |
 | CLNT-012 | Skillの配布は管理型MCPロード（ロード時に失効・権限を強制）を既定とし、実行可能Skillはロード直前と実行直前に有効性・権限を再検証する。失効を強制できないクライアントには危険なSkillを自動エクスポートしない。 |
 
 ### 3.1 認証情報の範囲
@@ -100,6 +100,8 @@ interface ModelProvider {
 | ユーザー明示提供の連携資格情報 | 組織同期トークン、外部LLM APIキー、Paperclip接続トークン | 接続層のみで利用。環境変数等から取得し、平文で設定ファイル・Git・ログへ保存しない。利用時に監査に記録（値は記録しない）。 |
 
 静的検査は「クライアント所有」を対象とし、連携資格情報はコードレビューとログ検査で管理する。
+
+**イベント種別の対応**: `session.checkpoint.*` と `session.idle` は `LearningEvent` 種別ではなく、`SessionSnapshot.trigger` とジョブ種別で表現する。`permission.decision` はクライアントの権限イベントとしてメタデータに記録し、学習イベント種別ではない。
 
 ## 4. Claude Code アダプター
 

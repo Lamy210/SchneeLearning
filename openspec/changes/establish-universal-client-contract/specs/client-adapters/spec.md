@@ -62,36 +62,28 @@
 - **WHEN** クライアントが未知のフィールドを追加する
 - **THEN** 拡張フィールドとして保存され、正規化は壊れない
 
-### Requirement: Adapter conformance kit with golden events
-`CLNT-UC-007` The project SHALL provide a conformance kit containing a mock adapter, golden client-event fixtures, and a shared test suite; every adapter (Claude Code, OpenCode, Codex, Paperclip, future) SHALL pass it.
+### Requirement: ゴールデンイベント付きのアダプター適合キット
+`CLNT-UC-007` プロジェクトは、モックアダプター、クライアントイベントのゴールデンフィクスチャ、共有テストスイートからなる適合キットを提供しなければならず（SHALL）、すべてのアダプター（Claude Code、OpenCode、Codex、Paperclip、将来のもの）はこれを通過しなければならない（SHALL）。
 
-#### Scenario: New adapter
-- **WHEN** a new client adapter is implemented
-- **THEN** it passes the same conformance suite as existing adapters
+#### Scenario: 新しいアダプター
+- **WHEN** 新しいクライアントアダプターを実装する
+- **THEN** 既存アダプターと同じ適合スイートに合格する
 
-#### Scenario: Golden equivalence
-- **WHEN** equivalent Claude Code and OpenCode events are replayed
-- **THEN** they normalize to the same `LearningEvent` (client metadata only in `source`)
+#### Scenario: ゴールデン等価性
+- **WHEN** 等価なClaude CodeとOpenCodeのイベントを再生する
+- **THEN** 同一の `LearningEvent` に正規化される（クライアント情報は `source` のみ）
 
-### Requirement: Every entry point authorizes a resolved principal
-`CLNT-UC-008` Search, event ingest, approval, revocation, skill fetch, export, and sync SHALL resolve a `Principal` (human/agent/service) and check `ScopeGrant` and `Role`; a client-declared scope alone SHALL NOT be trusted. Principal authentication SHALL follow `docs/specifications/data-contracts.md` §2: humans from the OS session, agents/services from a signed delegation token; self-declared roles, expired grants, or grants outside the delegator's authority SHALL be rejected.
+### Requirement: すべての入口が解決済みPrincipalを認可する
+`CLNT-UC-008` 検索、イベント登録、承認、失効、Skill取得、エクスポート、同期は、`Principal`（human/agent/service）を解決し、`ScopeGrant` と `Role` を検査しなければならない（SHALL）。クライアントが申告したスコープのみを信頼してはならない（SHALL NOT）。Principalの認証は `docs/specifications/data-contracts.md` §2 に従わなければならない（SHALL）: OSユーザーIDはローカル操作者の識別のみ、エージェント/サービスは署名付き委任トークンを要求し、自己申告ロール・期限切れgrant・委任元の権限を超えるgrantは拒否する。R2承認は、エージェント実行環境から鍵に到達できない `ApprovalBroker` が発行する `HumanApprovalProof` を必須とし、非対話CLI操作を人間承認として扱ってはならない（SHALL NOT）。
 
-#### Scenario: Unauthorized search
-- **WHEN** an agent requests another organization's scope without a grant
-- **THEN** the request is rejected and audited
+#### Scenario: 自己申告の人間を拒否
+- **WHEN** エージェントが署名付き委任なしに `type: "human"` と承認者ロールを提出する
+- **THEN** Principalは拒否され、試行が監査される
 
-#### Scenario: Delegated agent expires
-- **WHEN** a delegated principal's grant expires
-- **THEN** further operations are rejected
+#### Scenario: 期限切れgrant
+- **WHEN** 実効期限（`min(principal, grant)`）を過ぎている
+- **THEN** 操作は拒否される
 
-#### Scenario: Approval without role
-- **WHEN** a principal without an approver role attempts R2 approval
-- **THEN** it is rejected
-
-#### Scenario: Self-declared human is rejected
-- **WHEN** an agent submits an event with `type: "human"` and an approver role but no signed delegation
-- **THEN** the principal is rejected and the attempt is audited
-
-#### Scenario: Expired grant
-- **WHEN** the effective expiry (`min(principal, grant)`) has passed
-- **THEN** the operation is denied
+#### Scenario: 非対話の承認
+- **WHEN** エージェントがCLIを非対話で実行してR2承認を試みる
+- **THEN** ブローカーの人間確認証明がないため拒否される

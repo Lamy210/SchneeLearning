@@ -133,34 +133,34 @@
 - **WHEN** R0承認が蓄積する
 - **THEN** 設定されたサンプルが人間監査キューに登録され、記録される
 
-### Requirement: Evidence sources are counted independently
-`LEARN-091` Evidence derived from the same source SHALL be grouped and counted once (`sourceGroup`), so copied information cannot act as multiple independent supports.
+### Requirement: 根拠の情報源を独立に数える
+`LEARN-091` 同一情報源から派生した証拠はグループ化して1票として数えなければならない（`sourceGroup`、SHALL）。コピーされた情報を複数の独立した根拠として扱ってはならない（SHALL NOT）。
 
-#### Scenario: Copied review and prompt
-- **WHEN** the same sentence appears in a prompt and in a review copied from it
-- **THEN** it counts as one evidence group
+#### Scenario: コピーされたレビューとプロンプト
+- **WHEN** 同一文がプロンプトと、そこからコピーされたレビューに現れる
+- **THEN** 1つの証拠グループとして数えられる
 
-#### Scenario: Independent test
-- **WHEN** a test independently confirms the cause
-- **THEN** it is a separate evidence group
+#### Scenario: 独立したテスト
+- **WHEN** テストが原因を独立に確認する
+- **THEN** 別の証拠グループになる
 
-### Requirement: Generated knowledge cannot self-cite
-`LEARN-092` AI-generated knowledge SHALL NOT raise confidence by being re-cited by another AI step; confidence SHALL NOT exceed the original evidence.
+### Requirement: 生成知識は自己引用できない
+`LEARN-092` AI生成の知識は、別のAI処理が再引用することで信頼度を上げてはならず（SHALL NOT）、信頼度は元の根拠を超えてはならない（SHALL NOT）。
 
-#### Scenario: Re-citation
-- **WHEN** a generated lesson is cited by a later summarizer as evidence
-- **THEN** its confidence does not increase and the origin is recorded
+#### Scenario: 再引用
+- **WHEN** 生成された教訓が後段の要約器によって根拠として引用される
+- **THEN** 信頼度は上がらず、出所が記録される
 
-### Requirement: Failure causes are classified
-`LEARN-093` Cause analysis SHALL classify failures as model, specification, environment, tool, knowledge, or unknown, and SHALL mark uncertain classifications.
+### Requirement: 失敗の原因を分類する
+`LEARN-093` 原因分析は失敗をモデル、仕様、環境、ツール、知識、不明 に分類しなければならず（SHALL）、不確実な分類を明示しなければならない（SHALL）。
 
-#### Scenario: Flaky environment
-- **WHEN** a test fails intermittently due to environment
-- **THEN** it is classified as environment (or unknown) and not turned into a code lesson
+#### Scenario: 不安定な環境
+- **WHEN** テストが環境要因で断続的に失敗する
+- **THEN** 環境（または不明）として分類され、コードの教訓にしない
 
-### Requirement: Updating existing knowledge is preferred
-`LEARN-094` Before creating new knowledge, the pipeline SHALL decide whether an existing knowledge record or skill can be updated, and SHALL record the decision.
+### Requirement: 既存知識の更新を優先する
+`LEARN-094` 新しい知識を作る前に、既存の知識レコードまたはSkillを更新できないかを判定しなければならず（SHALL）、その判断を記録しなければならない（SHALL）。
 
-#### Scenario: Near duplicate exists
-- **WHEN** a near-duplicate active lesson exists
-- **THEN** an update/merge candidate is produced instead of a new record
+#### Scenario: 近似重複が存在する
+- **WHEN** 近似重複の有効な教訓がある
+- **THEN** 新規レコードではなく更新/統合候補を生成する

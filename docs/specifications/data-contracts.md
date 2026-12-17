@@ -21,6 +21,7 @@
 | DATA-007 | スキーマ変更は `schema_migrations`（SQLite）と Gitレコードの `schemaVersion` で管理する。 |
 | DATA-008 | Gitレコードは1ファイル1レコード、決定的シリアライズ（2スペースインデント、末尾改行）とする。 |
 | DATA-009 | 列挙は将来拡張のため `unknown` フォールバックを持つ。 |
+| DATA-019 | 列挙リテラルは小文字 snake_case（例 `active`, `pending_approval`）を正とし、文書中の表示名（Active, Pending Approval）は可読性のための表記である。コードと保存値はリテラルを使う。 |
 
 ### ID接頭辞
 
@@ -38,6 +39,8 @@
 | `ss_` | SessionSnapshot |
 | `dg_` | DiagnosticEnvelope |
 | `pol_` | PolicyRecord |
+| `sg_` | ScopeGrant |
+| `hap_` | HumanApprovalProof |
 | `vr_` | VerificationAttestation |
 
 ## 2. スコープ
@@ -74,22 +77,20 @@ interface Role {
 
 interface ScopeGrant {
   schemaVersion: 1;
-  id: string;              // sg_（永続レコード。RevocationRecord の対象にできる）
+  id: string;                  // sg_（永続レコード。RevocationRecord の対象にできる）
+  granteePrincipalId: string;  // 付与先 principal
   scope: ScopeRef;
   actions: ("read" | "write" | "approve" | "share")[];
-  grantedBy: string;       // principal id
+  version: number;
+  contentHash: string;
+  approvalEpoch: number;
+  grantedBy: string;           // principal id
   grantedAt: string;
+  parentGrantId?: string;      // 委任元 grant
+  inheritedActions?: string[]; // 親から継承した権限（⊆ 親の actions）
   expiresAt?: string;
-  revokedAt?: string;
+  revokedAt?: string;          // 親失効時は連鎖失効
 }
-
-// Principalの確立（認証）:
-// - 人間: OSのローカルセッション（uid）から解決し、組織・スコープはローカル設定で与える。
-// - エージェント/サービス: 人間または管理者が発行した署名付き委任トークンから解決する。
-//   自己申告のみの type:"human" や approver ロールを受理しない。
-// - 不変条件: 各grant.scope は principal.orgIds の配下。委任時は grant ⊆ 委任元grant。
-//   有効期限 = min(principal.expiresAt, grant.expiresAt)。session grant は sessionId と一致。
-// - 解決できない・期限切れ・不一致は拒否（deny）する。
 ```
 
 解決規則:
@@ -98,6 +99,50 @@ interface ScopeGrant {
 2. **認可**: ユーザーが所属する組織・アクセス権のあるリポジトリのみ。認可外は検索条件で除外。
 3. **優先**: 制約（`constraint`）は広いスコープ（organization）が強い。個人のプライバシー設定は常に最優先。それ以外の知識は加算的に候補化し、矛盾は `Contradiction` として扱う（`docs/specifications/learning-engine.md` 6.2）。
 4. `repoId` はリモートURLに依存しないよう、正規化したリモートURLのSHA-256先頭16文字＋表示名を設定に保存する。
+
+### 2.1 Principalの確立とGrant
+
+- 人間: OSのローカルセッション（uid）で「ローカル操作者」を識別する。ただし同一UIDでAIプロセスも動くため、これは人間承認の根拠にならない。
+- エージェント/サービス: 人間または管理者が発行した署名付き委任トークンから解決する。自己申告のみの `type:"human"` や approver ロールを受理しない。
+- 不変条件: 各 `grant.scope` は `principal.orgIds` の配下。委任時は `grant ⊆ 委任元grant`。
+- 実効期限: `min(principal.expiresAt, grant.expiresAt, 親grantのexpiresAt...)`（チェーン全体の最小値）。session grant は `sessionId` と一致する。
+- Principalが保持するGrant一覧は自己申告であり、そのまま認可根拠にしない。永続レコードと照合し、親Grantの失効は子Grantを連鎖失効させる。Grantの権限変更は再承認を要する。
+- 解決できない・期限切れ・不一致は拒否（deny）する。
+
+### 2.2 人間承認の信頼境界
+
+- OSユーザーIDは同一UIDでAIプロセスも動くため、人間とエージェントを区別できない。OSセッションは「ローカル操作者」の識別にのみ使い、人間承認の根拠にしない。
+- R2承認は独立した `ApprovalBroker` が発行する `HumanApprovalProof` を必須とする。ブローカーはエージェントのプロセスから秘密鍵・署名APIへアクセスできない形（OSの生体認証/システムダイアログ、別デバイス等）で人間の存在を確認する。
+- 非対話のCLI操作は人間承認として扱わない。
+- ブローカーが利用できない場合、R2は `PendingApproval` のままであり、`Active` になれない。
+- 署名対象は `approvalId`、`manifestDigest`、`nonce`（一度だけ）、`expiresAt`、`principalId` とする。
+
+```ts
+interface HumanApprovalProof {
+  schemaVersion: 1;
+  id: string;              // hap_
+  approvalId: string;      // ap_
+  principalId: string;
+  manifestDigest: string;
+  nonce: string;
+  issuedAt: string;
+  expiresAt: string;
+  brokerId: string;
+  signature: string;       // ブローカー鍵。エージェント環境から読めない
+}
+
+interface ApprovalBroker {
+  id: string;
+  /** 人間の存在確認（OSの対話、生体認証等）を伴う。 */
+  requestApproval(input: {
+    approvalId: string;
+    manifestDigest: string;
+    nonce: string;
+    expiresAt: string;
+    principalId: string;
+  }): Promise<HumanApprovalProof>;
+}
+```
 
 ## 3. テキスト
 
@@ -137,6 +182,7 @@ type KnowledgeStatus =
   | "deprecated" | "revoked" | "expired";
 
 interface EvidenceRef {
+  sourceGroup?: string;     // 同一情報源の証拠を1票にまとめる
   type: "event" | "commit" | "file" | "test" | "diagnostic" | "review" | "url" | "session" | "skill";
   id: string;
   locator?: string;     // パス、行、URL
@@ -162,13 +208,14 @@ interface KnowledgeRecord {
   confidence: number;         // 0..1（根拠の強さ。事実=1を強制しない）
   risk: "R0" | "R1" | "R2";
   status: KnowledgeStatus;
-  subjectEpoch: number;       // 承認再利用キー用の状態世代
+  approvalEpoch: number;       // 承認再利用キー用の状態世代
   version: number;            // 単調増加
   supersedes: string[];       // kn_
   supersededBy?: string;
   related: string[];          // kn_
   contradicts: string[];
   evidence: EvidenceRef[];
+  durability: "ephemeral" | "persistent";
   sourceEvents: string[];     // ev_
   text: TextRecord;
   tags: string[];
@@ -214,6 +261,7 @@ interface LearningEvent {
   source: {
     client: "claude-code" | "opencode" | "git" | "cli" | "quality" | "importer" | "system";
     clientVersion?: string;
+    clientInstanceId?: string; // インストール/プロセス単位の識別子（冪等キーに使用）
     trust: "T0" | "T1" | "T2" | "T3";  // クライアント申告値。コアが型とアダプターIDから再導出し、申告値は無視する（不一致は記録）
   };
   sessionId?: string;      // ses_
@@ -227,7 +275,7 @@ interface LearningEvent {
 }
 
 // event_key の正準定義（全文書はこれを参照する）:
-// event_key = sha256(source.client + "\0" + (externalId ?? `${type}:${occurredAt}:${contentHash}`))
+// event_key = sha256(source.client + "\0" + (source.clientInstanceId ?? "unknown") + "\0" + (sessionId ?? "") + "\0" + type + "\0" + (externalId ?? `${occurredAt}:${contentHash}`))
 // externalId がある場合は再送に強く、ない場合は内容と時刻で近似する。
 // イベント登録と派生ジョブ登録は同一SQLiteトランザクション（Outbox）で行う。
 ```
@@ -260,7 +308,6 @@ interface LearningCandidate {
   proposedKind: KnowledgeKind | "skill";
   scope: ScopeRef;
   generatedBy: { principalId: string; sessionId?: string; clientId?: string };
-  generatedBy: { principalId: string; sessionId?: string; clientId?: string };
   title: string;
   statement: string;
   evidence: EvidenceRef[];
@@ -273,6 +320,7 @@ interface LearningCandidate {
   disposition: CandidateDisposition;
   dispositionReason?: string;
   relatedKnowledge: string[];
+  mergedFrom?: string[];
   contradictions: string[];
   skillRequired: boolean;
   pipelineVersion: string;
@@ -323,7 +371,7 @@ interface SkillRecord {
   version: number;
   status: SkillStatus;
   statusVersion: number;   // CAS
-  subjectEpoch: number;    // 承認再利用キー用の状態世代（状態変更・検疫・失効で増加）
+  approvalEpoch: number;    // 承認再利用キー用の状態世代。検疫・失効・承認対象の変更で増加し、通常のActive化では増加しない
   statusChangedAt: string;
   scope: ScopeRef;
   generatedBy: { principalId: string; sessionId?: string; clientId?: string };
@@ -334,23 +382,26 @@ interface SkillRecord {
   capabilities: ("read-files" | "write-files" | "run-scripts" | "network" | "spawn-agents")[];
   sandboxProfile?: string;
   risk: "R0" | "R1" | "R2";
+  classification: "D0" | "D1" | "D2";
   provenance: {
     eventIds: string[];
     knowledgeIds: string[];
     commits: string[];
+    changes: string[];
     external?: { url: string; commit?: string; license: string; author?: string };
   };
   validation: {
     schema: "passed" | "failed" | "pending";
     evidence: "passed" | "failed" | "pending";
     tests?: { passed: number; failed: number; lastRunAt?: string };
+    lastRunAt?: string;
     lastResult?: string;
   };
   review?: { reviewerId: string; reviewerType: "human" | "agent"; decision: "approved" | "changes_requested"; at: string; rationale: string };
-  approvalRef?: string;
+  approvalRef?: string;     // ap_ のみ（束縛ダイジェストは ApprovalRecord.subject.manifestDigest が持つ）
   contentHash: string;
-  approvalHash?: string;   // 承認時に束縛した ApprovalManifest.manifestDigest
   languages: string[];
+  translations?: TranslationRecord[];
   history: SkillHistoryEntry[];  // append-only
   createdAt: string;
   updatedAt: string;
@@ -374,7 +425,7 @@ interface ApprovalRecord {
   schemaVersion: 1;
   id: string;              // ap_
   subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string; manifestDigest: string };
-  subjectEpoch: number;    // 対象レコードの subjectEpoch を写す（検疫・失効・状態変更で増加）。再利用キーに含める
+  approvalEpoch: number;    // 対象レコードの approvalEpoch を写す（検疫・失効・承認対象の変更で増加。通常のActive化では増えない）。再利用キーに含める
   decision: "approved" | "rejected";
   risk: "R0" | "R1" | "R2";
   approver: { type: "human" | "agent" | "policy"; id: string; principalId: string; role: string; requestedRole: string };
@@ -388,6 +439,7 @@ interface ApprovalRecord {
   prevHash: string | null; // 監査チェーン（record内に一度だけ含める）
   hash: string;            // sha256("schnee/approval/v1\0" + canonical(record without hash and signature))
   signature?: string;      // hash への署名（ユーザー設定鍵またはGit署名）
+  humanProofRef?: string;  // hap_。R2では必須
 }
 
 // hashチェーンは偶発的な破損と単純な改変を検出するが、鍵なしでは意図的な再計算を防げない。
@@ -410,7 +462,7 @@ interface RevocationRecord {
 
 // 失効の効力: version 指定がなければ、そのIDの chainPosition 以前に作成された全バージョンに及ぶ。
 // それ以降の新バージョンは、失効を明示参照した新承認なしには有効化できない。
-// 承認と失効は同一スコープの単一チェーンを共有し、追記は排他制御（SQLite排他 or Git ref CAS）で行う。
+// 承認と失効は同一スコープの単一チェーンを共有し、追記は正本refへのCAS（必須）で行い、共通Gitディレクトリのロックは補助とする。
 // チェーン分岐を検出した場合は自動修復せず、人間レビューへ回す。
 
 // 承認対象の正準マニフェスト。承認は manifestDigest に束縛される。
@@ -418,13 +470,13 @@ interface ApprovalManifest {
   schemaVersion: 1;
   subjectType: "knowledge" | "skill" | "policy" | "scope-grant";
   subjectId: string;
-  version: number;
   scopeKey: string;
+  version: number;            // 識別子。manifestDigest の対象外（内容は artifactDigest が表す）
   // artifactDigest は subjectType ごとに定義する:
-  // - knowledge: canonical(text.original, kind, scope, applicability, risk)
+  // - knowledge: canonical(text.original, statement, kind, scope, applicability, risk)
   // - skill: 全ファイル(path, sha256, mode)のMerkle root + lineageId
   // - policy: canonical(rules)
-  // - scope-grant: canonical(scope, actions, expiresAt)
+  // - scope-grant: canonical(scope, actions, expiresAt, granteePrincipalId, parentGrantId)
   artifactDigest: string;
   governance: {
     scope: ScopeRef;
@@ -441,8 +493,15 @@ interface ApprovalManifest {
     policyRulesDigest?: string;  // policy のみ
   };
   revocationRefs: { id: string; hash: string }[]; // 失効を明示参照する場合（rv_）
-  manifestDigest: string;      // sha256(canonical(manifest without manifestDigest))
+  manifestDigest: string;      // sha256(canonical(manifest without manifestDigest and version))
 }
+
+// ハッシュの意味（正本）:
+// contentHash   = 成果物ファイルの正準バイトのハッシュ。同一内容の識別（真正性ではない）。
+// artifactDigest = subjectType 別の規範的射影。成果物の意味的内容の同一性。
+// manifestDigest = artifactDigest + governance。承認対象全体の同一性。
+// ApprovalRecord.hash = 承認レコード（署名除く）のチェーン完全性。真正性は署名と HumanApprovalProof。
+// SkillRecord.classification は governance.classification の写しであり、不一致は承認無効。
 
 // ブランチ切替・force push・古いバックアップによる承認/失効の巻き戻しを検出するためのローカル高点。
 interface GovernanceWatermark {
@@ -453,8 +512,19 @@ interface GovernanceWatermark {
   verifiedAt: string;
   subjectHeads: Record<string, { approvalId?: string; revocationId?: string; epoch?: number }>;
   source: "local" | "remote-anchor";
+  trust: "anchored" | "local-verified" | "unverified"; // 下記
   anchor?: { ref: string; pushedAt?: string };  // push済みアンカー（refs/schnee/audit/<scopeKey> 等）
 }
+
+// 信頼レベル:
+// - anchored: push済みアンカーに到達できる。
+// - local-verified: ローカル水位が存在し、TTL（既定7日）以内。
+// - unverified: どちらもない/古すぎる。
+// 許可: 既存Activeの読取・イベント収集・検索は常に可。
+// local-verified 以上が必要: 実行可能Skillのエクスポート、新規承認の有効化、組織同期。
+// unverified かつ承認記録がある場合は隔離（fail closed）。
+// 正本ref: refs/schnee/governance/<scopeKey>。承認・失効はこのrefへのCAS追記で確定し、
+// 作業ツリーのファイルはミラーである。ブランチ切替やWorktreeのチェックアウトは正本refを変更しない。
 
 // 水位の検証:
 // - 現在のチェーンにおいて chainPosition の記録ハッシュが chainHeadHash と一致すること、
@@ -552,6 +622,9 @@ interface PolicyRecord {
   };
   version: number;
   contentHash: string;
+  classification: "D0" | "D1" | "D2";
+  risk: "R0" | "R1" | "R2";
+  approvalEpoch: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -560,6 +633,18 @@ interface PolicyRecord {
 ## 13. 検索
 
 ```ts
+type SearchDocumentKind = "knowledge" | "skill" | "session" | "commit" | "pr" | "review" | "diagnostic" | "test" | "code";
+
+interface EffectivenessReport {
+  schemaVersion: 1;
+  knowledgeId: string;
+  window: { from: string; to: string };
+  uses: number;
+  successAfterUse: number;
+  recurrence: number;
+  limitations: string;      // 因果を断定しない
+}
+
 interface SearchQuery {
   text: string;
   principal: Principal;   // 実行主体。scope は grant から解決する
@@ -654,7 +739,7 @@ interface VerificationAttestation {
 | --- | --- |
 | DATA-AC-01 | 全レコード型がZodスキーマを持ち、不正レコードを拒否する。 |
 | DATA-AC-02 | 同一内容のレコードが同一の `contentHash` を生む（決定的シリアライズ）。 |
-| DATA-AC-03 | 前方互換: 未知の列挙値・フィールドを読み飛ばして処理継続する。 |
+| DATA-AC-03 | 未知の列挙値・フィールドは読み飛ばして処理を継続する。ただし `risk`、`capabilities`、`status`、`decision` など安全性に関わる未知値は fail closed（拒否、または最上位リスクとして扱う）とする。 |
 | DATA-AC-04 | D3検出時にシークレットが永続化されない（テストシークレットで確認）。 |
 | DATA-AC-05 | `.schnee/local/` が `.gitignore` で除外されている。 |
 | DATA-AC-06 | 承認チェーンの改ざんを検出する。 |

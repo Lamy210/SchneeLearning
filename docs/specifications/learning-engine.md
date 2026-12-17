@@ -38,7 +38,7 @@
 | `file.changed` | 差分・編集 | T1 | ツール結果、`file.edited` |
 | `git.commit` | コミット | T0 | Git |
 | `pr.created` / `pr.updated` | Pull Request | T1 | GitHub連携（P1/P0は任意） |
-| `review.comment` | レビューコメント | T2（本文は未信頼） | PR/レビュー取込 |
+| `review.comment` | レビューコメント | T3（外部本文。裏付けで昇格） | PR/レビュー取込 |
 | `lint.diagnostic` | Biome等 | T0（ツール出力） | 品質フィードバック |
 | `type.diagnostic` | tsc | T0 | 品質フィードバック |
 | `test.result` / `build.result` | Vitest、ビルド | T0 | 品質フィードバック |
@@ -82,7 +82,7 @@ interface LearningEvent {
 | --- | --- |
 | LEARN-010 | フック内の処理は、ローカル書込（イベント + ジョブ）と短い検索のみとし、外部LLM・ネットワーク・長時間処理を行ってはならない。 |
 | LEARN-011 | イベントは追記専用で保存し、更新・削除は保持ポリシーによる削除のみとする。 |
-| LEARN-012 | `event_key` の一意制約で重複取込を防ぐ。正準定義は `docs/specifications/data-contracts.md` §5（`sha256(source.client, externalId ?? type:occurredAt:contentHash)`）を参照し、独自定義を追加しない。 |
+| LEARN-012 | `event_key` の一意制約で重複取込を防ぐ。正準定義は `docs/specifications/data-contracts.md` §5（クライアント種別・インスタンスID・セッションID・イベント種別・外部ID（なければ時刻/内容ハッシュ））を参照し、独自定義を追加しない。同一キーで内容が異なる場合は単純な重複排除ではなく競合として記録する。 |
 | LEARN-013 | 収集時に機密情報（D3）を保存せず、D2はローカル限定・表示時にスコープ検査する。 |
 | LEARN-014 | イベントのペイロードはサイズ上限（既定1MB、設定可）を持ち、超過時は切り詰めとその事実を記録する。 |
 | LEARN-015 | クライアントがイベントを提供できない場合でも、利用可能な情報（Git、診断、セッションスナップショット）から収集を継続する。 |

@@ -12,7 +12,7 @@
 - **THEN** 平均・分散・試行回数が記録される
 
 ### Requirement: 8つの条件を提供する
-`LB-102` ハーネスは、A（学習なし）、B（Lessonのみ）、C（Lesson+Memory）、D（Skill自動生成・未Active）、E（検証・承認・Active化）、F（Skill進化）、G1（F + 日英検索）、G2（G1 + クライアント間共有 = 完全）を実行できなければならない（SHALL）。各条件の操作定義を記録し、Gの複合効果はG1/G2のアブレーションで分離する（SHALL）。
+`LB-102` ハーネスは、`learningbench-mini`（A〜C: 学習なし・Lesson・Lesson+Memory）と `learningbench-full`（A〜G2: F=Skill進化、G1=+日英検索、G2=+クライアント間共有）を区別して実行できなければならない（SHALL）。P0の完了条件は mini とし、full は P1 の機能（Skill進化・共有）を要する。各条件の操作定義を記録し、Gの複合効果はG1/G2のアブレーションで分離する（SHALL）。
 
 #### Scenario: 全条件の実行
 - **WHEN** `--conditions A,B,C,D,E,F,G1,G2` を指定する
@@ -61,13 +61,13 @@
 - **WHEN** タスクが失敗する
 - **THEN** 学習内容、適用、結果、考えられる原因が記録される
 
-### Requirement: Learning comparisons are statistically analyzed
-`LB-108` Condition comparisons SHALL report paired per-task differences, bootstrap confidence intervals, effect sizes, multiple-comparison correction, minimum detectable effect, and Wilson intervals for false-learning rates.
+### Requirement: 学習の比較を統計解析する
+`LB-108` 条件比較は、タスク単位の対応差、ブートストラップ信頼区間、効果量、多重比較補正、最小検出可能効果、誤学習率のWilson区間を報告しなければならない（SHALL）。
 
-#### Scenario: Improvement claim
-- **WHEN** a condition improves success rate
-- **THEN** the claim requires the lower CI bound above zero for success and a reported false-learning rate
+#### Scenario: 改善の主張
+- **WHEN** 条件が成功率を改善する
+- **THEN** 成功率の下側CIが0を超えることを条件とし、誤学習率も併記する
 
-#### Scenario: Underpowered run
-- **WHEN** the number of trials is too small to detect the expected effect
-- **THEN** the report says "inconclusive", not "no effect"
+#### Scenario: 検出力不足
+- **WHEN** 期待効果を検出するには試行数が少なすぎる
+- **THEN** レポートは「効果なし」ではなく「判定不能」と述べる

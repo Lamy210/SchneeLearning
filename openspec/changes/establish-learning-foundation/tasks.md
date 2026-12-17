@@ -34,3 +34,8 @@
 - [ ] 6.1 全スキーマと不変条件のユニットテスト。
 - [ ] 6.2 `openspec validate establish-learning-foundation --strict`。
 - [ ] 6.3 要件IDを `docs/specifications/learning-engine.md` と照合する。
+
+## 7. スキーマ品質
+
+- [ ] 7.1 `docs/specifications/data-contracts.md` のTypeScriptブロックを型検査するスキーマテストを追加する。
+- [ ] 7.2 未定義参照・列挙値の不整合を検出したら失敗させる。

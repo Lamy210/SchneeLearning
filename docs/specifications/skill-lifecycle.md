@@ -127,7 +127,7 @@ stateDiagram-v2
 | T09 | Validating → Rejected | R/H | 修正不能・重複・低価値 | 理由、却下者 |
 | T10 | PendingReview → PendingApproval | R | 独立レビュー承認（生成者と別人/別エージェント） | レビュー記録 |
 | T11 | PendingReview → Candidate | R | 変更要求 | コメント |
-| T12 | PendingApproval → Active | H（R2）/ A（R0/R1ポリシー） | 承認が `contentHash` に束縛、リスクに応じた承認者 | 承認記録、索引更新、エクスポート許可 |
+| T12 | PendingApproval → Active | H（R2）/ A（R0/R1ポリシー） | 承認が `ApprovalManifest.manifestDigest` に束縛、リスクに応じた承認者、R2は `HumanApprovalProof` 必須 | 承認記録、索引更新、エクスポート許可。`approvalEpoch` は変更しない |
 | T13 | PendingApproval → Rejected | H | 拒否 | 理由 |
 | T14 | Active → Quarantined | A/S | インシデント、失効、依存失効、ハッシュ不一致 | 即時ロード停止、通知 |
 | T15 | Quarantined → Active | H + S | 原因解決、**新規**承認（旧承認は無効） | 新承認、監査 |
@@ -199,7 +199,7 @@ stateDiagram-v2
 
 ## 8.1 承認の再利用と冪等性
 
-- SKILL-050: 承認キーは `(manifestDigest, subjectEpoch, risk, requiredApproverRole)` で一意化し、同一キーへの再承認要求を抑止する。`subjectEpoch` は対象レコードが保持する単調増加カウンタで、状態変更・検疫・失効・承認無効化のたびに増加する。
+- SKILL-050: 承認キーは `(manifestDigest, approvalEpoch, risk, requiredApproverRole)` で一意化し、同一キーへの再承認要求を抑止する。`approvalEpoch` は対象レコードが保持する単調増加カウンタで、検疫・失効・承認対象の変更・承認無効化でのみ増加する（通常のActive化では増えない）。
 - SKILL-051: `manifestDigest` が不変で有効期限内の承認は、新しいセッション・クライアントでも再利用する。成果物・スコープ・権限・リスク・適用条件が変わった場合のみ再評価する。
 - SKILL-052: 承認操作は冪等である。同一リクエストの再送は同一結果を返し、承認記録を二重作成しない。
 - SKILL-053: 承認状態を `approved` / `rejected` / `conflict` / `expired` / `revoked` として明示し、競合時は正準リゾルバーと人間レビューに従う。

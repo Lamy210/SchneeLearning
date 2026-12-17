@@ -116,53 +116,53 @@
 - **WHEN** `openspec/specs/` にcapability specがない
 - **THEN** Changeの検証は成功する（差分は自己完結している）
 
-### Requirement: CLI package is installable and reversible
-`QG-109` The package SHALL expose a `schnee` binary, SHALL be installable and uninstallable without leaving modified client configuration, and `schnee doctor` SHALL report environment readiness (Node, Git, SQLite/FTS5, hooks, OpenSpec).
+### Requirement: CLIパッケージはインストール・アンインストール可能
+`QG-109` パッケージは `schnee` バイナリを公開しなければならず（SHALL）、`schnee init` で既定設定・`.schnee/local/`・初期DB・マイグレーションを準備し（SHALL）、クライアント設定を変更したまま残さずにインストール・アンインストールできなければならず（SHALL）、`schnee doctor` は環境の準備状況（Node、Git、SQLite/FTS5、フック、OpenSpec）を報告しなければならない（SHALL）。
 
-#### Scenario: Package contents
-- **WHEN** `npm pack` runs
-- **THEN** the tarball contains the built CLI, the bin entry, and the license, and no local database, attestation, or secret
+#### Scenario: パッケージ内容
+- **WHEN** `npm pack` を実行する
+- **THEN** ビルド済みCLI、binエントリ、ライセンスが含まれ、ローカルDB・証跡・秘密は含まれない
 
-#### Scenario: Install and uninstall
-- **WHEN** the CLI is installed and then uninstalled
-- **THEN** no client hook or configuration remains modified without consent
+#### Scenario: インストールとアンインストール
+- **WHEN** CLIをインストールしてから削除する
+- **THEN** 同意なしに変更されたクライアントフックや設定は残らない
 
 #### Scenario: Doctor
-- **WHEN** `schnee doctor` runs in a supported environment
-- **THEN** it checks Node 24, Git, FTS5 availability, hook status, and OpenSpec, and exits non-zero on a blocking issue
+- **WHEN** 対応環境で `schnee doctor` を実行する
+- **THEN** Node 24、Git、FTS5の利用可否、フック状態、OpenSpecを検査し、阻害問題があれば非ゼロで終了する
 
-### Requirement: State machines are property and model tested
-`QG-110` State machines (skill lifecycle, scope resolution, RRF fusion, job queue, approval chain) SHALL be verified with property-based and model-based tests covering all transitions, invariants, CAS races, and idempotency, with recorded seeds and shrunk counterexamples.
+### Requirement: 状態機械はプロパティテストとモデルテストで検証される
+`QG-110` 状態機械（Skillライフサイクル、スコープ解決、RRF融合、ジョブキュー、承認チェーン）は、全遷移・不変条件・CAS競合・冪等性を網羅するプロパティベース／モデルベーステストで検証しなければならず（SHALL）、乱数シードと縮小された反例を記録しなければならない（SHALL）。
 
-#### Scenario: Illegal transition discovered
-- **WHEN** the model allows a transition the implementation rejects (or vice versa)
-- **THEN** the test fails with the seed and the minimal counterexample
+#### Scenario: 不正遷移の発見
+- **WHEN** モデルが許可する遷移を実装が拒否する（またはその逆）
+- **THEN** テストはシードと最小反例を出力して失敗する
 
-#### Scenario: CAS race
-- **WHEN** two transitions are applied concurrently in the model
-- **THEN** exactly one succeeds and invariants hold
+#### Scenario: CAS競合
+- **WHEN** モデル上で2つの遷移を同時に適用する
+- **THEN** ちょうど一方が成功し、不変条件が保たれる
 
-### Requirement: Parsers are fuzzed
-`QG-111` Parsers for SKILL.md frontmatter, event JSONL, search queries, and configuration JSON SHALL be fuzz targets; crashes, hangs, and unbounded memory growth SHALL be treated as failures.
+### Requirement: パーサーはファジングされる
+`QG-111` SKILL.md frontmatter、イベントJSONL、検索クエリ、設定JSONのパーサーはファジング対象でなければならず（SHALL）、クラッシュ・ハング・無制限のメモリ増加は失敗として扱わなければならない（SHALL）。
 
-#### Scenario: Malformed input
-- **WHEN** a fuzz input contains truncated UTF-8 or huge nesting
-- **THEN** the parser returns a validation error and does not crash or hang
+#### Scenario: 不正入力
+- **WHEN** 切り詰められたUTF-8や過大なネストを含む入力を与える
+- **THEN** パーサーは検証エラーを返し、クラッシュもハングもしない
 
-#### Scenario: Reproducible crash
-- **WHEN** a crash is found
-- **THEN** the seed and input are saved as a regression fixture
+#### Scenario: 再現可能なクラッシュ
+- **WHEN** クラッシュが見つかる
+- **THEN** シードと入力を回帰フィクスチャとして保存する
 
-### Requirement: Mutation testing guards critical modules
-`QG-112` Mutation testing SHALL be applied to critical modules (approval, scope, retrieval fusion, lifecycle), and a score below the configured threshold SHALL fail the scheduled run.
+### Requirement: ミューテーションテストが重要モジュールを守る
+`QG-112` ミューテーションテストは重要モジュール（承認、スコープ、検索融合、ライフサイクル）に適用しなければならず（SHALL）、設定閾値を下回るスコアは定期実行を失敗させなければならない（SHALL）。
 
-#### Scenario: Surviving mutant
-- **WHEN** a mutant in the approval logic survives
-- **THEN** the report lists it and the scheduled check fails until a test covers it
+#### Scenario: 生き残った変異
+- **WHEN** 承認ロジックの変異が生き残る
+- **THEN** レポートに列挙され、テストでカバーされるまで定期検査が失敗する
 
-### Requirement: Conformance suites exist for adapters and drivers
-`QG-113` Client adapters and SQLite drivers SHALL pass a shared conformance suite before use.
+### Requirement: アダプターとドライバーの適合スイートが存在する
+`QG-113` クライアントアダプターとSQLiteドライバーは、利用前に共通の適合スイートを通過しなければならない（SHALL）。
 
-#### Scenario: New driver
-- **WHEN** a SQLite driver adapter is added
-- **THEN** it passes FTS5, transaction, WAL, busy timeout, BLOB, and extension-loading conformance tests or is rejected
+#### Scenario: 新しいドライバー
+- **WHEN** SQLiteドライバーのアダプターを追加する
+- **THEN** FTS5、トランザクション、WAL、busy timeout、BLOB、拡張ロードの適合テストに合格するか、採用されない

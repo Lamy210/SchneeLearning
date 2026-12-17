@@ -107,7 +107,7 @@ flowchart TD
 | 書込途中でクラッシュ | 一時ファイルは無視。完了ファイルのみ有効。承認記録先行のため再処理可能。 |
 | SQLite破損 | `.schnee/local/schnee.db` を退避し、Gitから知識・承認を、イベントはバックアップから復元。 |
 | 承認記録のハッシュ不一致 | 該当知識を無効扱い、監査警告、人間レビュー必須。 |
-| 重複イベント | `event_key` の一意制約（正準定義は `data-contracts.md` §5: `sha256(source.client + "\0" + (externalId ?? type:occurredAt:contentHash))`）。externalId欠落時も正当な再送を失わない。 |
+| 重複イベント | `event_key` の一意制約（正準定義は `data-contracts.md` §5: クライアント種別・インスタンスID・セッションID・イベント種別・外部ID（なければ時刻/内容ハッシュ））。externalId欠落時も正当な再送を失わない。同一キーで内容が異なる場合は競合として保存する。 |
 | 同一候補の二重処理 | ジョブの `idempotency_key` と候補の `pipeline_version` で防止。 |
 
 ## 4. 並列アクセス

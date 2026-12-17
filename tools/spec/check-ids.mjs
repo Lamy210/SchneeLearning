@@ -32,7 +32,7 @@ const files = [
 const defRe = /^\s*(?:-\s*)?`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,3})`\s*(.*)$/;
 const tableDefRe = /^\|\s*`?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,3})`?\s*\|\s*(.*)$/;
 const isCanonical = (rel) =>
-  /(^|\/)(specifications|evaluation)\//.test(rel) ||
+  /(^|\/)(specifications|evaluation|architecture)\//.test(rel) ||
   /(product-requirements|roadmap)\.md$/.test(rel) ||
   /(^|\/)adr\//.test(rel) ||
   rel.startsWith("openspec/changes/");

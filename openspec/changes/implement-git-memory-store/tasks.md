@@ -40,3 +40,10 @@
 - [ ] 6.1 統合テスト: SQLiteを削除→Gitから再構築。
 - [ ] 6.2 `openspec validate implement-git-memory-store --strict`。
 - [ ] 6.3 レイアウトが変わった場合 `docs/specifications/data-contracts.md` を更新する。
+
+## 7. Principalとブローカー
+
+- [ ] 7.1 `schnee init` でローカル運用者 Principal と狭い取込 Grant を発行する。
+- [ ] 7.2 `ApprovalBroker` アダプター（対話的人間確認、鍵はエージェント環境外）を実装する。
+- [ ] 7.3 Grant とブローカー鍵の失効処理を実装する。
+- [ ] 7.4 R2がブローカーなしでActiveになれないテストを追加する。

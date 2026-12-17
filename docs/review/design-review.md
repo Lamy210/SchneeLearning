@@ -278,7 +278,7 @@ PR #1 の追加レビュー対応後に、独立レビューを3領域で再実�
 | Critical | Principal の確立・認証が未定義（承認偽装） | data-contracts §2 に認証規則（人間=OSセッション、エージェント=署名付き委任）、grant ⊆ org、委任時部分集合、有効期限の交差、session一致、`sg_`永続化と失効対象化を追加。`CLNT-UC-008` にシナリオ追加 |
 | High | 生成者 principal がレコードにない | KnowledgeRecord / LearningCandidate / SkillRecord に `generatedBy`、ApprovalRecord の approver に `principalId`/`role`/`requestedRole` を追加 |
 | High | 水位の保存先・祖先検証・不在時の扱いが不明 | push済みアンカーへのミラー、同位置ハッシュ不一致の検出、水位不在+承認ありは隔離、失効記録への署名を追加 |
-| High | 承認の有効期限・世代がない | `expiresAt`、`subjectEpoch`、`GOV-013`、`SKL-013` を追加。検疫解除は新世代の承認を要求 |
+| High | 承認の有効期限・世代がない | `expiresAt`、`approvalEpoch`、`GOV-013`、`SKL-013` を追加。検疫解除は新世代の承認を要求 |
 | High | 失効の版範囲と再承認参照がない | `RevocationRecord.subject.version/contentHash`、`ApprovalManifest.revocationRefs`、版別パスを定義 |
 | High | artifactDigest が policy/grant 未定義。分類・grant権限・policy rules が対象外 | subjectType 別の定義と governance 項目を追加 |
 | Medium | ハッシュ計算の循環（signature が hash 対象） | `sha256(domain || canonical(record without hash and signature))` に修正 |
@@ -313,3 +313,89 @@ PR #1 の追加レビュー対応後に、独立レビューを3領域で再実�
 - 最終の独立検証（8項目）: 5項目は即時「解消」、3項目（承認epoch、リスク表、exactアーム）は「部分解消」→ 修正済み。最終状態で未解決の Critical/High は 0。
 - 実装段階で検証すべき項目（管理型MCPによる失効強制、署名鍵運用、実クライアントのセッション手段）は `OPEN-*` として残る。
 - これ以降の新規指摘は、PRレビューまたは実装フェーズで扱い、本記録を更新する。
+
+
+## 10. PR #1 再々レビュー（2026-12-18、HEAD 0c461b1）
+
+結果: Request Changes。Critical 2、High 6、Medium 3、Low 1、仕様リンタの対象漏れ。
+
+### 10.1 指摘と対応
+
+| ID | 重大度 | 指摘 | 対応 | 状態 |
+| --- | --- | --- | --- | --- |
+| C-01 | Critical | OSユーザーIDでは人間とAIを区別できない | `ApprovalBroker` と `HumanApprovalProof`（manifestDigest・nonce・expiresAt・principalId への署名、エージェント環境から鍵不可達）を定義。OS UIDはローカル操作者の識別のみ。非対話CLIは承認扱いしない。R2は証明必須で、ブローカー不在時はActive不可（`CLNT-011`, `CLNT-UC-008`, T-11） | 修正済み |
+| C-02 | Critical | 状態変更ごとの epoch 増加で承認直後に無効化 | `approvalEpoch` は検疫・失効・承認対象の変更でのみ増加し、通常のActive化では増やさないと明記（`GOV-013`, `SKILL-050`, `SKL-013`） | 修正済み |
+| H-01 | High | Worktree横断ロックだけではチェーン分岐を防げない | 正本ref `refs/schnee/governance/<scopeKey>` へのCAS追記を正本とし、作業ツリーはミラーと定義（`GOV-012`） | 修正済み |
+| H-02 | High | 古いGit+古いSQLite+アンカー不可で水位を確認できない | 信頼レベル（anchored/local-verified/unverified）を定義。読取・収集・検索は常時可、実行可能Skillのエクスポート・新規承認の有効化・組織同期は local-verified 以上。unverifiedかつ承認ありは隔離（`GOV-010`） | 修正済み |
+| H-03 | High | マニフェスト対象の不足・ハッシュの意味が未整理 | `statement` を knowledge の artifactDigest に追加、`version` を manifestDigest の対象外、classification の写し関係、contentHash/artifactDigest/manifestDigest の意味の正本、T12 を manifestDigest へ | 修正済み |
+| H-04 | High | ScopeGrant の付与先・委任・失効が未定義 | `granteePrincipalId`、`parentGrantId`、`inheritedActions`、連鎖失効、権限変更の再承認を追加。Principal の申告 grant をそのまま信頼しない | 修正済み |
+| H-05 | High | イベント冪等キーがセッション間で衝突しうる | クライアント種別・`clientInstanceId`・セッション・外部ID・種別を含む正準定義へ更新。同一キー異内容は競合として保存 | 修正済み |
+| H-06 | High | P0のLearningBenchがP1機能に依存 | `learningbench-mini`（A〜E、P0）と `learningbench-full`（A〜G2、P1）に分離（`LB-102`, ロードマップP0-15） | 修正済み |
+| M-01 | Medium | `generatedBy` の二重定義 | 重複を削除 | 修正済み |
+| M-02 | Medium | 未知の列挙値を一律に読み飛ばす | risk/capabilities/status/decision など安全性に関わる未知値は fail closed（`DATA-AC-03`） | 修正済み |
+| M-03 | Medium | 署名なし証跡のマージ利用条件が不明確 | CI不可時のみ、PR添付＋レビュー担当のSHA/dirty/内容確認を条件に利用可。CI可能時はCI必須（`QG-038`） | 修正済み |
+| L-01 | Low | PR本文の数値が古い | 本ラウンドの修正後にPR本文を更新する | 対応予定 |
+| L-02 | Low | 仕様リンタが `docs/architecture/` を対象外 | `isCanonical` に architecture を追加。検出 597→613 ID、0 findings | 修正済み |
+
+### 10.2 前回指摘の再評価
+
+レビューは C-01、C-02、H-01〜H-05、H-07、H-10 を「部分解消」と評価した。その原因（ブローカー不在、epoch増加、正本ref、水位の信頼、マニフェスト意味論、grantee、冪等キー、architecture未検査）は本節で修正した。C-03、H-04、H-08、H-09 は「設計改善済み/解消」と評価された。
+
+### 10.3 判定
+
+- 新規の Critical/High は修正済み。独立検証を実行中であり、その結果で未解消がなければ仕様段階の Critical/High は 0 とする。
+- 実装段階の未決事項は `OPEN-01`〜`OPEN-06` のまま。
+
+
+## 11. 追加レビュー（2026-12-18、PR #1 HEAD 0c461b1 + 未コミット修正）
+
+PR #1の再々レビュー対応後、4つの独立レビューを追加実行した。Criticalは0。
+
+### 11.1 データ契約の型監査（High 4 / Medium 8）
+
+- `ApprovalManifest.version` の二重定義を解消。
+- 列挙リテラル（snake_case）と表示名（Active等）の正準規約 `DATA-019` を追加。
+- `SkillRecord.classification`、`PolicyRecord`/`ScopeGrant` のガバナンス項目を追加。
+- ブローカー入力に `approvalId` を追加し署名対象と一致。
+- `sg_`/`hap_` をID表へ登録し、`approvalHash` を削除（`approvalRef` + `manifestDigest` に一本化）。
+- 外部レビュー本文をT3に統一。
+- チェックポイント/idle/permission が学習イベント種別でないことを明記。
+- 未定義だった `durability`、`sourceGroup`、`mergedFrom`、`SearchDocumentKind`、`EffectivenessReport` を追加。
+- `SkillRecord` の `changes`/`validation.lastRunAt`/`translations` を整合。
+- `SKILL-050` のepoch増加条件を統一。
+
+### 11.2 充足監査（元の策定指示との照合、Medium 1 / Low 4）
+
+- 英語のみだった要件ブロック24件と ADR-0028 を日本語へ統一。
+- `docs/oss-strategy.md`（OSS提供戦略）を新規作成し、PRD/ロードマップから参照。
+- 調査文書に「適用可能性は推論」であることを明記し、AutoSkillのSHA（`94c47ca`）を記録。
+- トレーサビリティの個別ID展開は `OPEN-02` として継続（ファミリー単位のまま）。
+- 最終レビューの記録は本節で完了。
+
+### 11.3 実装可能性（Critical 0 / High 4 / Medium 8）
+
+契約を維持しつつ、P0での実施範囲を明示して解消した。
+
+- `learningbench-mini` を A〜C に限定（D以降はP1機能）。
+- P0を v0.1（P0a）/v0.2（P0b）に分割し、ウェーブはテーマ分類で実行はトポロジカル順と明記。
+- `schnee init` の所有を `establish-project-foundation` に追加。
+- MCPサーバーの所有を `implement-bilingual-search`（`RET-013`）に追加。
+- 履歴取込はP0の取込サービスを再利用し、P1インポーターは Git/PR/レビューと未対応形式に限定。
+- Principal発行と承認ブローカーを `implement-git-memory-store`（`GOV-015`）に追加。
+- ガバナンス・テスト・検索校正・実行可能Skill失効強制は、契約を保ちつつP0/P1の段階を明記。
+- `data-contracts` のTSブロックを型検査するタスクを追加。
+- 不採用: ブローカーのP1送り（承認偽装のCriticalに反する）、水位の削除（巻き戻し対策を失う）。
+
+### 11.4 再検証（部分解消3件 + フェンス破損）
+
+- H-01: `SQLite排他` の許容を削除し、正本refへのCASを必須化。
+- H-04: 実効期限に親grantの期限を含め、scope-grant の artifactDigest に grantee/parent を束縛。
+- H-05: イベント種別を常に冪等キーへ含め、全参照文書を統一。
+- data-contracts §2 のコードフェンス破損を構造ごと修正。
+- 最終状態: `openspec validate --all --strict` 26/26、仕様リンタ0 findings（148文書）、ID検査0 findings（616 ID）。
+
+### 11.5 判定
+
+- 追加レビューで報告された Critical/High はすべて修正済み。
+- 最後の差分（H-01/04/05とフェンス）は、独立エージェントではなく、grep・リンタ・OpenSpec検証・型監査の再確認で検証した。
+- 残る未決は実装・実測フェーズの `OPEN-*`（SLO、署名鍵運用、サンドボックス、実クライアントでの失効強制、Embedding品質、Shadow評価）。

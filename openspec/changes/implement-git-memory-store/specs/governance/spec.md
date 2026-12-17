@@ -16,7 +16,7 @@
 - **THEN** それらはGitに書き込まれない
 
 ### Requirement: 承認・失効記録は追記専用で連鎖する
-`GOV-002` 各承認/失効記録は `prevHash` と `hash` を含まなければならず（SHALL）、検証は改変・削除・並べ替えを検出しなければならない（SHALL）。追記はスコープ別チェーンの排他制御（SQLite排他またはGit ref CAS）で行い（SHALL）、分岐を検出した場合は自動修復せず人間レビューへ回さなければならない（SHALL）。鍵なしハッシュは意図的な再計算を防げないため、真正性は署名付き記録/コミットまたはpush済み外部アンカーで補わなければならない（SHALL）。
+`GOV-002` 各承認/失効記録は `prevHash` と `hash` を含まなければならず（SHALL）、検証は改変・削除・並べ替えを検出しなければならない（SHALL）。追記は正本ref `refs/schnee/governance/<scopeKey>` へのCASで行い（SHALL。共通Gitディレクトリのロックは補助）、分岐を検出した場合は自動修復せず人間レビューへ回さなければならない（SHALL）。鍵なしハッシュは意図的な再計算を防げないため、真正性は署名付き記録/コミットまたはpush済み外部アンカーで補わなければならない（SHALL）。
 
 #### Scenario: フィールドの改変
 - **WHEN** 承認記録の1フィールドを編集する
@@ -107,69 +107,92 @@
 - **WHEN** バックアップを復元する
 - **THEN** 承認チェーンが検証され、`doctor` に合格する
 
-### Requirement: Governance chain rollback is detected
-`GOV-010` The system SHALL compare the Git approval/revocation chain head with a `GovernanceWatermark` and, on regression, SHALL quarantine affected subjects and require explicit human confirmation before activation. The watermark SHALL be mirrored to a pushed anchor when available; verification SHALL detect same-position rewrites by hash mismatch; and a missing watermark with existing approvals SHALL quarantine by default.
+### Requirement: ガバナンスチェーンの巻き戻しを検出する
+`GOV-010` システムは、Gitの承認/失効チェーン先頭を `GovernanceWatermark` と比較しなければならず（SHALL）、後退を検出した場合は影響対象を隔離し、人間の明示確認まで有効化してはならない（SHALL）。水位は可能な場合push済みアンカーへミラーし（SHALL）、検証は同位置のハッシュ不一致による書換えを検出し（SHALL）、承認が存在するのに水位がない場合は既定で隔離しなければならない（SHALL）。水位は信頼レベル（`anchored`、`local-verified`、`unverified`）を持たなければならない（SHALL）: 既存Activeの読取・収集・検索は常に許可し、実行可能Skillのエクスポート、新規承認の有効化、組織同期には `anchored` または `local-verified` を要求する。
 
-#### Scenario: Branch switch to an older state
-- **WHEN** the working tree is switched to a branch from before a revocation
-- **THEN** the watermark detects the regression and the affected subject remains quarantined
+#### Scenario: 失効前のブランチへ切替
+- **WHEN** 失効より前のブランチへ作業ツリーを切り替える
+- **THEN** 水位が後退を検出し、対象は隔離されたままになる
 
-#### Scenario: Restored backup
-- **WHEN** an old backup is restored
-- **THEN** subjects with newer known approvals or revocations are quarantined until verified
+#### Scenario: 古いバックアップの復元
+- **WHEN** 古いバックアップを復元する
+- **THEN** より新しい承認/失効が既知の対象は、検証されるまで隔離される
 
-### Requirement: Approval manifests bind all artifacts
-`GOV-011` An approval SHALL bind an `ApprovalManifest` digest covering every artifact file and the governance fields (scope, classification, capabilities, risk, appliesWhen, notAppliesWhen, requires, conflictsWith, sandbox profile, revocation refs, grant actions/expiry for scope grants, and policy rules digest for policies). `artifactDigest` SHALL be defined per subject type, and any change SHALL invalidate the approval.
+#### Scenario: 水位の削除
+- **WHEN** ローカルDBと水位を削除するがGitに承認が存在する
+- **THEN** 人間がチェーンを検証するまで対象は隔離される
 
-#### Scenario: Bundled script changed
-- **WHEN** a script changes but SKILL.md does not
-- **THEN** the manifest digest changes and the approval is invalid
+#### Scenario: 同位置の書換え
+- **WHEN** 水位位置のチェーンハッシュが異なる
+- **THEN** 書換えとして隔離する
 
-#### Scenario: Scope or capability changed
-- **WHEN** the scope or capabilities change
-- **THEN** re-approval is required
+### Requirement: 承認マニフェストが全成果物を束縛する
+`GOV-011` 承認は `ApprovalManifest` のダイジェストに束縛しなければならず（SHALL）、それは全成果物ファイルとガバナンス項目（スコープ、分類、実行権限、リスク、適用条件、非適用条件、依存、競合、サンドボックスプロファイル、失効参照、スコープ付与の権限/期限、ポリシーのルールダイジェスト）を対象とする。`artifactDigest` は対象種別ごとに定義し（知識は `statement` を含む、Skillは全ファイルのMerkle rootとlineage）、`version` は `manifestDigest` の対象外とし、対象項目のいずれかの変更は承認を無効化する（SHALL）。`contentHash`、`artifactDigest`、`manifestDigest` は異なる保証として文書化しなければならない（SHALL）。
 
-### Requirement: Governance writes are atomic
-`GOV-012` A governance decision SHALL be materialized as a single path-limited Git commit or a completion manifest; the SQLite cache SHALL be updated only after Git succeeds, and chain appends SHALL be serialized by a lock in the common Git directory or a Git ref CAS.
+#### Scenario: 同梱スクリプトの変更
+- **WHEN** SKILL.md は変わらずスクリプトが変わる
+- **THEN** マニフェストダイジェストが変わり、承認は無効になる
 
-#### Scenario: Partial failure
-- **WHEN** the commit fails after files are written
-- **THEN** a pending manifest records expected files and digests, and retry completes idempotently
+#### Scenario: スコープ・権限の変更
+- **WHEN** スコープまたは実行権限が変わる
+- **THEN** 再承認が必要になる
 
-#### Scenario: Parallel worktrees
-- **WHEN** two worktrees append to the same chain
-- **THEN** the shared lock or ref CAS serializes them and both records verify in order
+#### Scenario: バージョンのみの変更
+- **WHEN** 内容が同一で version だけが増える
+- **THEN** `manifestDigest` は変わらず、承認を再利用できる
 
-#### Scenario: Watermark deleted
-- **WHEN** the local database and watermark are deleted but approvals exist in Git
-- **THEN** affected subjects are quarantined until a human verifies the chain
+### Requirement: ガバナンス書込は原子的である
+`GOV-012` ガバナンスの決定は、単一のパス限定Gitコミットまたは完了マニフェストとして反映しなければならず（SHALL）、SQLiteキャッシュはGit成功後にのみ更新しなければならない（SHALL）。チェーン追記は共通Gitディレクトリのロックまたは正本ref `refs/schnee/governance/<scopeKey>` へのCASで直列化しなければならない（SHALL）。
 
-#### Scenario: Same-position rewrite
-- **WHEN** the chain at the watermark position has a different hash
-- **THEN** it is treated as a rewrite and quarantined
+#### Scenario: 部分失敗
+- **WHEN** ファイル書込後にコミットが失敗する
+- **THEN** 完了マニフェストが期待ファイルとダイジェストを記録し、再試行で冪等に完了する
 
-### Requirement: Approvals expire and are epoch-bound
-`GOV-013` Approval records SHALL include `expiresAt`, `subjectEpoch`, and `scopeKey`; reuse SHALL require the same manifest digest, an unexpired approval, and the current epoch; activation after quarantine SHALL require an approval of a newer epoch.
+#### Scenario: 並列Worktree
+- **WHEN** 2つのWorktreeが同一チェーンへ追記する
+- **THEN** 共有ロックまたはref CASが直列化し、両記録が順序どおり検証される
 
-#### Scenario: Expired approval
-- **WHEN** an approval is past `expiresAt`
-- **THEN** it is not reused
+#### Scenario: ブランチ切替
+- **WHEN** 別ブランチをチェックアウトする
+- **THEN** 正本refのチェーン先頭は変わらない
 
-#### Scenario: After quarantine
-- **WHEN** a subject is cleared from quarantine
-- **THEN** the old approval's epoch is stale and a new approval is required
+### Requirement: 承認は期限と世代に束縛される
+`GOV-013` 承認記録は `expiresAt`、`approvalEpoch`、`scopeKey` を含まなければならず（SHALL）、再利用は同一マニフェストダイジェスト、未期限切れ、現行epochを条件とする。通常の PendingApproval→Active 遷移は `approvalEpoch` を増やしてはならず（SHALL NOT）、検疫・失効・承認対象の変更は増やし、検疫解除後の有効化は新世代の承認を要求する（SHALL）。R2承認は `ApprovalBroker` の `HumanApprovalProof` を伴わなければならない（SHALL）。
 
-#### Scenario: Revocation reference
-- **WHEN** a new approval follows a revocation
-- **THEN** its manifest lists the revocation id and hash
+#### Scenario: 期限切れ承認
+- **WHEN** `expiresAt` を過ぎる
+- **THEN** 再利用されない
 
-### Requirement: Governance layout is scope-addressed
-`GOV-014` Approval, revocation, manifest, pending and audit-head records SHALL live under `.schnee/governance/<scopeKey>/`, and knowledge versions SHALL be stored at version-specific paths so version-scoped revocations resolve.
+#### Scenario: 検疫後
+- **WHEN** 対象が検疫から解除される
+- **THEN** 旧承認の世代は古く、新しい承認が必要になる
 
-#### Scenario: Version-specific revocation
-- **WHEN** revocation targets knowledge `kn_x` version 3
-- **THEN** the corresponding version file is identifiable in the Git tree
+#### Scenario: 失効参照
+- **WHEN** 失効後に新たに承認する
+- **THEN** マニフェストに失効IDとハッシュが列挙される
 
-#### Scenario: Scope isolation
-- **WHEN** two organizations have separate scope keys
-- **THEN** their chains and watermarks do not mix
+### Requirement: ガバナンスのレイアウトはスコープ別である
+`GOV-014` 承認、失効、マニフェスト、保留、監査先頭の記録は `.schnee/governance/<scopeKey>/` に置かなければならず（SHALL）、知識の版は版別のパスに保存し、版指定の失効が解決できなければならない（SHALL）。
+
+#### Scenario: 版指定の失効
+- **WHEN** 知識 `kn_x` の版3を失効させる
+- **THEN** Gitツリー上で対応する版ファイルを特定できる
+
+#### Scenario: スコープ分離
+- **WHEN** 2つの組織が別のスコープキーを持つ
+- **THEN** チェーンと水位は混ざらない
+
+### Requirement: Principal issuance and the approval broker are owned here
+`GOV-015` The governance module SHALL provide local operator principal issuance at `init`, a scoped event-ingest grant, an `ApprovalBroker` adapter for R2 human confirmation, and revocation handling for grants and broker keys.
+
+#### Scenario: First run
+- **WHEN** `schnee init` runs
+- **THEN** a local operator principal and a narrowly scoped ingest grant are created without requiring a network
+
+#### Scenario: R2 confirmation
+- **WHEN** an R2 approval is requested
+- **THEN** the broker performs an interactive human-presence confirmation and returns a signed proof
+
+#### Scenario: Broker key revoked
+- **WHEN** the broker key is revoked
+- **THEN** proofs signed after revocation are rejected and affected approvals are re-reviewed

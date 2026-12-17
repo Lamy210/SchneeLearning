@@ -88,17 +88,17 @@
 - **WHEN** Hit Rateが低い
 - **THEN** 失敗したケースのID、クエリ、期待、実際が出力される
 
-### Requirement: Statistical analysis of comparisons
-`RB-109` Comparisons SHALL use paired per-query analysis and SHALL report bootstrap confidence intervals, effect sizes, a multiple-comparison correction, and the minimum detectable effect.
+### Requirement: 比較の統計解析
+`RB-109` 比較はクエリ単位の対応解析を行い（SHALL）、ブートストラップ信頼区間、効果量、多重比較補正、最小検出可能効果を報告しなければならない（SHALL）。
 
-#### Scenario: Paired comparison
-- **WHEN** two configurations are compared on the same queries
-- **THEN** per-query differences, a 95% bootstrap CI, and an effect size are reported
+#### Scenario: 対応比較
+- **WHEN** 2つの構成を同一クエリで比較する
+- **THEN** クエリごとの差、95%ブートストラップCI、効果量が報告される
 
-#### Scenario: Multiple categories
-- **WHEN** eight categories are compared
-- **THEN** Holm-Bonferroni correction is applied within the family and the method is reported
+#### Scenario: 複数カテゴリ
+- **WHEN** 8カテゴリを比較する
+- **THEN** 族単位でHolm–Bonferroni補正が適用され、方法が報告される
 
-#### Scenario: Small suite
-- **WHEN** the P0-mini suite is used
-- **THEN** results are reported with effect sizes and CIs, and no claim of improvement is made from p-values alone
+#### Scenario: 小規模スイート
+- **WHEN** P0-miniを使う
+- **THEN** 効果量とCIを報告し、p値のみから改善を主張しない

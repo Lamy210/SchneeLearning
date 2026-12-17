@@ -88,13 +88,13 @@
 - **WHEN** `schnee session forget <id>` を実行する
 - **THEN** 対象のセッションとスナップショットが削除され、結果が記録される
 
-### Requirement: Snapshot carries scope and classification
-`SESS-170` A `SessionSnapshot` SHALL include its `scope` and `classification` (maximum of its parts), and sharing or import SHALL verify them.
+### Requirement: スナップショットはスコープと機密分類を持つ
+`SESS-170` `SessionSnapshot` は `scope` と `classification`（構成要素の最大区分）を含まなければならず（SHALL）、共有・取込時にそれらを検証しなければならない（SHALL）。
 
-#### Scenario: Shared snapshot
-- **WHEN** a snapshot is shared
-- **THEN** its classification is checked and D2 is not committed to Git without explicit approval
+#### Scenario: 共有スナップショット
+- **WHEN** スナップショットを共有する
+- **THEN** 分類が検査され、D2は明示承認なしにGitへコミットされない
 
-#### Scenario: Search authorization
-- **WHEN** a snapshot is searched by another user
-- **THEN** the scope filter applies
+#### Scenario: 検索の認可
+- **WHEN** 別のユーザーがスナップショットを検索する
+- **THEN** スコープフィルタが適用される

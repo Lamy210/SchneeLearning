@@ -110,43 +110,43 @@
 - **WHEN** Skillが PendingApproval から Active へ移る
 - **THEN** 以前のエントリが残り、新しいエントリが追記される
 
-### Requirement: Lifecycle is model-checked
-`SKL-011` The skill lifecycle SHALL be tested with a model-based test derived from the formal transition table, including forbidden transitions, CAS races, approval/hash binding, and revocation precedence.
+### Requirement: ライフサイクルをモデル検査する
+`SKL-011` Skillライフサイクルは、正式な遷移表から導出したモデルベーステストで検証しなければならず（SHALL）、禁止遷移、CAS競合、承認/ハッシュ束縛、失効優先を含まなければならない（SHALL）。
 
-#### Scenario: Forbidden transition
-- **WHEN** the model tries Revoked→Active
-- **THEN** the implementation rejects it and the model confirms the rejection
+#### Scenario: 禁止遷移
+- **WHEN** モデルが Revoked→Active を試みる
+- **THEN** 実装が拒否し、モデルも拒否を確認する
 
-#### Scenario: Revocation priority
-- **WHEN** approval and revocation race in the model
-- **THEN** revocation wins in every interleaving
+#### Scenario: 失効の優先
+- **WHEN** モデル上で承認と失効が競合する
+- **THEN** すべてのインターリーブで失効が勝つ
 
-### Requirement: Skill loading enforces revocation at runtime
-`SKL-012` Executable skills SHALL be distributed through managed loading that revalidates validity and capabilities at load time and immediately before execution; native skills-directory export SHALL be a compatibility mode, and dangerous skills SHALL NOT be auto-exported to clients that cannot enforce revocation.
+### Requirement: Skillのロードは実行時に失効を強制する
+`SKL-012` 実行可能Skillは、ロード時と実行直前に有効性と権限を再検証する管理型ロードで配布しなければならず（SHALL）、ネイティブSkillsディレクトリへのエクスポートは互換モードとし（SHALL）、失効を強制できないクライアントへ危険なSkillを自動エクスポートしてはならない（SHALL NOT）。
 
-#### Scenario: Managed MCP load
-- **WHEN** a skill is loaded through the managed MCP path
-- **THEN** its status and capabilities are checked at load time
+#### Scenario: 管理型MCPロード
+- **WHEN** 管理型MCP経路でSkillをロードする
+- **THEN** ロード時に状態と権限が検査される
 
-#### Scenario: Revoked between export and use
-- **WHEN** a skill is revoked after export
-- **THEN** execution-time revalidation rejects it
+#### Scenario: エクスポート後から利用までに失効
+- **WHEN** エクスポート後にSkillが失効する
+- **THEN** 実行時の再検証が拒否する
 
-#### Scenario: Non-enforcing client
-- **WHEN** the client cannot revalidate
-- **THEN** executable or high-risk skills are not auto-exported and the limitation is reported
+#### Scenario: 非強制クライアント
+- **WHEN** クライアントが再検証できない
+- **THEN** 実行可能・高リスクSkillは自動エクスポートされず、制約が報告される
 
-### Requirement: Approval decisions are reusable and idempotent
-`SKL-013` Approval SHALL be keyed by `(manifestDigest, subjectEpoch, risk, requiredApproverRole)`, reused only while unchanged and unexpired, re-evaluated on change or epoch bump, and idempotent on retry; decision states SHALL be explicit.
+### Requirement: 承認の判断は再利用可能かつ冪等である
+`SKL-013` 承認は `(manifestDigest, approvalEpoch, risk, requiredApproverRole)` をキーとし（SHALL）、未変更かつ未期限切れの間は再利用し（SHALL）、変更または世代更新時のみ再評価し（SHALL）、再試行に対して冪等でなければならず（SHALL）、判断状態を明示しなければならない（SHALL）。
 
-#### Scenario: Unchanged subject
-- **WHEN** the same subject is requested again in a new session
-- **THEN** the existing approval is reused without another prompt
+#### Scenario: 未変更の対象
+- **WHEN** 同じ対象を新しいセッションで再度要求する
+- **THEN** 既存の承認が再利用され、再度のプロンプトは出ない
 
-#### Scenario: Duplicate approval request
-- **WHEN** the same approval request is retried
-- **THEN** no second approval record is created
+#### Scenario: 承認要求の重複
+- **WHEN** 同じ承認要求を再試行する
+- **THEN** 2つ目の承認記録は作られない
 
-#### Scenario: Changed subject
-- **WHEN** the manifest digest changes
-- **THEN** a new approval is required
+#### Scenario: 対象の変更
+- **WHEN** マニフェストダイジェストが変わる
+- **THEN** 新しい承認が必要になる

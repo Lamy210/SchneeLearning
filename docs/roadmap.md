@@ -83,7 +83,7 @@ flowchart LR
 | P0-12 | `implement-retrieval-benchmark` | RecallBenchハーネス、8分類、指標、P0-mini、比較条件 | P0-08 |
 | P0-13 | `integrate-claude-code` | Hookマッピング、Plugin、Skillsエクスポート、MCP | P0-03, P0-06, P0-08, P0-09, P0-10 |
 | P0-14 | `integrate-opencode` | Pluginフック、イベント、Skills、MCP | P0-03, P0-06, P0-08, P0-09, P0-10 |
-| P0-15 | `implement-learning-benchmark` | LearningBench最小版（条件A〜G2、誤学習、統計） | P0-06, P0-12 |
+| P0-15 | `implement-learning-benchmark` | LearningBench最小版（条件A〜C、誤学習、統計）。full（A〜G2）はP1で拡張 | P0-06, P0-12 |
 
 ### 3.4 Exit Criteria（P0）
 
@@ -96,6 +96,22 @@ flowchart LR
 7. セキュリティ評価で Critical 0、High は修正または承認済み受容。
 8. 独立レビューで Critical/High の未解決仕様矛盾がない。
 9. LearningBench 最小版が実行でき、誤学習率が報告される。
+
+### 3.5 リリース分割と段階導入
+
+P0は1回のリリースにせず、途中の価値を出せる2段階に分ける（ウェーブはテーマ分類であり、実行順は依存のトポロジカル順とする）。
+
+| マイルストーン | 範囲 | 版 |
+| --- | --- | --- |
+| v0.1（P0a） | P0-A + P0-B のうち1クライアント、学習/検索/Skill基本ループ、RecallBench smoke | 0.1.0 |
+| v0.2（P0b） | 2クライアント目、セッション引き継ぎ、LearningBench mini、配布・Doctor | 0.2.0 |
+
+複雑な機構は契約を維持しつつ、P0での実施範囲を限定する。
+
+- **ガバナンス**: P0はハッシュチェーン、マニフェスト束縛、ローカル水位の fail-closed 隔離、承認ブローカーの対話確認まで。組織スコープgrant、pushアンカー、署名、承認再利用/epoch最適化はP1。
+- **テスト**: P0は不変条件のプロパティテスト、Skillライフサイクルとジョブキューのモデルテスト、アダプター/ドライバー適合テスト。ファジングとミューテーションはP1。
+- **検索**: P0は初期固定重みで smoke（権限・失効・完全一致・決定性を主指標）。重み・閾値・MMR λの校正と合格基準は800件のP1。
+- **Skill失効**: P0は管理型MCPロード。ネイティブエクスポートは非実行Skillのみ。実行可能Skillのクライアント別強制はP1で実証する。
 
 ## 4. P1: 学習・検索の高度化
 

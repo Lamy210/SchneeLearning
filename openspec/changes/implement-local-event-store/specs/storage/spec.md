@@ -11,6 +11,10 @@
 - **WHEN** 挿入コミット後にプロセスがクラッシュする
 - **THEN** 再起動後もイベントが存在する（WALリカバリ）
 
+#### Scenario: 同一キーで内容が異なる
+- **WHEN** 既存の `event_key` と同じキーで `contentHash` が異なるイベントが届く
+- **THEN** 黙って捨てず、競合として保存しレビュー対象にする
+
 #### Scenario: 更新の試行
 - **WHEN** アプリケーションコードがイベント行を更新しようとする
 - **THEN** APIは更新操作を公開していない（設計上追記専用）
@@ -89,28 +93,28 @@
 - **WHEN** 検証済みバックアップを復元する
 - **THEN** データベースが開き、マイグレーションが整合し、`doctor` に合格する
 
-### Requirement: Event append and job enqueue are atomic
-`DATA-017` An event and its derived job SHALL be written in one SQLite transaction (or an outbox that is drained transactionally); a failure to enqueue SHALL NOT commit the event alone.
+### Requirement: イベント登録とジョブ登録は原子的である
+`DATA-017` イベントとその派生ジョブは、単一のSQLiteトランザクション（またはトランザクションで処理されるOutbox）で書き込まなければならない（SHALL）。ジョブ登録の失敗時にイベントだけをコミットしてはならない（SHALL NOT）。
 
-#### Scenario: Job insert fails
-- **WHEN** the job insert fails inside the transaction
-- **THEN** the event is not committed and the caller can retry
+#### Scenario: ジョブ挿入の失敗
+- **WHEN** トランザクション内でジョブ挿入が失敗する
+- **THEN** イベントはコミットされず、呼び出し側は再試行できる
 
-#### Scenario: Crash between writes
-- **WHEN** the process crashes after commit
-- **THEN** both the event and the job exist, or neither does
+#### Scenario: 書込間のクラッシュ
+- **WHEN** コミット後にプロセスがクラッシュする
+- **THEN** イベントとジョブの両方が存在するか、どちらも存在しない
 
-### Requirement: Job leases are fenced
-`DATA-018` Each lease acquisition SHALL increment a fencing token; completion, failure, and heartbeat writes SHALL present the current token and SHALL be rejected for stale workers. All job-derived side-effect writes (candidates, knowledge, index updates) SHALL verify `(jobId, fencingToken)` in the same transaction or be rejected as stale generations.
+### Requirement: ジョブリースはフェンシングされる
+`DATA-018` リース取得ごとにフェンシングトークンを増加させなければならず（SHALL）、完了・失敗・ハートビートの書込は現在のトークンを提示しなければならず（SHALL）、古いワーカーからの書込は拒否しなければならない（SHALL）。ジョブ由来の全副作用書込（候補、知識、索引更新）は、同一トランザクションで `(jobId, fencingToken)` を検証するか、古い世代として拒否しなければならない（SHALL）。
 
-#### Scenario: Stale worker returns
-- **WHEN** worker A's lease expired and worker B took over, then A tries to complete
-- **THEN** A's write is rejected because its fencing token is stale
+#### Scenario: 古いワーカーの完了
+- **WHEN** ワーカーAのリースが切れ、ワーカーBが引き継いだ後にAが完了を試みる
+- **THEN** Aの書込は古いトークンのため拒否される
 
-#### Scenario: Renewed lease
-- **WHEN** the current worker heartbeats
-- **THEN** the token remains valid and the lease extends
+#### Scenario: リースの更新
+- **WHEN** 現行ワーカーがハートビートする
+- **THEN** トークンは有効なままリースが延長される
 
-#### Scenario: Stale side effect
-- **WHEN** a stale worker tries to write a candidate after another worker took over
-- **THEN** the side-effect write is rejected
+#### Scenario: 古い副作用
+- **WHEN** 古いワーカーが引き継ぎ後に候補を書き込もうとする
+- **THEN** 副作用の書込が拒否される
