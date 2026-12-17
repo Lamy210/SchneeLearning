@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import {
+  isAllowedTransition,
+  replaceActive,
+  type TransitionContext,
+  transition,
+} from "../../src/skill/lifecycle.js";
+import {
+  type ApprovalBinding,
+  computeArtifactDigest,
+  computeManifestDigest,
+  type SkillVersionRecord,
+} from "../../src/skill/record.js";
+
+const MANIFEST = "m".repeat(64);
+const ctx: TransitionContext = { actor: { type: "human", id: "user-1" }, reason: "test" };
+
+function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
+  return {
+    id: "sk_1",
+    lineageId: "lin_1",
+    name: "pdf-processing",
+    version: 1,
+    status: "pending_approval",
+    statusVersion: 1,
+    approvalEpoch: 3,
+    contentHash: "c".repeat(64),
+    manifestDigest: MANIFEST,
+    classification: "D1",
+    risk: "R1",
+    capabilities: [],
+    scopeKey: "org-a__repo-a",
+    appliesWhen: [],
+    notAppliesWhen: [],
+    requires: [],
+    conflictsWith: [],
+    generatedByPrincipalId: "agent-1",
+    history: [],
+    ...overrides,
+  };
+}
+
+function approval(overrides: Partial<ApprovalBinding> = {}): ApprovalBinding {
+  return {
+    approvalId: "ap_1",
+    manifestDigest: MANIFEST,
+    approvalEpoch: 3,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    approverPrincipalId: "user-1",
+    approverRole: "approver",
+    ...overrides,
+  };
+}
+
+describe("skill lifecycle", () => {
+  it("activates with a valid approval without bumping the epoch", () => {
+    const result = transition(record(), "active", { ...ctx, approval: approval() });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.record.status).toBe("active");
+    expect(result.record.statusVersion).toBe(2);
+    expect(result.record.approvalEpoch).toBe(3);
+    expect(result.record.history).toHaveLength(1);
+  });
+
+  it("rejects illegal transitions", () => {
+    const revoked = record({ status: "revoked" });
+    expect(transition(revoked, "active", { ...ctx, approval: approval() }).ok).toBe(false);
+    expect(isAllowedTransition("revoked", "active")).toBe(false);
+    expect(isAllowedTransition("deprecated", "revoked")).toBe(true);
+    expect(isAllowedTransition("deprecated", "active")).toBe(false);
+  });
+
+  it("rejects stale writers (CAS)", () => {
+    const result = transition(record(), "active", { ...ctx, approval: approval() }, 99);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("stale");
+  });
+
+  it("rejects an approval bound to another manifest or epoch", () => {
+    const wrongManifest = transition(record(), "active", {
+      ...ctx,
+      approval: approval({ manifestDigest: "x".repeat(64) }),
+    });
+    const wrongEpoch = transition(record(), "active", {
+      ...ctx,
+      approval: approval({ approvalEpoch: 2 }),
+    });
+    expect(wrongManifest.ok).toBe(false);
+    expect(wrongEpoch.ok).toBe(false);
+  });
+
+  it("rejects an expired approval", () => {
+    const result = transition(record(), "active", {
+      ...ctx,
+      approval: approval({ expiresAt: "2000-01-01T00:00:00.000Z" }),
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects self approval", () => {
+    const result = transition(record(), "active", {
+      ...ctx,
+      approval: approval({ approverPrincipalId: "agent-1" }),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("separation");
+  });
+
+  it("requires a human proof for R2 and separates reviewer/approver", () => {
+    const noProof = transition(record({ risk: "R2" }), "active", {
+      ...ctx,
+      approval: approval(),
+    });
+    expect(noProof.ok).toBe(false);
+
+    const samePerson = transition(record({ risk: "R2", lastReviewerId: "user-1" }), "active", {
+      ...ctx,
+      approval: approval({ humanProofId: "hap_1" }),
+    });
+    expect(samePerson.ok).toBe(false);
+    if (samePerson.ok) return;
+    expect(samePerson.code).toBe("separation");
+
+    const okProof = transition(record({ risk: "R2", lastReviewerId: "reviewer-2" }), "active", {
+      ...ctx,
+      approval: approval({ humanProofId: "hap_1" }),
+    });
+    expect(okProof.ok).toBe(true);
+  });
+
+  it("bumps the epoch on quarantine so the old approval cannot reactivate", () => {
+    const quarantined = transition(record({ status: "active" }), "quarantined", {
+      actor: { type: "security", id: "sec-1" },
+      reason: "incident",
+    });
+    expect(quarantined.ok).toBe(true);
+    if (!quarantined.ok) return;
+    expect(quarantined.record.approvalEpoch).toBe(4);
+    const reactivate = transition(quarantined.record, "active", {
+      ...ctx,
+      approval: approval(),
+    });
+    expect(reactivate.ok).toBe(false);
+
+    const fresh = transition(quarantined.record, "active", {
+      ...ctx,
+      approval: approval({ approvalEpoch: 4, approvalId: "ap_2" }),
+    });
+    expect(fresh.ok).toBe(true);
+  });
+
+  it("replaces an active skill atomically", () => {
+    const previous = record({ id: "sk_old", status: "active", statusVersion: 5 });
+    const next = record({ id: "sk_new", version: 2 });
+    const result = replaceActive(previous, next, { ...ctx, approval: approval() });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.result.previous.status).toBe("superseded");
+    expect(result.result.next.status).toBe("active");
+  });
+
+  it("rejects replacement across lineages", () => {
+    const previous = record({ id: "sk_old", status: "active" });
+    const next = record({ id: "sk_new", lineageId: "lin_2" });
+    const result = replaceActive(previous, next, { ...ctx, approval: approval() });
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe("skill manifest", () => {
+  it("is deterministic and independent of file order", () => {
+    const a = computeArtifactDigest([
+      { path: "SKILL.md", sha256: "a", mode: 420 },
+      { path: "scripts/run.ts", sha256: "b", mode: 420 },
+    ]);
+    const b = computeArtifactDigest([
+      { path: "scripts/run.ts", sha256: "b", mode: 420 },
+      { path: "SKILL.md", sha256: "a", mode: 420 },
+    ]);
+    expect(a).toBe(b);
+  });
+
+  it("changes when governance changes", () => {
+    const base = {
+      scopeKey: "org-a__repo-a",
+      classification: "D1" as const,
+      risk: "R1" as const,
+      capabilities: [],
+      appliesWhen: [],
+      notAppliesWhen: [],
+      requires: [],
+      conflictsWith: [],
+      revocationRefs: [],
+    };
+    const one = computeManifestDigest("art", base);
+    expect(computeManifestDigest("art", { ...base, capabilities: ["run-scripts"] })).not.toBe(one);
+    expect(computeManifestDigest("art", { ...base, risk: "R2" })).not.toBe(one);
+  });
+});
