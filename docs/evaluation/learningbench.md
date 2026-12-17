@@ -125,7 +125,7 @@ schnee bench learn --suite p1-core --conditions A,B,C,D,E,F,G1,G2 --trials 3 --o
 
 | ID | 条件 |
 | --- | --- |
-| LB-AC-01 | mini（A〜E）を実行でき、full（A〜G2）はP1機能が揃った環境で実行できる。 |
+| LB-AC-01 | mini（A〜C）を実行でき、full（A〜G2）はP1機能が揃った環境で実行できる。 |
 | LB-AC-02 | 誤学習率と成功率を同時に報告する。 |
 | LB-AC-03 | 試行・分散・信頼区間を記録する。 |
 | LB-AC-04 | dev/test分離とリーク検査が機能する。 |

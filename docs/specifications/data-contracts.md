@@ -115,7 +115,9 @@ interface ScopeGrant {
 - R2承認は独立した `ApprovalBroker` が発行する `HumanApprovalProof` を必須とする。ブローカーはエージェントのプロセスから秘密鍵・署名APIへアクセスできない形（OSの生体認証/システムダイアログ、別デバイス等）で人間の存在を確認する。
 - 非対話のCLI操作は人間承認として扱わない。
 - ブローカーが利用できない場合、R2は `PendingApproval` のままであり、`Active` になれない。
-- 署名対象は `approvalId`、`manifestDigest`、`nonce`（一度だけ）、`expiresAt`、`principalId` とする。
+- 署名対象は `approvalId`、`manifestDigest`、`approvalEpoch`、`decision`、`risk`、`requiredApproverRole`、`policyVersion`、`nonce`（一度だけ）、`expiresAt`、`principalId` とする。
+- ブローカーは確認前に、対象（ID・種別・スコープ）、実行権限、リスク、有効期限、失効参照の有無を人間が読める形で提示しなければならない。
+- `nonce` は永続ストア（一意制約）で消費を記録し、並列・再送・再起動をまたいで一度だけ使用できる。同一nonceの二度目の証明は拒否する。
 
 ```ts
 interface HumanApprovalProof {
@@ -124,6 +126,11 @@ interface HumanApprovalProof {
   approvalId: string;      // ap_
   principalId: string;
   manifestDigest: string;
+  approvalEpoch: number;
+  decision: "approved" | "rejected";
+  risk: "R0" | "R1" | "R2";
+  requiredApproverRole: string;
+  policyVersion: string;
   nonce: string;
   issuedAt: string;
   expiresAt: string;
@@ -261,7 +268,7 @@ interface LearningEvent {
   source: {
     client: "claude-code" | "opencode" | "git" | "cli" | "quality" | "importer" | "system";
     clientVersion?: string;
-    clientInstanceId?: string; // インストール/プロセス単位の識別子（冪等キーに使用）
+    clientInstanceId?: string; // インストール単位で永続化するULID。再起動・再送で同一。欠落時は "unknown" として記録し警告する（冪等キーに使用）
     trust: "T0" | "T1" | "T2" | "T3";  // クライアント申告値。コアが型とアダプターIDから再導出し、申告値は無視する（不一致は記録）
   };
   sessionId?: string;      // ses_
@@ -424,7 +431,7 @@ interface SkillHistoryEntry {
 interface ApprovalRecord {
   schemaVersion: 1;
   id: string;              // ap_
-  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string; manifestDigest: string };
+  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string; manifestDigest: string }; // Skill の id は版単位の sk_。lineage は manifest governance に含め、再利用は subjectId と manifestDigest が同一の場合のみ
   approvalEpoch: number;    // 対象レコードの approvalEpoch を写す（検疫・失効・承認対象の変更で増加。通常のActive化では増えない）。再利用キーに含める
   decision: "approved" | "rejected";
   risk: "R0" | "R1" | "R2";
@@ -523,6 +530,7 @@ interface GovernanceWatermark {
 // 許可: 既存Activeの読取・イベント収集・検索は常に可。
 // local-verified 以上が必要: 実行可能Skillのエクスポート、新規承認の有効化、組織同期。
 // unverified かつ承認記録がある場合は隔離（fail closed）。
+// 隔離された対象は検索・注入・エクスポート不可（メタデータの閲覧のみ可）。
 // 正本ref: refs/schnee/governance/<scopeKey>。承認・失効はこのrefへのCAS追記で確定し、
 // 作業ツリーのファイルはミラーである。ブランチ切替やWorktreeのチェックアウトは正本refを変更しない。
 

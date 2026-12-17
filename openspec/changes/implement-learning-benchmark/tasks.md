@@ -27,6 +27,6 @@
 
 ## 5. 検証
 
-- [ ] 5.1 同一タスクで8条件（A〜G2）を実行できる。
+- [ ] 5.1 P0では A〜C、P1では A〜G2 を同一タスクで実行できる。
 - [ ] 5.2 統計解析（対応差、ブートストラップCI、効果量、多重比較補正、MDE、Wilson区間）を実装する。
 - [ ] 5.3 `openspec validate implement-learning-benchmark --strict`。

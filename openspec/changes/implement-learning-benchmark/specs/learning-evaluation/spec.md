@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: タスクハーネスは条件を固定する
-`LB-101` 評価は、同一タスク、同一リポジトリ状態、同一シードで条件A〜G2を実行しなければならず（SHALL）、評価実行モデル（`evaluationModel`）と学習・生成モデル（`generationModel`）を別フィールドで記録して両方を条件間で固定しなければならない（SHALL）。固定できない場合は因子として分散分析に含める（SHALL）。
+`LB-101` 評価は、同一タスク、同一リポジトリ状態、同一シードで `learningbench-mini`（P0: A〜C）または `learningbench-full`（P1: A〜G2）を実行しなければならず（SHALL）、評価実行モデル（`evaluationModel`）と学習・生成モデル（`generationModel`）を別フィールドで記録して両方を条件間で固定しなければならない（SHALL）。固定できない場合は因子として分散分析に含める（SHALL）。
 
 #### Scenario: 条件間の公平性
 - **WHEN** 条件AとG2を比較する

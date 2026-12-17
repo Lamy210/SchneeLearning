@@ -84,13 +84,13 @@ flowchart TD
 1. 承認サービスが候補と内容ハッシュを検証する。
 2. `ApprovalRecord` をメモリ上で生成し、既存の監査チェーン末尾のハッシュを `prevHash` に入れる。
 3. 対象ファイル一式（承認記録・知識/Skill・マニフェスト）を一時領域に書き、`ApprovalManifest.manifestDigest` と全ファイルのハッシュを検証する。
-4. 検証済みファイルを単一のGit操作（パス限定コミット `git commit --only -- <paths>`）で反映する。コミット不可の環境では `pending-manifest.json`（expectedFiles + digests + completion marker）を書いて冪等に完了させる。承認記録だけが先行した状態はマニフェストで検出・再処理する。
+4. 検証済みファイルを単一のGit操作で反映する。チェーン先頭の更新は正本ref `refs/schnee/governance/<scopeKey>` への expected old OID 付きCASとし、作業ツリーはミラーとして同一内容を書く。コミット不可の環境では `pending-manifest.json`（expectedFiles + digests + completion marker）を書いて冪等に完了させる。承認記録だけが先行した状態はマニフェストで検出・再処理する。
 5. Gitコミット成功後にSQLiteキャッシュを更新し、インデックスを更新する（Gitが先、キャッシュは後）。
-6. 追記ロックは共通Gitディレクトリ配下のロックまたはGit ref CASで取得し、WorktreeやSQLite DBに依存しない。
+6. チェーン追記は正本refへのCAS（expected old OID）で直列化し、WorktreeやSQLite DBに依存しない。同一承認の再適用は内容ハッシュ一致で no-op とする。
 
 ### 読込・照合経路（起動時／`schnee sync`）
 
-1. Gitツリーをスキャンし、各レコードの `contentHash` を計算する。
+1. 正本ref `refs/schnee/governance/<scopeKey>` のチェーンを読み、作業ツリーのミラーと照合する（正本refを優先）。各レコードの `contentHash` を計算する。
 2. SQLiteキャッシュと比較し、追加・変更・削除を検出する。
 3. 承認記録のハッシュチェーンを検証する。破損・改ざんを検出したら該当知識を `Quarantined` として扱い、警告する。
 4. チェーン先頭をローカルの `GovernanceWatermark`（最後に確認したチェーン先頭・位置）と比較する。Git側が後退している場合（ブランチ切替、force push、古いバックアップ）は**巻き戻し**と判定し、影響対象を `Quarantined` にして人間の明示確認まで有効化しない（fail closed）。
@@ -103,7 +103,7 @@ flowchart TD
 | 状況 | 挙動 |
 | --- | --- |
 | 同一知識の並列承認 | 内容ハッシュとversionで楽観ロック。敗者は再試行または人間へ。 |
-| Git checkoutの切替 | 起動時に照合。ブランチ差異は「現在の作業ツリーが正」としてインデックスを再構築。 |
+| Git checkoutの切替 | 起動時に照合。正本refを優先し、作業ツリーはミラーとして差分を再構築する。 |
 | 書込途中でクラッシュ | 一時ファイルは無視。完了ファイルのみ有効。承認記録先行のため再処理可能。 |
 | SQLite破損 | `.schnee/local/schnee.db` を退避し、Gitから知識・承認を、イベントはバックアップから復元。 |
 | 承認記録のハッシュ不一致 | 該当知識を無効扱い、監査警告、人間レビュー必須。 |

@@ -142,7 +142,7 @@
 - **THEN** `manifestDigest` は変わらず、承認を再利用できる
 
 ### Requirement: ガバナンス書込は原子的である
-`GOV-012` ガバナンスの決定は、単一のパス限定Gitコミットまたは完了マニフェストとして反映しなければならず（SHALL）、SQLiteキャッシュはGit成功後にのみ更新しなければならない（SHALL）。チェーン追記は共通Gitディレクトリのロックまたは正本ref `refs/schnee/governance/<scopeKey>` へのCASで直列化しなければならない（SHALL）。
+`GOV-012` ガバナンスの決定は、単一のパス限定Gitコミットまたは完了マニフェストとして反映しなければならず（SHALL）、SQLiteキャッシュはGit成功後にのみ更新しなければならない（SHALL）。チェーン追記は正本ref `refs/schnee/governance/<scopeKey>` への expected old OID 付きCASで直列化しなければならず（SHALL）、同一承認の再適用は内容ハッシュ一致で冪等でなければならない（SHALL）。
 
 #### Scenario: 部分失敗
 - **WHEN** ファイル書込後にコミットが失敗する
