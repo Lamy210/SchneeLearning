@@ -1,0 +1,81 @@
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { migrate, openDatabase } from "../../src/memory/local/db.js";
+import {
+  completeJob,
+  enqueueJob,
+  failJob,
+  heartbeatJob,
+  leaseJob,
+  recoverExpiredJobs,
+} from "../../src/memory/local/jobs.js";
+
+let db: DatabaseSync;
+
+beforeEach(() => {
+  db = openDatabase(":memory:");
+  migrate(db);
+});
+
+afterEach(() => {
+  db.close();
+});
+
+describe("job queue", () => {
+  it("is idempotent by key", () => {
+    const first = enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    const second = enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(false);
+    expect(second.id).toBe(first.id);
+  });
+
+  it("leases a job to only one worker", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    expect(leaseJob(db, "worker-a")).toBeDefined();
+    expect(leaseJob(db, "worker-b")).toBeUndefined();
+  });
+
+  it("rejects stale workers with fencing tokens", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    const first = leaseJob(db, "worker-a");
+    expect(first).toBeDefined();
+    if (!first) return;
+    expect(recoverExpiredJobs(db, new Date(Date.now() + 120_000))).toBe(1);
+    const second = leaseJob(db, "worker-b");
+    expect(second).toBeDefined();
+    if (!second) return;
+    expect(second.fencingToken).toBe(first.fencingToken + 1);
+    expect(completeJob(db, first)).toBe(false);
+    expect(heartbeatJob(db, first)).toBe(false);
+    expect(completeJob(db, second)).toBe(true);
+  });
+
+  it("moves exhausted jobs to dead letter", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {}, maxAttempts: 1 });
+    const job = leaseJob(db, "worker-a");
+    expect(job).toBeDefined();
+    if (!job) return;
+    expect(failJob(db, job, "boom")).toBe("dead_letter");
+  });
+
+  it("retries with backoff", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {}, maxAttempts: 2 });
+    const job = leaseJob(db, "worker-a");
+    if (!job) throw new Error("expected a lease");
+    expect(failJob(db, job, "boom", { backoffMs: 1000 })).toBe("pending");
+    expect(leaseJob(db, "worker-b")).toBeUndefined();
+    expect(leaseJob(db, "worker-b", { now: new Date(Date.now() + 10_000) })).toBeDefined();
+  });
+
+  it("does not lease a delayed job early", () => {
+    enqueueJob(db, {
+      type: "t",
+      idempotencyKey: "k1",
+      payload: {},
+      availableAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(leaseJob(db, "worker-a")).toBeUndefined();
+    expect(leaseJob(db, "worker-a", { now: new Date(Date.now() + 120_000) })).toBeDefined();
+  });
+});
