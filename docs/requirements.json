@@ -33,7 +33,10 @@
     { "prefix": "ADAPT-", "canonical": "openspec/changes/implement-adaptive-retrieval", "description": "Change-local: 適応検索" },
     { "prefix": "QLR-", "canonical": "openspec/changes/implement-learned-quality-rules", "description": "Change-local: 学習型品質ルール" },
     { "prefix": "REG-", "canonical": "openspec/changes/implement-external-skill-registry", "description": "Change-local: 外部Skillレジストリ" },
-    { "prefix": "AN-", "canonical": "openspec/changes/implement-analytics-dashboard", "description": "Change-local: 分析" }
+    { "prefix": "AN-", "canonical": "openspec/changes/implement-analytics-dashboard", "description": "Change-local: 分析" },
+    { "prefix": "P0-", "canonical": "docs/roadmap.md", "description": "P0 Change ID" },
+    { "prefix": "P1-", "canonical": "docs/roadmap.md", "description": "P1 Change ID" },
+    { "prefix": "P2-", "canonical": "docs/roadmap.md", "description": "P2 Change ID" }
   ],
   "reservedChangePrefixes": [
     { "prefix": "CLNT-UC-", "change": "establish-universal-client-contract" },
@@ -45,6 +48,7 @@
     { "prefix": "LEARN-07", "change": "establish-learning-foundation" },
     { "prefix": "LEARN-08", "change": "implement-episode-learning" },
     { "prefix": "LEARN-09", "change": "implement-episode-learning" },
-    { "prefix": "RB-1", "change": "implement-retrieval-benchmark" }
+    { "prefix": "RB-1", "change": "implement-retrieval-benchmark" },
+    { "prefix": "SESS-1", "change": "implement-session-handoff" }
   ]
 }

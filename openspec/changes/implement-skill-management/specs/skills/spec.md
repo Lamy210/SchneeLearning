@@ -16,7 +16,7 @@
 - **THEN** `SKILL.md` にSchneeLearningの承認・スコープ制御フィールドが含まれない
 
 ### Requirement: Skillの同一性は内容に基づく
-`SKL-002` 各SkillはID、単調増加のバージョン、`contentHash`、`statusVersion`、追記専用の履歴を持たなければならない（SHALL）。
+`SKL-002` 各SkillはID、`lineageId`、単調増加のバージョン、`contentHash`、`statusVersion`、追記専用の履歴、および全ファイルとガバナンス項目を対象とする `ApprovalManifest` の digest を持たなければならない（SHALL）。
 
 #### Scenario: 内容の変更
 - **WHEN** `SKILL.md` または参照ファイルが変わる
@@ -120,3 +120,33 @@
 #### Scenario: Revocation priority
 - **WHEN** approval and revocation race in the model
 - **THEN** revocation wins in every interleaving
+
+### Requirement: Skill loading enforces revocation at runtime
+`SKL-012` Executable skills SHALL be distributed through managed loading that revalidates validity and capabilities at load time and immediately before execution; native skills-directory export SHALL be a compatibility mode, and dangerous skills SHALL NOT be auto-exported to clients that cannot enforce revocation.
+
+#### Scenario: Managed MCP load
+- **WHEN** a skill is loaded through the managed MCP path
+- **THEN** its status and capabilities are checked at load time
+
+#### Scenario: Revoked between export and use
+- **WHEN** a skill is revoked after export
+- **THEN** execution-time revalidation rejects it
+
+#### Scenario: Non-enforcing client
+- **WHEN** the client cannot revalidate
+- **THEN** executable or high-risk skills are not auto-exported and the limitation is reported
+
+### Requirement: Approval decisions are reusable and idempotent
+`SKL-013` Approval SHALL be keyed by `(manifestDigest, risk, requiredApproverRole)`, reused while unchanged and unexpired, re-evaluated only on change, and idempotent on retry; decision states SHALL be explicit.
+
+#### Scenario: Unchanged subject
+- **WHEN** the same subject is requested again in a new session
+- **THEN** the existing approval is reused without another prompt
+
+#### Scenario: Duplicate approval request
+- **WHEN** the same approval request is retried
+- **THEN** no second approval record is created
+
+#### Scenario: Changed subject
+- **WHEN** the manifest digest changes
+- **THEN** a new approval is required

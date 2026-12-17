@@ -31,12 +31,13 @@ flowchart LR
         G --> H[品質フィードバック]
         H --> I[RecallBench]
         I --> J[Claude Code / OpenCode連携]
+        I --> N[LearningBench 最小版]
+        J --> N
     end
     subgraph P1[P1 学習・検索の高度化]
         J --> K[多言語Embedding]
         J --> L[経験インポーター]
         F --> M[Skill進化]
-        I --> N[LearningBench]
         J --> O[クライアント間共有]
         O --> P[組織同期]
     end
@@ -56,7 +57,15 @@ flowchart LR
 
 両クライアントで、経験収集→候補→承認→検索→Skill管理→セッション引き継ぎの基本ループを実証する。日英検索と品質ゲートを含む。
 
-### 3.2 Change一覧
+### 3.2 P0ウェーブ
+
+| ウェーブ | 目的 | 対象 |
+| --- | --- | --- |
+| P0-A 安全な基盤 | 保存・承認・契約・品質の土台 | P0-01, P0-02, P0-03, P0-04, P0-05 |
+| P0-B 最小の自律学習ループ | 収集→候補→承認→検索→適用 | P0-06, P0-07, P0-08, P0-09, P0-13, P0-14 |
+| P0-C 品質評価と初期リリース | 引き継ぎ・品質・評価・配布 | P0-10, P0-11, P0-12, P0-15 |
+
+### 3.3 Change一覧
 
 | # | Change | 主な内容 | 依存 |
 | --- | --- | --- | --- |
@@ -74,8 +83,9 @@ flowchart LR
 | P0-12 | `implement-retrieval-benchmark` | RecallBenchハーネス、8分類、指標、P0-mini、比較条件 | P0-08 |
 | P0-13 | `integrate-claude-code` | Hookマッピング、Plugin、Skillsエクスポート、MCP | P0-03, P0-06, P0-08, P0-09, P0-10 |
 | P0-14 | `integrate-opencode` | Pluginフック、イベント、Skills、MCP | P0-03, P0-06, P0-08, P0-09, P0-10 |
+| P0-15 | `implement-learning-benchmark` | LearningBench最小版（条件A〜G2、誤学習、統計） | P0-06, P0-12 |
 
-### 3.3 Exit Criteria（P0）
+### 3.4 Exit Criteria（P0）
 
 1. `schnee init` 后、設定なしでイベント収集と検索が動く。
 2. Claude Code と OpenCode の両方で基本ループの統合テストが通る。
@@ -85,6 +95,7 @@ flowchart LR
 6. `openspec validate --all --strict` 成功、ローカル検証証跡を生成できる。
 7. セキュリティ評価で Critical 0、High は修正または承認済み受容。
 8. 独立レビューで Critical/High の未解決仕様矛盾がない。
+9. LearningBench 最小版が実行でき、誤学習率が報告される。
 
 ## 4. P1: 学習・検索の高度化
 
@@ -99,9 +110,9 @@ Skillの自動生成・評価・進化、多言語Embedding、複数エージェ
 | P1-15 | `implement-multilingual-embeddings` | e5-small、Transformers.js、ベクトル保存・無効化、正確スキャン、フォールバック | P0-08, P0-12 |
 | P1-16 | `implement-experience-importer` | 過去セッション、Git履歴、PR、レビューの取込と同意・匿名化 | P0-10, P0-02 |
 | P1-17 | `implement-skill-evolution` | Skillコンパイラ、バイリンガル生成、評価、更新・統合、ロールバック | P0-09, P0-12 |
-| P1-18 | `implement-learning-benchmark` | LearningBenchハーネス、7条件、指標、誤学習測定 | P0-06, P0-12 |
-| P1-19 | `implement-cross-client-sharing` | クライアント間の知識共有、帰属、競合解決 | P0-13, P0-14 |
-| P1-20 | `implement-organization-sync` | 組織スコープ同期、認可、暗号化、競合 | P1-19 |
+
+| P1-18 | `implement-cross-client-sharing` | クライアント間の知識共有、帰属、競合解決 | P0-13, P0-14 |
+| P1-19 | `implement-organization-sync` | 組織スコープ同期、認可、暗号化、競合 | P1-18 |
 
 ### 4.3 Exit Criteria（P1）
 
@@ -116,8 +127,8 @@ Skillの自動生成・評価・進化、多言語Embedding、複数エージェ
 | # | Change | 主な内容 | 依存 |
 | --- | --- | --- | --- |
 | P2-21 | `implement-adaptive-retrieval` | クエリ適応のアーム選択・重み・再ランキング（評価ゲート付き） | P0-08, P1-15 |
-| P2-22 | `implement-learned-quality-rules` | 学習型品質ルール候補、人間承認、段階導入 | P0-11, P1-18 |
-| P2-23 | `implement-analytics-dashboard` | 学習・品質分析、Webダッシュボード（Hono、ローカル） | P0-12, P1-18 |
+| P2-22 | `implement-learned-quality-rules` | 学習型品質ルール候補、人間承認、段階導入 | P0-11, P0-15 |
+| P2-23 | `implement-analytics-dashboard` | 学習・品質分析、Webダッシュボード（Hono、ローカル） | P0-12, P0-15 |
 | P2-24 | `implement-external-skill-registry` | 外部Skillレジストリ、来歴、検疫、ピン留め | P0-09 |
 | P2-25 | `integrate-codex` | Codexアダプター（Plugin/Hook/AGENTS.md/ Skills） | P0-03 |
 | P2-26 | `integrate-paperclip` | Paperclip連携（MCP/制御プレーン） | P0-03 |

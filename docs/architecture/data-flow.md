@@ -83,18 +83,20 @@ flowchart TD
 
 1. 承認サービスが候補と内容ハッシュを検証する。
 2. `ApprovalRecord` をメモリ上で生成し、既存の監査チェーン末尾のハッシュを `prevHash` に入れる。
-3. Git作業ツリーへ一時ファイル＋renameで書く（同一ファイルシステム内）。
-4. 承認記録→知識レコードの順に書く（途中失敗時は承認記録が先行し、知識は「承認済み・未反映」として再処理可能）。
-5. SQLiteキャッシュを更新し、インデックスを更新する。
-6. Gitコミットは明示操作（`schnee gov commit` または `--commit`）。他エージェントのstaged変更を巻き込まないため、パス限定コミット（`git commit --only -- <paths>`）のみを使う。
+3. 対象ファイル一式（承認記録・知識/Skill・マニフェスト）を一時領域に書き、`ApprovalManifest.manifestDigest` と全ファイルのハッシュを検証する。
+4. 検証済みファイルを単一のGit操作（パス限定コミット `git commit --only -- <paths>`）で反映する。コミット不可の環境では `pending-manifest.json`（expectedFiles + digests + completion marker）を書いて冪等に完了させる。承認記録だけが先行した状態はマニフェストで検出・再処理する。
+5. Gitコミット成功後にSQLiteキャッシュを更新し、インデックスを更新する（Gitが先、キャッシュは後）。
+6. 追記ロックは共通Gitディレクトリ配下のロックまたはGit ref CASで取得し、WorktreeやSQLite DBに依存しない。
 
 ### 読込・照合経路（起動時／`schnee sync`）
 
 1. Gitツリーをスキャンし、各レコードの `contentHash` を計算する。
 2. SQLiteキャッシュと比較し、追加・変更・削除を検出する。
 3. 承認記録のハッシュチェーンを検証する。破損・改ざんを検出したら該当知識を `Quarantined` として扱い、警告する。
-4. 失効記録を適用する（失効は常に有効化より優先）。
-5. インデックスを差分更新する。不整合が広範囲なら全再構築する。
+4. チェーン先頭をローカルの `GovernanceWatermark`（最後に確認したチェーン先頭・位置）と比較する。Git側が後退している場合（ブランチ切替、force push、古いバックアップ）は**巻き戻し**と判定し、影響対象を `Quarantined` にして人間の明示確認まで有効化しない（fail closed）。
+5. 失効記録を適用する（失効は常に有効化より優先）。
+6. インデックスを差分更新する。不整合が広範囲なら全再構築する。
+7. 正常完了後、検証済みのチェーン先頭で `GovernanceWatermark` を更新する。
 
 ### 競合・部分失敗
 
@@ -105,7 +107,7 @@ flowchart TD
 | 書込途中でクラッシュ | 一時ファイルは無視。完了ファイルのみ有効。承認記録先行のため再処理可能。 |
 | SQLite破損 | `.schnee/local/schnee.db` を退避し、Gitから知識・承認を、イベントはバックアップから復元。 |
 | 承認記録のハッシュ不一致 | 該当知識を無効扱い、監査警告、人間レビュー必須。 |
-| 重複イベント | `event_key = hash(source.client, externalId ?? (type + occurredAt + contentHash))` で一意制約。externalId欠落時も正当な再送を失わない。 |
+| 重複イベント | `event_key` の一意制約（正準定義は `data-contracts.md` §5: `sha256(source.client + "\0" + (externalId ?? type:occurredAt:contentHash))`）。externalId欠落時も正当な再送を失わない。 |
 | 同一候補の二重処理 | ジョブの `idempotency_key` と候補の `pipeline_version` で防止。 |
 
 ## 4. 並列アクセス

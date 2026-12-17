@@ -62,7 +62,7 @@ SchneeLearning の仕様文書一式への入口。実装は未提供（仕様�
 ## 7. OpenSpec
 
 - [`../openspec/specs/README.md`](../openspec/specs/README.md): ベースラインspec（現在は空。Changeのアーカイブで生成）
-- [`../openspec/changes/`](../openspec/changes/): 26のChange（P0 14、P1 6、P2 6）
+- [`../openspec/changes/`](../openspec/changes/): 26のChange（P0 15、P1 5、P2 6）
 
 検証:
 

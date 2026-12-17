@@ -26,16 +26,26 @@ const files = [
   join(root, "README.md"),
 ];
 
-// 行頭（- 任意）のバッククォートIDを「定義」とみなす。
+// 定義の抽出:
+// 1) 行頭（- 任意）のバッククォートID
+// 2) 正本系文書の表の先頭セルにあるID（参照表のノイズを避けるため対象を限定）
 const defRe = /^\s*(?:-\s*)?`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,3})`\s*(.*)$/;
+const tableDefRe = /^\|\s*`?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,3})`?\s*\|\s*(.*)$/;
+const isCanonical = (rel) =>
+  /(^|\/)(specifications|evaluation)\//.test(rel) ||
+  /(product-requirements|roadmap)\.md$/.test(rel) ||
+  /(^|\/)adr\//.test(rel) ||
+  rel.startsWith("openspec/changes/");
 const definitions = new Map();
 for (const file of files) {
+  const rel = relative(root, file);
   const lines = readFileSync(file, "utf8").split("\n");
   lines.forEach((line, i) => {
-    const m = line.match(defRe);
+    let m = line.match(defRe);
+    if (!m && isCanonical(rel)) m = line.match(tableDefRe);
     if (!m) return;
     const [, id, context] = m;
-    const entry = { file: relative(root, file), line: i + 1, context: context.slice(0, 80) };
+    const entry = { file: rel, line: i + 1, context: context.slice(0, 80) };
     const list = definitions.get(id) ?? [];
     list.push(entry);
     definitions.set(id, list);

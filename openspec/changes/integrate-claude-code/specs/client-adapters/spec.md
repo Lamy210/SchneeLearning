@@ -42,7 +42,7 @@
 - **THEN** 変更内容がプレビューされ、同意後に適用される
 
 ### Requirement: Claude CodeはActiveなSkillのみをエクスポートする
-`CLNT-CC-013` `.claude/skills` へのエクスポートは `Active` かつ認可されたSkillのみとし（SHALL）、マニフェストを付与し（SHALL）、未承認候補を置いてはならない（SHALL NOT）。
+`CLNT-CC-013` Skill配布は管理型MCPロードを既定とし（SHALL）、`Active` かつ認可されたSkillのみを対象とし、マニフェストを付与しなければならない（SHALL）。`.claude/skills` へのネイティブエクスポートは互換モード（明示設定時のみ）とし、失効を強制できない場合は実行可能・高リスクSkillを自動エクスポートしてはならず（SHALL NOT）、未承認候補を置いてはならない（SHALL NOT）。
 
 #### Scenario: 未承認候補
 - **WHEN** `PendingApproval` のSkillがある

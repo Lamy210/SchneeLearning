@@ -106,3 +106,36 @@
 #### Scenario: 復元の検証
 - **WHEN** バックアップを復元する
 - **THEN** 承認チェーンが検証され、`doctor` に合格する
+
+### Requirement: Governance chain rollback is detected
+`GOV-010` The system SHALL compare the Git approval/revocation chain head with a local `GovernanceWatermark` and, on regression, SHALL quarantine affected subjects and require explicit human confirmation before activation.
+
+#### Scenario: Branch switch to an older state
+- **WHEN** the working tree is switched to a branch from before a revocation
+- **THEN** the watermark detects the regression and the affected subject remains quarantined
+
+#### Scenario: Restored backup
+- **WHEN** an old backup is restored
+- **THEN** subjects with newer known approvals or revocations are quarantined until verified
+
+### Requirement: Approval manifests bind all artifacts
+`GOV-011` An approval SHALL bind an `ApprovalManifest` digest covering every artifact file and the governance fields (scope, capabilities, risk, appliesWhen, notAppliesWhen, requires, conflictsWith, sandbox profile); any change SHALL invalidate the approval.
+
+#### Scenario: Bundled script changed
+- **WHEN** a script changes but SKILL.md does not
+- **THEN** the manifest digest changes and the approval is invalid
+
+#### Scenario: Scope or capability changed
+- **WHEN** the scope or capabilities change
+- **THEN** re-approval is required
+
+### Requirement: Governance writes are atomic
+`GOV-012` A governance decision SHALL be materialized as a single path-limited Git commit or a completion manifest; the SQLite cache SHALL be updated only after Git succeeds, and chain appends SHALL be serialized by a lock in the common Git directory or a Git ref CAS.
+
+#### Scenario: Partial failure
+- **WHEN** the commit fails after files are written
+- **THEN** a pending manifest records expected files and digests, and retry completes idempotently
+
+#### Scenario: Parallel worktrees
+- **WHEN** two worktrees append to the same chain
+- **THEN** the shared lock or ref CAS serializes them and both records verify in order

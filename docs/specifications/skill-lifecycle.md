@@ -23,7 +23,7 @@ Agent Skills標準と互換なSkillを、自動生成・取込・評価・承認
 | SKILL-003 | `description` は「何をするか」「いつ使うか」を含め、1024文字以内とする。 |
 | SKILL-004 | 標準の `metadata` には SchneeLearning の制御情報を入れない（他クライアントに意味不明な制御を漏らさない）。 |
 | SKILL-005 | インポート時は frontmatter をスキーマ検証し、未知フィールドを保持したまま `extensions` に記録する。 |
-| SKILL-006 | エクスポート時は `Active` のSkillのみを、クライアントの定めるSkillsディレクトリへ書き出す。 |
+| SKILL-006 | エクスポート時は `Active` のSkillのみを書き出す。管理型MCPロード（ロード時に失効・権限を強制）を既定とし、ネイティブSkillsディレクトリへの直接エクスポートは互換モードとして分離する。 |
 
 ### 2.1 ディレクトリ構成（Git正本）
 
@@ -150,7 +150,7 @@ stateDiagram-v2
 | ID | 不変条件 |
 | --- | --- |
 | SKILL-INV-01 | `Active` のSkillのみがクライアントへエクスポート・ロードされる。 |
-| SKILL-INV-02 | 承認はガバナンス射影（`contentHash` + `scope` + `capabilities` + `risk` + `appliesWhen`）と `version` に束縛され、いずれかの変更で自動無効。 |
+| SKILL-INV-02 | 承認は `ApprovalManifest.manifestDigest`（全成果物ファイル + scope + capabilities + risk + appliesWhen + notAppliesWhen + requires + conflictsWith + sandboxProfile）と `version` に束縛され、いずれかの変更で自動無効。 |
 | SKILL-INV-03 | `Revoked` は終端。再有効化は新IDのSkillとしてのみ。 |
 | SKILL-INV-04 | 状態遷移は `statusVersion` のCASで行い、並行遷移の敗者は再読込する。 |
 | SKILL-INV-05 | 生成者と R1/R2 の承認者を分離する（同一エージェント不可）。R2ではレビュー担当と承認者も分離する（単一ユーザー環境は例外として理由を記録）。 |
@@ -196,6 +196,15 @@ stateDiagram-v2
 - SKILL-040: `Captured`, `Candidate`, `Validating`, `PendingReview`, `PendingApproval`, `Quarantined`, `Deprecated`, `Superseded`, `Revoked` のSkillを、Claude Code / OpenCode が自動ロードするディレクトリへ書き出してはならない。
 - SKILL-041: エクスポート先はクライアント設定で明示されたディレクトリのみとし、シュミレーション（`--dry-run`）で一覧を確認できる。
 - SKILL-042: エクスポートにはマニフェスト（Skill ID、版、ハッシュ、日時）を付け、クライアント側で照合できるようにする。
+
+## 8.1 承認の再利用と冪等性
+
+- SKILL-050: 承認キーは `(manifestDigest, risk, requiredApproverRole)` で一意化し、同一キーへの再承認要求を抑止する。
+- SKILL-051: `manifestDigest` が不変で有効期限内の承認は、新しいセッション・クライアントでも再利用する。成果物・スコープ・権限・リスク・適用条件が変わった場合のみ再評価する。
+- SKILL-052: 承認操作は冪等である。同一リクエストの再送は同一結果を返し、承認記録を二重作成しない。
+- SKILL-053: 承認状態を `approved` / `rejected` / `conflict` / `expired` / `revoked` として明示し、競合時は正準リゾルバーと人間レビューに従う。
+- SKILL-054: 人間のみが判断できる事項（R2、実行権限、ポリシー、機密区分）と、AIが判断できる事項（R1の独立レビュー、R0の決定的再検証）を分離する。AIは自分の生成物を承認できない。
+- SKILL-055: 外部の決裁記録（Paperclip等）と関連付ける場合、外部IDのみを保持し、外部システムへの必須依存を持たない。
 
 ## 9. 受入条件
 

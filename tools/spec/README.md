@@ -17,6 +17,12 @@ node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs && openspec val
 
 両スクリプトは問題がなければ終了コード 0、発見時は 1 を返す。
 
+## 検査の限界
+
+- ID抽出は行頭のバッククォートIDと、正本系文書（specifications/evaluation/PRD/roadmap/ADR/OpenSpec changes）の表の先頭セルを対象とする。見出し（`### T-01 ...`）や本文中の参照は定義として扱わない。
+- Markdown ASTによる厳密な定義/参照/受入条件の区別は未実装（将来の拡張）。
+- リンク検査は相対パスの存在確認のみで、アンカーや外部URLの到達性は検査しない。
+
 ## IDレジストリ
 
 `docs/requirements.json` が名前空間の正本。

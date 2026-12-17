@@ -123,7 +123,7 @@
 - **THEN** 以前の `held` の結果が履歴に残る
 
 ### Requirement: R0の自動承認は独立に再検証される
-`LEARN-090` 候補がR0と評価された場合、独立した決定的チェックが根拠とリスク制約を再検証した後にのみ自動承認しなければならず（SHALL）、サンプリングによる人間監査を記録しなければならない（SHALL）。
+`LEARN-090` 候補がR0と評価された場合、独立した決定的チェックが根拠とリスク制約を再検証した後にのみ自動承認しなければならず（SHALL）、サンプリングによる人間監査を記録しなければならない（SHALL）。R0は fact または検証済み hypothesis で、根拠が決定的、スコープが component 以下、実行可能コンテンツ・ネットワーク・ポリシー変更を含まない場合に限る。Skill、constraint、組織スコープ、外部由来、推論のみの根拠、未解決の矛盾は R0 にしてはならない（SHALL NOT）。
 
 #### Scenario: 根拠の不一致
 - **WHEN** 独立チェックが欠落または非決定的な根拠を見つける
@@ -132,3 +132,35 @@
 #### Scenario: サンプリング監査
 - **WHEN** R0承認が蓄積する
 - **THEN** 設定されたサンプルが人間監査キューに登録され、記録される
+
+### Requirement: Evidence sources are counted independently
+`LEARN-091` Evidence derived from the same source SHALL be grouped and counted once (`sourceGroup`), so copied information cannot act as multiple independent supports.
+
+#### Scenario: Copied review and prompt
+- **WHEN** the same sentence appears in a prompt and in a review copied from it
+- **THEN** it counts as one evidence group
+
+#### Scenario: Independent test
+- **WHEN** a test independently confirms the cause
+- **THEN** it is a separate evidence group
+
+### Requirement: Generated knowledge cannot self-cite
+`LEARN-092` AI-generated knowledge SHALL NOT raise confidence by being re-cited by another AI step; confidence SHALL NOT exceed the original evidence.
+
+#### Scenario: Re-citation
+- **WHEN** a generated lesson is cited by a later summarizer as evidence
+- **THEN** its confidence does not increase and the origin is recorded
+
+### Requirement: Failure causes are classified
+`LEARN-093` Cause analysis SHALL classify failures as model, specification, environment, tool, knowledge, or unknown, and SHALL mark uncertain classifications.
+
+#### Scenario: Flaky environment
+- **WHEN** a test fails intermittently due to environment
+- **THEN** it is classified as environment (or unknown) and not turned into a code lesson
+
+### Requirement: Updating existing knowledge is preferred
+`LEARN-094` Before creating new knowledge, the pipeline SHALL decide whether an existing knowledge record or skill can be updated, and SHALL record the decision.
+
+#### Scenario: Near duplicate exists
+- **WHEN** a near-duplicate active lesson exists
+- **THEN** an update/merge candidate is produced instead of a new record

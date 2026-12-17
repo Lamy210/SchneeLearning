@@ -51,6 +51,34 @@ type ScopeRef =
   | { level: "organization"; orgId: string }
   | { level: "repository"; orgId: string; repoId: string }
   | { level: "component"; orgId: string; repoId: string; component: string };
+
+// 実行主体。すべての入口（検索・イベント登録・承認・失効・Skill取得・エクスポート・同期）で解決する。
+interface Principal {
+  schemaVersion: 1;
+  id: string;
+  type: "human" | "agent" | "service";
+  displayName?: string;
+  orgIds: string[];
+  roles: string[];
+  sessionId?: string;
+  delegatedFrom?: string;      // 委任元 principal id
+  authorizedScopes: ScopeGrant[];
+  expiresAt?: string;
+}
+
+interface Role {
+  id: string;
+  name: "viewer" | "contributor" | "reviewer" | "approver" | "admin" | "security";
+  permissions: string[];        // "knowledge.read", "candidate.create", "approval.r1", "approval.r2", "capability.grant", ...
+}
+
+interface ScopeGrant {
+  scope: ScopeRef;
+  actions: ("read" | "write" | "approve" | "share")[];
+  grantedBy: string;
+  grantedAt: string;
+  expiresAt?: string;
+}
 ```
 
 解決規則:
@@ -184,6 +212,11 @@ interface LearningEvent {
   redaction: RedactionReport;
   payload: Record<string, unknown>;  // 型ごとの判別共用体（Zod）
 }
+
+// event_key の正準定義（全文書はこれを参照する）:
+// event_key = sha256(source.client + "\0" + (externalId ?? `${type}:${occurredAt}:${contentHash}`))
+// externalId がある場合は再送に強く、ない場合は内容と時刻で近似する。
+// イベント登録と派生ジョブ登録は同一SQLiteトランザクション（Outbox）で行う。
 ```
 
 各 `type` のペイロードはZodの判別共用体で定義する。未知の `type` は保存し、学習では無視する。
@@ -228,6 +261,7 @@ interface LearningCandidate {
   contradictions: string[];
   skillRequired: boolean;
   pipelineVersion: string;
+  modelUsage?: ModelUsage;
   contentHash: string;
   createdAt: string;
   updatedAt: string;
@@ -298,7 +332,7 @@ interface SkillRecord {
   review?: { reviewerId: string; reviewerType: "human" | "agent"; decision: "approved" | "changes_requested"; at: string; rationale: string };
   approvalRef?: string;
   contentHash: string;
-  approvalHash?: string;   // 承認時に束縛したガバナンス射影（contentHash + scope + capabilities + risk + appliesWhen）のハッシュ
+  approvalHash?: string;   // 承認時に束縛した ApprovalManifest.manifestDigest
   languages: string[];
   history: SkillHistoryEntry[];  // append-only
   createdAt: string;
@@ -322,7 +356,7 @@ interface SkillHistoryEntry {
 interface ApprovalRecord {
   schemaVersion: 1;
   id: string;              // ap_
-  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string };
+  subject: { type: "knowledge" | "skill" | "policy" | "scope-grant"; id: string; version: number; contentHash: string; manifestDigest: string };
   decision: "approved" | "rejected";
   risk: "R0" | "R1" | "R2";
   approver: { type: "human" | "agent" | "policy"; id: string; },
@@ -330,6 +364,7 @@ interface ApprovalRecord {
   evidence: string[];
   createdAt: string;
   chainPosition: number;
+  modelUsage?: ModelUsage;
   prevHash: string | null; // 監査チェーン
   hash: string;            // sha256(canonical(record without hash) + prevHash)
   signature?: string;      // 任意。Git署名コミット/外部アンカーで真正性を補う
@@ -346,7 +381,8 @@ interface RevocationRecord {
   reason: string;
   revokedBy: { type: "human" | "agent" | "policy"; id: string };
   createdAt: string;
-  chainPosition: number;   // スコープ別監査チェーン内の位置
+  chainPosition: number;
+  modelUsage?: ModelUsage;   // スコープ別監査チェーン内の位置
   prevHash: string | null;
   hash: string;
 }
@@ -355,6 +391,47 @@ interface RevocationRecord {
 // それ以降の新バージョンは、失効を明示参照した新承認なしには有効化できない。
 // 承認と失効は同一スコープの単一チェーンを共有し、追記は排他制御（SQLite排他 or Git ref CAS）で行う。
 // チェーン分岐を検出した場合は自動修復せず、人間レビューへ回す。
+
+// 承認対象の正準マニフェスト。承認は manifestDigest に束縛される。
+interface ApprovalManifest {
+  schemaVersion: 1;
+  subjectType: "knowledge" | "skill" | "policy" | "scope-grant";
+  subjectId: string;
+  version: number;
+  artifactDigest: string;      // Skill: 全ファイル(path, sha256, mode)のMerkle root / Knowledge: 本文・kind・scope・applicability・riskのダイジェスト
+  governance: {
+    scope: ScopeRef;
+    risk: "R0" | "R1" | "R2";
+    capabilities?: string[];
+    appliesWhen?: string[];
+    notAppliesWhen?: string[];
+    requires?: string[];
+    conflictsWith?: string[];
+    sandboxProfile?: string;
+  };
+  manifestDigest: string;      // sha256(canonical(manifest without manifestDigest))
+}
+
+// ブランチ切替・force push・古いバックアップによる承認/失効の巻き戻しを検出するためのローカル高点。
+interface GovernanceWatermark {
+  schemaVersion: 1;
+  scopeKey: string;
+  chainHeadHash: string;
+  chainPosition: number;
+  verifiedAt: string;
+  subjectHeads: Record<string, { approvalId?: string; revocationId?: string }>;
+  source: "local" | "remote-anchor";
+}
+
+interface ModelUsage {
+  generatorModel?: string;
+  reviewerModel?: string;
+  provider?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  latencyMs?: number;
+}
 ```
 
 承認チェーンは `.schnee/governance/approvals/<id>.json` に1ファイル1レコードで保存し、`prevHash` で連結する。検証は全件走査またはチェックポイントハッシュで行う。
@@ -377,6 +454,7 @@ interface Job {
   availableAt: string;
   leaseOwner?: string;
   leaseExpiresAt?: string;
+  leaseFencingToken: number; // リース取得ごとに単調増加。完了/失敗の書込時に一致を要求し、旧ワーカーの結果を拒否する
   lastError?: string;
   createdAt: string;
   updatedAt: string;
@@ -440,6 +518,7 @@ interface PolicyRecord {
 ```ts
 interface SearchQuery {
   text: string;
+  principal: Principal;   // 実行主体。scope は grant から解決する
   scope: ScopeRef;
   kinds?: SearchDocumentKind[];
   filters?: { paths?: string[]; tags?: string[]; since?: string; until?: string; status?: string[] };
@@ -476,8 +555,13 @@ interface SearchResult {
 interface VerificationAttestation {
   schemaVersion: 1;
   id: string;              // vr_
-  commit: string;          // 対象SHA
-  dirty: boolean;
+  subject: {
+    commit: string;          // 対象SHA
+    treeHash: string;        // git rev-parse <commit>^{tree}
+    dirty: boolean;
+    worktreeDiffDigest?: string; // 未コミット差分のsha256（dirty時は必須）
+    configDigest: string;    // 検証設定・コマンド定義のハッシュ
+  };
   createdAt: string;
   environment: { os: string; arch: string; node: string; bun?: string; packageManager: string };
   toolVersions: Record<string, string>; // biome, tsc, vitest, openspec, lefthook...
@@ -490,6 +574,7 @@ interface VerificationAttestation {
   }[];
   result: "passed" | "failed";
   contentHash: string;
+  signature?: { scheme: "git" | "sigstore" | "none"; keyId?: string; value?: string };
 }
 ```
 

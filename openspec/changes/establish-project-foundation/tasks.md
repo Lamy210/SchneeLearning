@@ -24,7 +24,7 @@
 ## 4. セキュリティと証跡
 
 - [ ] 4.1 secretlint設定とダミー秘密のフィクスチャテストを追加する。
-- [ ] 4.2 `schnee verify --attest` を実装し、`VerificationAttestation`（`docs/specifications/data-contracts.md` 第14節）を環境・ツール版・チェック・SHA束縛付きで生成する。
+- [ ] 4.2 `schnee verify --attest` と `schnee verify --check <attestation>` を実装し、`VerificationAttestation`（`docs/specifications/data-contracts.md` 第14節）を環境・ツール版・チェック・SHA束縛付きで生成・独立照合する。
 - [ ] 4.3 `schnee doctor` に Node版、Git、SQLite/FTS5、フック、OpenSpecの確認を追加する。
 - [ ] 4.4 Worktree向けに `.schnee/local/` 分離のドキュメントを書く。
 - [ ] 4.5 install/uninstall を可逆に実装し、クライアント設定を無断変更しないことをテストする。

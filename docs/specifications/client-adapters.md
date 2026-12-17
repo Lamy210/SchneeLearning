@@ -87,6 +87,8 @@ interface ModelProvider {
 | CLNT-008 | 収集するデータは最小限で、機密除去をクライアント境界で行う（多層防御の一層目）。 |
 | CLNT-009 | 共通最小イベント集合を定義する: session.started/ended、prompt.submitted、tool.completed/failed、agent.response（`Stop` または idle 相当）、checkpoint。クライアントが欠くイベントは利用可能な代替で補い、欠落を記録する。 |
 | CLNT-010 | 未知のイベント/フックは全クライアントで同一方針: 保存して記録し、学習では無視し、警告は `schnee doctor` に集約する。クライアントごとに挙動を変えない。 |
+| CLNT-011 | 実行主体は `Principal`（human/agent/service）として解決し、`ScopeGrant` と `Role` により、検索・イベント登録・承認・失効・Skill取得・エクスポート・同期の全入口で認可する。クライアントが申告したスコープのみを信頼しない。 |
+| CLNT-012 | Skillの配布は管理型MCPロード（ロード時に失効・権限を強制）を既定とし、実行可能Skillはロード直前と実行直前に有効性・権限を再検証する。失効を強制できないクライアントには危険なSkillを自動エクスポートしない。 |
 
 ### 3.1 認証情報の範囲
 
@@ -166,7 +168,7 @@ interface ModelProvider {
 
 ## 6. Skill連携
 
-- 共通 `SkillAdapter` が、クライアントごとのSkills探索パスへ `Active` のみをエクスポートする。
+- 共通 `SkillAdapter` が `Active` のみを配布する。既定は管理型MCPロードで、互換モード（ネイティブSkillsディレクトリ）は明示設定時のみ。実行可能Skillは実行直前に再検証する。
 - エクスポート先は設定で明示。未承認候補を置かない（SKILL-040）。
 - クライアント標準のSkillsディレクトリを乗っ取らない。既存ファイルはバックアップとマニフェストで管理し、無断上書きしない。
 

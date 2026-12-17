@@ -83,6 +83,8 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 | Revoked Knowledge Retrieval Rate | `validity=revoked` の文書が結果に含まれた件数 / 全結果件数 | **0でなければ不合格** |
 | Invalid Knowledge Retrieval Rate | `validity in {superseded, expired, quarantined}` の文書が結果に含まれた件数 / 全結果件数 | **0でなければ不合格** |
 | Duplicate Retrieval Rate | 上位Kに占める近似重複（同一代表以外）の割合 | 平均 |
+| Unnecessary Injection Rate | 注入されたが参照・適用されなかった知識の割合 | 利用記録 |
+| Token Savings | 学習あり/なしのコンテキストトークン差 | 平均 |
 | Latency p50/p95/p99 | クエリ→結果のミリ秒 | 各100回以上 |
 | Memory | RSSピーク（MB） | プロセス測定 |
 | CPU | 平均CPU使用率とクエリあたりCPU時間 | プロセス測定 |
@@ -104,7 +106,7 @@ SchneeRecall の検索品質・安全性・性能を、再現可能なデータ�
 - 効果量は対応のある差の標準化（Cohen's d 相当）または順位に基づく Cliff's delta を報告する。
 - カテゴリ・アーム・構成の多重比較には Holm–Bonferroni（家族単位）を既定とし、探索的分析には Benjamini–Hochberg を使ってよいことを明記する。
 - 検出力と最小検出可能効果（MDE）を、試行数と分散から事前に計算する。小型セット（P0-mini）の結果は効果量とCIで解釈し、p値のみで「改善」と主張しない。
-- 劣化判定は片側（下側CIが負）で行い、改善主張は上側CIが0を超える場合に限る。
+- 劣化判定は片側（下側CIが負）で行い、改善主張は**下側CIが0を超える**場合に限る（合格基準のCI判定と統一する）。
 - 結果には標本数、除外件数（no-answer等）、CI、効果量、補正方法を併記する。
 
 ### 4.2 K値

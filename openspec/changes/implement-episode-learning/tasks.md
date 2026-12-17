@@ -34,4 +34,6 @@
 
 - [ ] 6.1 追記専用の処理結果履歴を実装する。
 - [ ] 6.2 段階再実行にまたがる冪等性テスト。
-- [ ] 6.3 `openspec validate implement-episode-learning --strict`。
+- [ ] 6.3 根拠の `sourceGroup` 集約、自己引用の上限、失敗原因分類、更新優先の判定を実装する。
+- [ ] 6.4 R0の許可/禁止条件を実装し、禁止ケースで自動承認されないことをテストする。
+- [ ] 6.5 `openspec validate implement-episode-learning --strict`。

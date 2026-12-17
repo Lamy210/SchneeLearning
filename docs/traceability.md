@@ -93,7 +93,7 @@
 | C15 | implement-multilingual-embeddings | P1 | retrieval | C08, C12 |
 | C16 | implement-experience-importer | P1 | sessions | C02, C10 |
 | C17 | implement-skill-evolution | P1 | skills | C09, C12 |
-| C18 | implement-learning-benchmark | P1 | learning-evaluation | C06, C12 |
+| C18 | implement-learning-benchmark | P0 | learning-evaluation | C06, C12 |
 | C19 | implement-cross-client-sharing | P1 | sharing | C13, C14 |
 | C20 | implement-organization-sync | P1 | sharing | C19 |
 | C21 | implement-adaptive-retrieval | P2 | retrieval | C08, C15 |

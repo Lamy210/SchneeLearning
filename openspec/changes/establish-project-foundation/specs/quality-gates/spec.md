@@ -50,7 +50,7 @@
 - **THEN** Pull Requestに理由と代替の検証証跡が要求される
 
 ### Requirement: ローカル検証証跡
-`QG-104` `schnee verify --attest` は、対象コミットSHAに束縛された `VerificationAttestation` を生成しなければならない（SHALL）。これには環境、ツール版、各チェックのコマンド、終了コード、所要時間、出力ダイジェストを含む。
+`QG-104` `schnee verify --attest` は、対象コミットSHAに束縛された `VerificationAttestation` を生成しなければならない（SHALL）。これには環境、ツール版、各チェックのコマンド、終了コード、所要時間、出力ダイジェスト、検証対象の完全な識別子（Git tree hash、未コミット差分ダイジェスト、コマンド定義ハッシュ）を含み、`schnee verify --check` で独立に照合できなければならない（SHALL）。
 
 #### Scenario: クリーンなコミット
 - **WHEN** コミット `abc123` のクリーンなチェックアウトで検証する

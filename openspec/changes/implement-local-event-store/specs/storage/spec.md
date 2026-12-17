@@ -88,3 +88,25 @@
 #### Scenario: 復元
 - **WHEN** 検証済みバックアップを復元する
 - **THEN** データベースが開き、マイグレーションが整合し、`doctor` に合格する
+
+### Requirement: Event append and job enqueue are atomic
+`DATA-017` An event and its derived job SHALL be written in one SQLite transaction (or an outbox that is drained transactionally); a failure to enqueue SHALL NOT commit the event alone.
+
+#### Scenario: Job insert fails
+- **WHEN** the job insert fails inside the transaction
+- **THEN** the event is not committed and the caller can retry
+
+#### Scenario: Crash between writes
+- **WHEN** the process crashes after commit
+- **THEN** both the event and the job exist, or neither does
+
+### Requirement: Job leases are fenced
+`DATA-018` Each lease acquisition SHALL increment a fencing token; completion, failure, and heartbeat writes SHALL present the current token and SHALL be rejected for stale workers.
+
+#### Scenario: Stale worker returns
+- **WHEN** worker A's lease expired and worker B took over, then A tries to complete
+- **THEN** A's write is rejected because its fencing token is stale
+
+#### Scenario: Renewed lease
+- **WHEN** the current worker heartbeats
+- **THEN** the token remains valid and the lease extends

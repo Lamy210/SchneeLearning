@@ -72,3 +72,18 @@
 #### Scenario: Golden equivalence
 - **WHEN** equivalent Claude Code and OpenCode events are replayed
 - **THEN** they normalize to the same `LearningEvent` (client metadata only in `source`)
+
+### Requirement: Every entry point authorizes a resolved principal
+`CLNT-UC-008` Search, event ingest, approval, revocation, skill fetch, export, and sync SHALL resolve a `Principal` (human/agent/service) and check `ScopeGrant` and `Role`; a client-declared scope alone SHALL NOT be trusted.
+
+#### Scenario: Unauthorized search
+- **WHEN** an agent requests another organization's scope without a grant
+- **THEN** the request is rejected and audited
+
+#### Scenario: Delegated agent expires
+- **WHEN** a delegated principal's grant expires
+- **THEN** further operations are rejected
+
+#### Scenario: Approval without role
+- **WHEN** a principal without an approver role attempts R2 approval
+- **THEN** it is rejected

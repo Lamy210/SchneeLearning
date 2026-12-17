@@ -157,6 +157,20 @@ interface TextRecord {
 - インデックスに他組織のデータが物理的に混入する場合（共有DB等）、必ず `org_id` フィルタを強制し、クエリビルダーで省略不可能にする。
 - 認可違反はエラーとして記録し、`Unauthorized Retrieval Rate` の指標で評価する。
 
+### 5.2 クエリ種別ルーティング（例）
+
+| クエリ例 | 優先アーム | 備考 |
+| --- | --- | --- |
+| `TS2322`, `SQLITE_BUSY` | exact | 完全一致を先頭 |
+| `noExplicitAny`, rule id | exact + bm25 | 識別子 |
+| 「前回のレビューで何を指摘された？」 | metadata（session/review）+ bm25 | 時系列フィルタ |
+| 「SQLiteの排他制御について」 | bm25 + dictionary + feature | 自然言語 |
+| 「このタスクに適切なSkillは？」 | metadata（skill）+ appliesWhen | 権限・状態を先に |
+| 「なぜこの実装は禁止なの？」 | exact（decision/constraint）+ bm25 | ADR・根拠 |
+| 日本語クエリ→英語知識 | dictionary（P0）+ dense（P1） | 対応マトリクスに従う |
+
+ルーティングはアームを**無効化しない**（必要なら候補上限と重みを変える）。すべてのクエリで権限・有効性フィルタは同一に適用する。
+
 ## 6. ランキング統合
 
 ### 6.1 RRF

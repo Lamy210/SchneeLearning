@@ -68,7 +68,7 @@
 - **THEN** 取込を「未対応」と報告し、非公開形式への依存を強行しない
 
 ### Requirement: OpenCodeはActiveなSkillのみをエクスポートする
-`CLNT-OC-025` `.opencode/skills` へのエクスポートは `Active` かつ認可されたSkillのみとし（SHALL）、マニフェストを付与し（SHALL）、未承認候補を置いてはならない（SHALL NOT）。
+`CLNT-OC-025` Skill配布は管理型MCPロードを既定とし（SHALL）、`Active` かつ認可されたSkillのみを対象とし、マニフェストを付与しなければならない（SHALL）。`.opencode/skills` へのネイティブエクスポートは互換モード（明示設定時のみ）とし、失効を強制できない場合は実行可能・高リスクSkillを自動エクスポートしてはならず（SHALL NOT）、未承認候補を置いてはならない（SHALL NOT）。
 
 #### Scenario: 未承認
 - **WHEN** 候補状態のSkillがある
