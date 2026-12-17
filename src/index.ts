@@ -7,6 +7,7 @@ export * from "./retrieval/feature-hash.js";
 export * from "./retrieval/fuse.js";
 export * from "./retrieval/planner.js";
 export * from "./retrieval/text.js";
+export * from "./session/snapshot.js";
 export * from "./shared/config.js";
 export * from "./shared/event-key.js";
 export * from "./shared/hash.js";
