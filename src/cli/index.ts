@@ -5,6 +5,7 @@ import { runDoctor } from "./commands/doctor.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
+import { runSync } from "./commands/sync.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
 import { runWorker } from "./commands/worker.js";
 
@@ -131,6 +132,21 @@ hooksInstallCommand.action(() => {
   }
   if (result.installed) {
     console.log("lefthook install: ok");
+  }
+});
+
+const syncCommand = program
+  .command("sync")
+  .description("reconcile Git knowledge records into the local search index")
+  .option("--rebuild", "rebuild feature vectors after sync", false)
+  .option("--cwd <path>", "working directory", process.cwd());
+syncCommand.action(() => {
+  const options = syncCommand.opts<{ rebuild: boolean; cwd: string }>();
+  try {
+    runSync({ cwd: resolve(options.cwd), rebuild: options.rebuild === true });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 });
 
