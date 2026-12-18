@@ -14,10 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Repository uses SHA-256 object format; default checkout initializes SHA-1 and fetch fails.
+      - name: Configure git object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Merge commits on main are not always reachable with the default depth-1 SHA fetch.
           fetch-depth: 0
 
       - name: Setup Node.js
