@@ -1,20 +1,18 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  SchneeLearning — Local First 学習基盤（Git 正本 + SQLite イベント/索引）。
+  Runtime: Node.js 24 LTS（実行） / Bun 1.4.x（開発・packageManager 固定）。
+  Language: TypeScript strict。Lint/format: Biome。Tests: Vitest（unit/integration）。
+  Architecture: dependency-cruiser（learning/retrieval/skill は connect/cli に依存しない）。
+  Specs: docs/specifications + openspec/changes/*. Agent rules: AGENTS.md（正本）。
+  Security: 未承認知識・失効知識の検索禁止、偽承認禁止、秘密の Git/ログ混入禁止。
+  P0 focus: 学習ループ、日英検索、Git ガバナンス、RecallBench/LearningBench mini、Claude Code/OpenCode。
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - OpenSpec Change 名は既存の implement-* / establish-* / integrate-* に合わせる
+    - 非目標と P0/P1 境界を明記する
+  tasks:
+    - 証拠なしでタスクを [x] にしない
+    - 受入条件・テスト・PR と対応づける
