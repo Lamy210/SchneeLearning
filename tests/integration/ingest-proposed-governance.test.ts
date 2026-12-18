@@ -81,12 +81,7 @@ describe("ingest proposed governance", () => {
     });
 
     const third = writeProposedLessonFromCandidate({
-      cwd,
-      config,
-      scopeKey,
-      candidateId,
-      text: "safe lesson text",
-      assessment,
+      ...baseInput,
       sourceEventIds: ["ev_00000000000000000000000001"],
       eventClassifications: ["D1"],
       tags: ["explicit-correction"],

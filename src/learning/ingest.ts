@@ -159,7 +159,6 @@ export function processLearningIngestJob(
 
   const skipped: { candidateId: string; reason: string }[] = [];
   let persisted = 0;
-  let needsSync = false;
 
   for (const candidate of candidates) {
     const related = stored.filter((event) => candidate.eventIds.includes(event.id));
@@ -205,10 +204,7 @@ export function processLearningIngestJob(
 
     if (writeResult.outcome === "created") {
       persisted += 1;
-      needsSync = true;
-    } else if (writeResult.outcome === "unchanged") {
-      needsSync = true;
-    } else {
+    } else if (writeResult.outcome !== "unchanged") {
       skipped.push({
         candidateId: candidate.id,
         reason: writeResult.reason ?? writeResult.outcome,
@@ -216,7 +212,7 @@ export function processLearningIngestJob(
     }
   }
 
-  if (needsSync) {
+  if (candidates.length > 0) {
     const syncResult = syncGitKnowledgeToIndex(db, engine, { cwd, rebuild: true, scopeKey });
     if (syncResult.errors.length > 0) {
       throw new Error(
