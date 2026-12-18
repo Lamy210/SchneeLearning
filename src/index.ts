@@ -1,3 +1,5 @@
+export * from "./connect/conformance/fixtures.js";
+export * from "./connect/conformance/kit.js";
 export * from "./connect/contract/types.js";
 export * from "./learning/candidates.js";
 export * from "./learning/cause.js";
