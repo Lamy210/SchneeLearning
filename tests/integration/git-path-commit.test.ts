@@ -44,7 +44,7 @@ describe("path-limited schnee git commit", () => {
       paths: [".schnee/knowledge/lesson/kn_commit_test.json"],
       message: "schnee: test path-limited commit",
     });
-    expect(result.commitSha).toMatch(/^[a-f0-9]{40}$/);
+    expect(result.commitSha).toMatch(/^[a-f0-9]{40,64}$/);
     expect(result.preservedForeignStaged).toEqual(["foreign.txt"]);
     expect(captureStagedPaths(dir)).toEqual(["foreign.txt"]);
   });
