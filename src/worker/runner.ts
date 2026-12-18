@@ -1,0 +1,89 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { type LearningIngestPayload, processLearningIngestJob } from "../learning/ingest.js";
+import { migrate, openDatabase } from "../memory/local/db.js";
+import {
+  completeJob,
+  failJob,
+  type LeasedJob,
+  leaseJob,
+  recoverExpiredJobs,
+} from "../memory/local/jobs.js";
+import { SearchEngine } from "../retrieval/engine.js";
+import { loadConfig, type SchneeConfig } from "../shared/config.js";
+
+export interface WorkerProcessResult {
+  processed: boolean;
+  jobId?: string;
+  jobType?: string;
+  detail?: string;
+}
+
+function parseIngestPayload(job: LeasedJob): LearningIngestPayload {
+  const payload = job.payload;
+  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+    const record = payload as Record<string, unknown>;
+    if (typeof record.eventKey === "string") {
+      return {
+        eventKey: record.eventKey,
+        ...(typeof record.eventType === "string" ? { eventType: record.eventType } : {}),
+      };
+    }
+  }
+  throw new Error("learning.ingest payload missing eventKey");
+}
+
+function dispatchJob(
+  db: DatabaseSync,
+  engine: SearchEngine,
+  config: SchneeConfig,
+  job: LeasedJob,
+): string {
+  switch (job.type) {
+    case "learning.ingest": {
+      const result = processLearningIngestJob(db, engine, config, parseIngestPayload(job));
+      return `episode=${result.episodeKey} candidates=${result.candidates} indexed=${result.indexed}`;
+    }
+    case "session.checkpoint":
+      return "checkpoint acknowledged (snapshot persistence is P0-10)";
+    default:
+      throw new Error(`unsupported job type: ${job.type}`);
+  }
+}
+
+export interface RunWorkerOnceOptions {
+  cwd: string;
+  owner?: string;
+}
+
+/** Leases and runs at most one pending job, then returns. */
+export function runWorkerOnce(options: RunWorkerOnceOptions): WorkerProcessResult {
+  const config = loadConfig(options.cwd);
+  const databasePath = join(options.cwd, ".schnee", "local", "schnee.db");
+  if (!existsSync(databasePath)) {
+    throw new Error(`database not found: ${databasePath} (run schnee init)`);
+  }
+  const db = openDatabase(databasePath);
+  try {
+    migrate(db);
+    recoverExpiredJobs(db);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const owner = options.owner ?? `worker-${process.pid}`;
+    const job = leaseJob(db, owner);
+    if (!job) return { processed: false };
+
+    try {
+      const detail = dispatchJob(db, engine, config, job);
+      const ok = completeJob(db, job);
+      if (!ok) return { processed: false, detail: "stale fence token on complete" };
+      return { processed: true, jobId: job.id, jobType: job.type, detail };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failJob(db, job, message);
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}

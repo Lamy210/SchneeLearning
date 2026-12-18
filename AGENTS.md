@@ -25,15 +25,15 @@
 
 ## リポジトリの入口
 
-| 用途 | パス |
-| --- | --- |
-| 索引 | `docs/README.md` |
-| 要件 | `docs/product-requirements.md` |
-| ロードマップ | `docs/roadmap.md` |
-| ADR | `docs/adr/` |
-| 仕様 | `docs/specifications/` |
-| OpenSpec Changes | `openspec/changes/` |
-| アーキテクチャ | `docs/architecture/` |
+| 用途             | パス                           |
+| ---------------- | ------------------------------ |
+| 索引             | `docs/README.md`               |
+| 要件             | `docs/product-requirements.md` |
+| ロードマップ     | `docs/roadmap.md`              |
+| ADR              | `docs/adr/`                    |
+| 仕様             | `docs/specifications/`         |
+| OpenSpec Changes | `openspec/changes/`            |
+| アーキテクチャ   | `docs/architecture/`           |
 
 OpenSpec は **既存 Change を消さず**、`openspec validate --all --strict` を維持する。
 
@@ -51,7 +51,7 @@ node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs
 
 - `lefthook install` は **既存フックを確認してから** 手動実行（無断上書き禁止）。
 - ローカル状態は `.schnee/local/`（Git 追跡外）。Worktree ごとに分離する。
-- CLI: `node dist/cli/index.js`（`init` / `doctor` / `verify` / `mcp`）。
+- CLI: `node dist/cli/index.js`（`init` / `doctor` / `verify` / `worker` / `hooks` / `mcp`）。
 
 ## 品質ゲート
 

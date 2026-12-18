@@ -6,6 +6,7 @@ import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
+import { runWorker } from "./commands/worker.js";
 
 const program = new Command();
 program.name("schnee").description("SchneeLearning CLI").version("0.0.0");
@@ -130,6 +131,27 @@ hooksInstallCommand.action(() => {
   }
   if (result.installed) {
     console.log("lefthook install: ok");
+  }
+});
+
+const workerCommand = program
+  .command("worker")
+  .description("process persistent learning and session jobs")
+  .option("--once", "process a single job and exit", false)
+  .option("--max-jobs <n>", "stop after N jobs (default: drain the queue)")
+  .option("--cwd <path>", "working directory", process.cwd());
+workerCommand.action(async () => {
+  const options = workerCommand.opts<{ once: boolean; maxJobs?: string; cwd: string }>();
+  const maxJobs = options.maxJobs !== undefined ? Number(options.maxJobs) : undefined;
+  try {
+    await runWorker({
+      cwd: resolve(options.cwd),
+      once: options.once === true,
+      ...(maxJobs !== undefined && Number.isFinite(maxJobs) ? { maxJobs } : {}),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 });
 
