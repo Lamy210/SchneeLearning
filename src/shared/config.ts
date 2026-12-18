@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 
 export const scopeRefSchema = z.discriminatedUnion("level", [
@@ -71,4 +73,11 @@ export function defaultConfig(): SchneeConfig {
 
 export function parseConfig(input: unknown): SchneeConfig {
   return configSchema.parse(input);
+}
+
+/** Reads schnee.config.json from the working directory, or the defaults. */
+export function loadConfig(cwd: string): SchneeConfig {
+  const path = join(cwd, "schnee.config.json");
+  if (!existsSync(path)) return defaultConfig();
+  return parseConfig(JSON.parse(readFileSync(path, "utf8")));
 }

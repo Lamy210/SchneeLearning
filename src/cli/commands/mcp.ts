@@ -1,0 +1,44 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { createLocalBackend } from "../../mcp/local-backend.js";
+import { createMcpServer, runStdioServer } from "../../mcp/server.js";
+import { migrate, openDatabase } from "../../memory/local/db.js";
+import { SearchEngine } from "../../retrieval/engine.js";
+import { loadConfig } from "../../shared/config.js";
+
+export interface McpCommandOptions {
+  cwd: string;
+  version?: string;
+}
+
+/**
+ * Serves the search and knowledge tools over stdio for MCP clients. The
+ * scope is resolved from local config, never from tool arguments.
+ */
+export async function runMcp(options: McpCommandOptions): Promise<void> {
+  const config = loadConfig(options.cwd);
+  if (!config.organizationId || !config.repositoryId) {
+    throw new Error("schnee.config.json must set organizationId and repositoryId");
+  }
+  const databasePath = join(options.cwd, ".schnee", "local", "schnee.db");
+  if (!existsSync(databasePath)) {
+    throw new Error(`database not found: ${databasePath} (run schnee init)`);
+  }
+  const db = openDatabase(databasePath);
+  try {
+    migrate(db);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const backend = createLocalBackend({
+      db,
+      engine,
+      scopeKey: `${config.organizationId}__${config.repositoryId}`,
+    });
+    const server = createMcpServer({
+      backend,
+      serverInfo: { name: "schneelearning", version: options.version ?? "0.0.0" },
+    });
+    await runStdioServer(server, process.stdin, process.stdout);
+  } finally {
+    db.close();
+  }
+}
