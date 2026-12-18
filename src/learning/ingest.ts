@@ -1,4 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import {
+  assertLessonPersistAllowed,
+  writeProposedLessonFromCandidate,
+} from "../memory/git/persist.js";
+import { syncGitKnowledgeToIndex } from "../memory/git/sync.js";
 import { getEventByKey, listEventsForSession, type StoredEvent } from "../memory/local/events.js";
 import type { SearchEngine } from "../retrieval/engine.js";
 import type { SchneeConfig } from "../shared/config.js";
@@ -16,7 +21,7 @@ export interface LearningIngestPayload {
 export interface IngestJobResult {
   episodeKey: string;
   candidates: number;
-  indexed: number;
+  persisted: number;
   skipped: { candidateId: string; reason: string }[];
 }
 
@@ -35,7 +40,7 @@ function payloadText(event: StoredEvent): string {
     const parts = [record.text, record.prompt, record.message, record.content].filter(
       (value): value is string => typeof value === "string" && value.length > 0,
     );
-    if (parts.length > 0) return parts.join("\n");
+    if (parts.length > 0) return parts.join("\n").trim();
   }
   return event.type;
 }
@@ -74,7 +79,7 @@ function toSignalEvent(event: StoredEvent): SignalEvent {
   };
 }
 
-/** Deterministic re-check before indexing R0 lessons (LEARN-090). */
+/** Deterministic re-check before any future R0 activation (LEARN-090); not used to auto-approve ingest. */
 export function passesIndependentR0Activation(input: {
   assessment: RiskAssessment;
   eventTrusts: readonly string[];
@@ -89,6 +94,7 @@ export function passesIndependentR0Activation(input: {
   return true;
 }
 
+/** Risk at the same scope as persisted repository lessons. */
 export function assessLessonCandidateRisk(input: {
   text: string;
   trusts: readonly string[];
@@ -96,7 +102,7 @@ export function assessLessonCandidateRisk(input: {
   if (input.trusts.includes("T3")) {
     return assessRisk({
       basis: "hypothesis",
-      scope: "component",
+      scope: "repository",
       impactKnown: false,
       isSkill: false,
     });
@@ -104,7 +110,7 @@ export function assessLessonCandidateRisk(input: {
   const factBacked = input.trusts.every((trust) => trust === "T0" || trust === "T1");
   return assessRisk({
     basis: factBacked ? "fact" : "inference",
-    scope: "component",
+    scope: "repository",
     impactKnown: true,
     isSkill: false,
     hasExecutableContent: EXECUTABLE_CONTENT.test(input.text),
@@ -114,13 +120,14 @@ export function assessLessonCandidateRisk(input: {
 }
 
 /**
- * Runs stages 5–8 and 17 (search index) for one ingest job. Skill and Git
- * governance activation stay out of scope until implement-git-memory-store.
+ * Runs stages 5–8 and 17 for one ingest job: Git `proposed` persistence, then
+ * index reconciliation via `sync` (unapproved records stay quarantined).
  */
 export function processLearningIngestJob(
   db: DatabaseSync,
   engine: SearchEngine,
   config: SchneeConfig,
+  cwd: string,
   payload: LearningIngestPayload,
 ): IngestJobResult {
   const scopeKey = repositoryScopeKey(config);
@@ -151,7 +158,7 @@ export function processLearningIngestJob(
   const candidates = extractCandidates(signals).filter((item) => item.kind === "lesson");
 
   const skipped: { candidateId: string; reason: string }[] = [];
-  let indexed = 0;
+  let persisted = 0;
 
   for (const candidate of candidates) {
     const related = stored.filter((event) => candidate.eventIds.includes(event.id));
@@ -161,41 +168,63 @@ export function processLearningIngestJob(
       continue;
     }
 
-    const assessment = assessLessonCandidateRisk({
-      text,
-      trusts: related.map((event) => event.trust),
-    });
-    const activation = passesIndependentR0Activation({
-      assessment,
-      eventTrusts: related.map((event) => event.trust),
-      classifications: related.map((event) => event.redaction.classification),
-    });
-    if (!activation) {
+    const classifications = related.map((event) => event.redaction.classification);
+    try {
+      assertLessonPersistAllowed({
+        config,
+        scopeKey,
+        text,
+        eventClassifications: classifications,
+      });
+    } catch (error) {
       skipped.push({
         candidateId: candidate.id,
-        reason: `not auto-activable (${assessment.risk}: ${assessment.reasons.join(", ") || "gate"})`,
+        reason: error instanceof Error ? error.message : String(error),
       });
       continue;
     }
 
-    engine.upsertDocument({
-      id: `kn_${candidate.id}`,
-      kind: "lesson",
-      scopeKey,
-      title: text.slice(0, 120),
+    const assessment = assessLessonCandidateRisk({
       text,
-      status: "active",
-      tags: candidate.signalKinds,
+      trusts: related.map((event) => event.trust),
     });
-    indexed += 1;
+
+    const writeResult = writeProposedLessonFromCandidate({
+      cwd,
+      config,
+      scopeKey,
+      candidateId: candidate.id,
+      text,
+      assessment,
+      sourceEventIds: related.map((event) => event.id),
+      eventClassifications: classifications,
+      tags: candidate.signalKinds,
+      now: anchor.occurredAt,
+    });
+
+    if (writeResult.outcome === "created") {
+      persisted += 1;
+    } else if (writeResult.outcome !== "unchanged") {
+      skipped.push({
+        candidateId: candidate.id,
+        reason: writeResult.reason ?? writeResult.outcome,
+      });
+    }
   }
 
-  engine.rebuildFeatures();
+  if (candidates.length > 0) {
+    const syncResult = syncGitKnowledgeToIndex(db, engine, { cwd, rebuild: true, scopeKey });
+    if (syncResult.errors.length > 0) {
+      throw new Error(
+        `sync failed after ingest: ${syncResult.errors.map((item) => item.message).join("; ")}`,
+      );
+    }
+  }
 
   return {
     episodeKey: episode.episodeKey,
     candidates: candidates.length,
-    indexed,
+    persisted,
     skipped,
   };
 }
