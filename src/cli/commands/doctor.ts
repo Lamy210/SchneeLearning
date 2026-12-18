@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runHookPreflight } from "../../hooks/preflight.js";
 import { hasFts5, integrityCheck, openDatabase, schemaVersion } from "../../memory/local/db.js";
 import { parseConfig } from "../../shared/config.js";
 
@@ -115,12 +116,22 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
     });
   }
 
+  const hookPreflight = runHookPreflight(options.cwd);
   const hookPath = join(options.cwd, ".git", "hooks", "pre-commit");
+  let hookDetail: string;
+  if (!hookPreflight.ok) {
+    const summary = hookPreflight.conflicts.map((c) => c.detail).join("; ");
+    hookDetail = `foreign hooks detected (${summary}) — run \`schnee hooks preflight\` before install`;
+  } else if (hookPreflight.lefthookManaged || existsSync(hookPath)) {
+    hookDetail = existsSync(hookPath) ? hookPath : "lefthook installed";
+  } else {
+    hookDetail = "no pre-commit hook (run `schnee hooks install`)";
+  }
   checks.push({
     name: "hooks",
-    ok: existsSync(hookPath),
+    ok: hookPreflight.ok && (hookPreflight.lefthookManaged || existsSync(hookPath)),
     blocking: false,
-    detail: existsSync(hookPath) ? hookPath : "no pre-commit hook (run `lefthook install`)",
+    detail: hookDetail,
   });
 
   return { ok: checks.filter((check) => check.blocking).every((check) => check.ok), checks };
