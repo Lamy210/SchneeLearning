@@ -54,7 +54,7 @@ describe("GovernanceWatermark", () => {
     expect(detectChainRollback(entriesBefore, watermark)).toBe(false);
 
     const first = entriesBefore[0];
-    if (!first || first.kind !== "approval") throw new Error("expected approval");
+    if (first?.kind !== "approval") throw new Error("expected approval");
     const approvalPath = approvalRecordPath(dir as string, SCOPE, first.record.id);
     rmSync(approvalPath);
 
