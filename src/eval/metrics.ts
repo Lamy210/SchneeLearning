@@ -1,4 +1,5 @@
 import type { EvalCategory, Validity } from "./dataset.js";
+import { seededRandom } from "./random.js";
 
 export interface RetrievedDoc {
   docId: string;
@@ -109,24 +110,12 @@ export function evaluateCase(run: CaseRun, k = 10): CaseMetrics {
   };
 }
 
-/** Deterministic PRNG so bootstrap intervals reproduce across runs. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export function bootstrapCi(
   values: readonly number[],
   options: { iterations?: number; seed?: number } = {},
 ): [number, number] {
   if (values.length === 0) return [0, 0];
-  const random = mulberry32(options.seed ?? 42);
+  const random = seededRandom(options.seed ?? 42);
   const iterations = options.iterations ?? 2000;
   const means: number[] = [];
   for (let i = 0; i < iterations; i += 1) {
