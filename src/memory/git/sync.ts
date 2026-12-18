@@ -16,6 +16,7 @@ export interface SyncResult {
   indexedQuarantined: number;
   indexedRevoked: number;
   skipped: number;
+  purged: number;
   errors: { path: string; message: string }[];
 }
 
@@ -36,9 +37,11 @@ export function syncGitKnowledgeToIndex(
     indexedQuarantined: 0,
     indexedRevoked: 0,
     skipped: 0,
+    purged: 0,
     errors: [],
   };
 
+  const syncedIds = new Set<string>();
   const paths = listKnowledgeRecordPaths(options.cwd);
   for (const path of paths) {
     result.scanned += 1;
@@ -68,6 +71,7 @@ export function syncGitKnowledgeToIndex(
         status: indexStatus,
         ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
       });
+      syncedIds.add(record.id);
 
       if (indexStatus === "active") result.indexedActive += 1;
       else if (indexStatus === "revoked") result.indexedRevoked += 1;
@@ -80,10 +84,22 @@ export function syncGitKnowledgeToIndex(
     }
   }
 
+  if (options.rebuild === true && repoScope) {
+    const scopeFilter = options.scopeKey ?? repoScope;
+    const indexed = db.prepare("SELECT id FROM doc_meta WHERE scope_key = ?").all(scopeFilter) as {
+      id: string;
+    }[];
+    for (const row of indexed) {
+      if (!syncedIds.has(row.id)) {
+        engine.removeDocument(row.id);
+        result.purged += 1;
+      }
+    }
+  }
+
   if (options.rebuild === true || result.scanned > 0) {
     engine.rebuildFeatures();
   }
 
-  void db;
   return result;
 }
