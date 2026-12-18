@@ -154,25 +154,42 @@ export function subjectGovernanceState(
   cwd: string,
   scopeKey: string,
   subject: { type: string; id: string; version?: number },
+  options: { now?: () => Date } = {},
 ): "approved" | "revoked" | "none" {
   const entries = loadGovernanceChain(cwd, scopeKey);
+  const verification = verifyLinkage(entries);
+  if (!verification.ok) return "none";
+
+  const nowMs = (options.now ?? (() => new Date()))().getTime();
   let state: "approved" | "revoked" | "none" = "none";
   for (const entry of entries) {
     const subjectMatch = (() => {
       const s = entry.record.subject;
       if (s.type !== subject.type || s.id !== subject.id) return false;
-      if (subject.version !== undefined && "version" in s && s.version !== subject.version) {
+      const recordVersion = "version" in s ? s.version : undefined;
+      if (recordVersion !== undefined && subject.version === undefined) return false;
+      if (
+        subject.version !== undefined &&
+        recordVersion !== undefined &&
+        recordVersion !== subject.version
+      ) {
         return false;
       }
       return true;
     })();
     if (!subjectMatch) continue;
     if (entry.kind === "revocation") state = "revoked";
-    if (entry.kind === "approval" && (entry.record as ApprovalRecord).decision === "approved") {
-      state = "approved";
-    }
-    if (entry.kind === "approval" && (entry.record as ApprovalRecord).decision === "rejected") {
-      state = "none";
+    if (entry.kind === "approval") {
+      const approval = entry.record as ApprovalRecord;
+      if (approval.decision === "rejected") {
+        state = "none";
+        continue;
+      }
+      if (approval.decision === "approved") {
+        const expiresMs = Date.parse(approval.expiresAt);
+        if (Number.isNaN(expiresMs) || expiresMs <= nowMs) continue;
+        state = "approved";
+      }
     }
   }
   return state;

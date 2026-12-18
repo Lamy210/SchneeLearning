@@ -92,6 +92,46 @@ describe("governance chain", () => {
     ).toBe("revoked");
   });
 
+  it("returns none when the chain fails verification", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    const record = appendApprovalRecord(dir as string, approvalDraft());
+    const path = approvalRecordPath(dir as string, SCOPE, record.id);
+    const tampered = JSON.parse(readFileSync(path, "utf8")) as ApprovalRecord;
+    tampered.rationale = "mutated";
+    writeFileSync(path, `${JSON.stringify(tampered, null, 2)}\n`);
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+      }),
+    ).toBe("none");
+  });
+
+  it("ignores expired approvals", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, {
+      ...approvalDraft({ id: "ap_00000000000000000000000004" }),
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    expect(
+      subjectGovernanceState(
+        dir as string,
+        SCOPE,
+        { type: "knowledge", id: SUBJECT.id, version: 1 },
+        { now: () => new Date("2026-12-18T00:00:00.000Z") },
+      ),
+    ).toBe("none");
+  });
+
+  it("requires version when the stored subject is versioned", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft({ id: "ap_00000000000000000000000005" }));
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, { type: "knowledge", id: SUBJECT.id }),
+    ).toBe("none");
+  });
+
   it("rejects secret-like payloads before write", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
     expect(() =>
