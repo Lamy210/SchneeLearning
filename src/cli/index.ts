@@ -5,6 +5,7 @@ import { runDoctor } from "./commands/doctor.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
+import { runMemoryCommit } from "./commands/memory-commit.js";
 import { runSync } from "./commands/sync.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
 import { runWorker } from "./commands/worker.js";
@@ -165,6 +166,25 @@ workerCommand.action(async () => {
       once: options.once === true,
       ...(maxJobs !== undefined && Number.isFinite(maxJobs) ? { maxJobs } : {}),
     });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const memoryCommand = program.command("memory").description("Git canonical memory under .schnee/");
+
+const memoryCommitCommand = memoryCommand
+  .command("commit")
+  .description("path-limited git commit for Schnee memory files (GOV-006)")
+  .requiredOption("-m, --message <text>", "commit message")
+  .argument("<paths...>", "files under .schnee/ (repo-relative or absolute)")
+  .option("--cwd <path>", "working directory", process.cwd());
+memoryCommitCommand.action(() => {
+  const options = memoryCommitCommand.opts<{ message: string; cwd: string }>();
+  const paths = memoryCommitCommand.args as string[];
+  try {
+    runMemoryCommit({ cwd: resolve(options.cwd), message: options.message, paths });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
