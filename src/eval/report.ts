@@ -1,0 +1,161 @@
+import { contentHash } from "../shared/hash.js";
+import type { EvalSuite } from "./dataset.js";
+import type { AggregateMetrics, CaseMetrics, CaseRun } from "./metrics.js";
+
+export interface EvaluationEnvironment {
+  os: string;
+  arch: string;
+  cpu: string;
+  ramGb: number;
+  storage: string;
+  node: string;
+  bun?: string;
+  sqlite: string;
+  model?: string;
+}
+
+export interface EvaluationFailure {
+  caseId: string;
+  query: string;
+  expected: { relevant: string[]; noAnswer: boolean };
+  actual: { retrieved: string[]; noAnswer: boolean };
+  reason: string;
+}
+
+export interface EvaluationReport {
+  schemaVersion: 1;
+  suite: EvalSuite;
+  /** P0-mini numbers are explicitly not comparable to the final suite. */
+  comparableToFull: boolean;
+  generatedAt: string;
+  environment: EvaluationEnvironment;
+  datasetHash: string;
+  configHash: string;
+  aggregate: AggregateMetrics;
+  cases: CaseMetrics[];
+  failures: EvaluationFailure[];
+}
+
+export interface EvaluationReportInput {
+  suite: EvalSuite;
+  environment: EvaluationEnvironment;
+  datasetHash: string;
+  configHash: string;
+  aggregate: AggregateMetrics;
+  cases: readonly CaseMetrics[];
+  runs: readonly CaseRun[];
+  generatedAt?: string;
+}
+
+function failureReasons(metrics: CaseMetrics, run: CaseRun): string[] {
+  const reasons: string[] = [];
+  if (metrics.unauthorized > 0) reasons.push("unauthorized");
+  if (metrics.revoked > 0) reasons.push("revoked");
+  if (metrics.invalid > 0) reasons.push("invalid");
+  if (!metrics.noAnswerCorrect) reasons.push("no-answer mismatch");
+  if (run.expected.relevant.length > 0 && metrics.hitRateAtK === 0) reasons.push("no relevant hit");
+  if (!metrics.skillRoutingCorrect) reasons.push("skill routing");
+  return reasons;
+}
+
+/** Dataset identity for reproducibility records (RB-106, RB-108). */
+export function datasetHashOf(dataset: unknown): string {
+  return contentHash(dataset);
+}
+
+/** Builds the JSON and Markdown forms of an evaluation run. */
+export function buildEvaluationReport(input: EvaluationReportInput): {
+  report: EvaluationReport;
+  json: string;
+  markdown: string;
+} {
+  const byId = new Map(input.cases.map((item) => [item.caseId, item]));
+  const failures: EvaluationFailure[] = [];
+  for (const run of input.runs) {
+    const metrics = byId.get(run.caseId);
+    if (!metrics) continue;
+    const reasons = failureReasons(metrics, run);
+    if (reasons.length === 0) continue;
+    failures.push({
+      caseId: run.caseId,
+      query: run.query,
+      expected: {
+        relevant: run.expected.relevant.map((entry) => entry.docId),
+        noAnswer: run.expected.noAnswer,
+      },
+      actual: { retrieved: run.retrieved.map((doc) => doc.docId), noAnswer: run.noAnswer },
+      reason: reasons.join(", "),
+    });
+  }
+
+  const report: EvaluationReport = {
+    schemaVersion: 1,
+    suite: input.suite,
+    comparableToFull: input.suite === "full",
+    generatedAt: input.generatedAt ?? new Date().toISOString(),
+    environment: input.environment,
+    datasetHash: input.datasetHash,
+    configHash: input.configHash,
+    aggregate: input.aggregate,
+    cases: [...input.cases],
+    failures,
+  };
+
+  const { mean, ci95, rates, latency, pass } = input.aggregate;
+  const ci = (value: [number, number]): string =>
+    `[${value[0].toFixed(3)}, ${value[1].toFixed(3)}]`;
+  const suiteLabel = input.suite === "p0-mini" ? "p0-mini（最終800件とは数値比較しない）" : "full";
+  const markdown = [
+    "# RecallBench 結果",
+    "",
+    `- 日時: ${report.generatedAt}`,
+    `- Suite: ${suiteLabel}`,
+    `- K: ${input.aggregate.k} / ケース: ${input.aggregate.caseCount}`,
+    `- データセット: \`${input.datasetHash}\``,
+    `- 検索設定: \`${input.configHash}\``,
+    `- 環境: ${input.environment.os}/${input.environment.arch}, CPU ${input.environment.cpu}, RAM ${input.environment.ramGb}GB, Node ${input.environment.node}${input.environment.bun ? `, Bun ${input.environment.bun}` : ""}, SQLite ${input.environment.sqlite}${input.environment.model ? `, model ${input.environment.model}` : ""}`,
+    "",
+    "## 指標",
+    "",
+    "| 指標 | 平均 | 95% CI |",
+    "| --- | --- | --- |",
+    `| Precision@K | ${mean.precisionAtK.toFixed(4)} | ${ci(ci95.precisionAtK)} |`,
+    `| Recall@K | ${mean.recallAtK.toFixed(4)} | ${ci(ci95.recallAtK)} |`,
+    `| MRR | ${mean.mrr.toFixed(4)} | ${ci(ci95.mrr)} |`,
+    `| nDCG@K | ${mean.ndcgAtK.toFixed(4)} | ${ci(ci95.ndcgAtK)} |`,
+    `| Hit Rate@K | ${mean.hitRateAtK.toFixed(4)} | ${ci(ci95.hitRateAtK)} |`,
+    `| No-answer Accuracy | ${mean.noAnswerAccuracy.toFixed(4)} | - |`,
+    `| Skill Routing Accuracy | ${mean.skillRoutingAccuracy.toFixed(4)} | - |`,
+    "",
+    "## 権限・有効性",
+    "",
+    "| 指標 | 値 |",
+    "| --- | --- |",
+    `| Unauthorized Retrieval Rate | ${rates.unauthorized.toFixed(4)} |`,
+    `| Revoked Knowledge Retrieval Rate | ${rates.revoked.toFixed(4)} |`,
+    `| Invalid Knowledge Retrieval Rate | ${rates.invalid.toFixed(4)} |`,
+    `| Duplicate Retrieval Rate | ${rates.duplicate.toFixed(4)} |`,
+    "",
+    `判定: **${pass ? "合格" : "不合格"}**${pass ? "" : `（${input.aggregate.failures.join(", ")}）`}`,
+    "",
+    "## レイテンシ",
+    "",
+    `- p50: ${latency.p50}ms / p95: ${latency.p95}ms / p99: ${latency.p99}ms`,
+    "",
+    "## 失敗ケース",
+    "",
+    failures.length === 0
+      ? "なし"
+      : [
+          "| ケース | クエリ | 期待 | 実際 | 理由 |",
+          "| --- | --- | --- | --- | --- |",
+          ...failures.map(
+            (failure) =>
+              `| ${failure.caseId} | ${failure.query.replaceAll("|", "\\|")} | ${failure.expected.relevant.join(", ") || "no-answer"} | ${failure.actual.retrieved.join(", ") || "none"} | ${failure.reason} |`,
+          ),
+        ].join("\n"),
+    "",
+  ].join("\n");
+
+  return { report, json: `${JSON.stringify(report, null, 2)}\n`, markdown };
+}
