@@ -2,7 +2,6 @@ import type { AppendEventInput } from "../../memory/local/events.js";
 import type { EnqueueJobInput } from "../../memory/local/jobs.js";
 import type { DiagnosticEnvelope } from "../../quality/diagnostic.js";
 import type { SnapshotInput } from "../../session/snapshot.js";
-import { canonicalEventKey } from "../../shared/event-key.js";
 import { canonicalJson, sha256 } from "../../shared/hash.js";
 import type { RedactionReport } from "../../shared/schemas.js";
 import type {
