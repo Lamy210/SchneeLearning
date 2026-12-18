@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { runDoctor } from "./commands/doctor.js";
+import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
@@ -81,6 +82,55 @@ verifyCommand.action(() => {
   console.log(`attestation: ${result.path}`);
   console.log(`result: ${result.attestation.result}`);
   if (result.attestation.result !== "passed") process.exitCode = 1;
+});
+
+const hooksCommand = program
+  .command("hooks")
+  .description("git hook safety checks and lefthook install");
+
+const hooksPreflightCommand = hooksCommand
+  .command("preflight")
+  .description("detect foreign git/husky hooks before lefthook install")
+  .option("--cwd <path>", "working directory", process.cwd());
+hooksPreflightCommand.action(() => {
+  const options = hooksPreflightCommand.opts<{ cwd: string }>();
+  const result = runHooksPreflight({ cwd: resolve(options.cwd) });
+  if (result.lefthookManaged) {
+    console.log("lefthook: already managing hooks");
+  }
+  if (result.conflicts.length === 0) {
+    console.log("ok: no foreign hooks detected; safe to run `schnee hooks install`");
+    return;
+  }
+  console.error("foreign hooks detected; install blocked without --yes:");
+  for (const conflict of result.conflicts) {
+    console.error(`  [${conflict.kind}] ${conflict.path} — ${conflict.detail}`);
+  }
+  process.exitCode = 1;
+});
+
+const hooksInstallCommand = hooksCommand
+  .command("install")
+  .description("run lefthook install after preflight (QG-103)")
+  .option("--yes", "install even when foreign hooks are present", false)
+  .option("--cwd <path>", "working directory", process.cwd());
+hooksInstallCommand.action(() => {
+  const options = hooksInstallCommand.opts<{ yes: boolean; cwd: string }>();
+  const result = runHooksInstall({ cwd: resolve(options.cwd), yes: options.yes });
+  if (!result.preflight.ok && options.yes !== true) {
+    console.error(
+      "install blocked: foreign hooks present. Run `schnee hooks preflight` for details.",
+    );
+    for (const conflict of result.preflight.conflicts) {
+      console.error(`  [${conflict.kind}] ${conflict.path}`);
+    }
+    console.error("Re-run with --yes only after you have integrated or backed up existing hooks.");
+    process.exitCode = 1;
+    return;
+  }
+  if (result.installed) {
+    console.log("lefthook install: ok");
+  }
 });
 
 const mcpCommand = program

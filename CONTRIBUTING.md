@@ -13,7 +13,8 @@ SchneeLearning への貢献を歓迎します。仕様策定フェーズのた�
 
 ```sh
 bun install            # package.json 実装後
-lefthook install       # 既存フックを確認してから
+bun run build && node dist/cli/index.js hooks preflight
+node dist/cli/index.js hooks install   # 既存フックがある場合は停止（QG-103）
 openspec validate --all --strict
 node tools/spec/check-specs.mjs
 node tools/spec/check-ids.mjs

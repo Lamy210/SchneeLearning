@@ -9,7 +9,7 @@
 ## 2. フックとゲート
 
 - [x] 2.1 `.lefthook.yml` を作成（pre-commit: ステージ済みBiome、secretlint、スキーマ、変更分OpenSpec / pre-push: 型検査、ユニット、ビルド、アーキテクチャ、OpenSpec全体）。
-- [ ] 2.2 既存フック検出器を実装し、確認なしに `.git/hooks/*` やHuskyを上書きしない。
+- [x] 2.2 既存フック検出器を実装し、確認なしに `.git/hooks/*` やHuskyを上書きしない。
 - [x] 2.3 `--no-verify` の方針とPR証跡要件を文書化する。
 
 ## 3. テストとアーキテクチャ
