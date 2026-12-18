@@ -38,11 +38,12 @@ function dispatchJob(
   db: DatabaseSync,
   engine: SearchEngine,
   config: SchneeConfig,
+  cwd: string,
   job: LeasedJob,
 ): string {
   switch (job.type) {
     case "learning.ingest": {
-      const result = processLearningIngestJob(db, engine, config, parseIngestPayload(job));
+      const result = processLearningIngestJob(db, engine, config, cwd, parseIngestPayload(job));
       return `episode=${result.episodeKey} candidates=${result.candidates} indexed=${result.indexed}`;
     }
     case "session.checkpoint":
@@ -74,7 +75,7 @@ export function runWorkerOnce(options: RunWorkerOnceOptions): WorkerProcessResul
     if (!job) return { processed: false };
 
     try {
-      const detail = dispatchJob(db, engine, config, job);
+      const detail = dispatchJob(db, engine, config, options.cwd, job);
       const ok = completeJob(db, job);
       if (!ok) return { processed: false, detail: "stale fence token on complete" };
       return { processed: true, jobId: job.id, jobType: job.type, detail };

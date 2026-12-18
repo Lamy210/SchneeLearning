@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import { writeAutoApprovedLesson } from "../memory/git/persist.js";
+import { syncGitKnowledgeToIndex } from "../memory/git/sync.js";
 import { getEventByKey, listEventsForSession, type StoredEvent } from "../memory/local/events.js";
 import type { SearchEngine } from "../retrieval/engine.js";
 import type { SchneeConfig } from "../shared/config.js";
@@ -114,13 +116,14 @@ export function assessLessonCandidateRisk(input: {
 }
 
 /**
- * Runs stages 5–8 and 17 (search index) for one ingest job. Skill and Git
- * governance activation stay out of scope until implement-git-memory-store.
+ * Runs stages 5–8 and 17 for one ingest job: Git persistence, local R0 approval,
+ * then `sync` into the search index.
  */
 export function processLearningIngestJob(
   db: DatabaseSync,
   engine: SearchEngine,
   config: SchneeConfig,
+  cwd: string,
   payload: LearningIngestPayload,
 ): IngestJobResult {
   const scopeKey = repositoryScopeKey(config);
@@ -178,19 +181,22 @@ export function processLearningIngestJob(
       continue;
     }
 
-    engine.upsertDocument({
-      id: `kn_${candidate.id}`,
-      kind: "lesson",
+    writeAutoApprovedLesson({
+      cwd,
+      config,
       scopeKey,
-      title: text.slice(0, 120),
+      candidateId: candidate.id,
       text,
-      status: "active",
+      sourceEventIds: related.map((event) => event.id),
       tags: candidate.signalKinds,
+      now: anchor.occurredAt,
     });
     indexed += 1;
   }
 
-  engine.rebuildFeatures();
+  if (indexed > 0) {
+    syncGitKnowledgeToIndex(db, engine, { cwd, rebuild: true, scopeKey });
+  }
 
   return {
     episodeKey: episode.episodeKey,
