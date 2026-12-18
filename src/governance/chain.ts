@@ -1,0 +1,196 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { atomicWriteJson } from "../memory/git/atomic.js";
+import {
+  approvalRecordPath,
+  governanceScopeDir,
+  revocationRecordPath,
+} from "../memory/git/paths.js";
+import { newId } from "../shared/ids.js";
+import {
+  type ApprovalRecord,
+  approvalRecordSchema,
+  type RevocationRecord,
+  revocationRecordSchema,
+} from "../shared/schemas.js";
+import { approvalRecordHash, assertApprovalHash } from "./approval-hash.js";
+import { revocationRecordHash } from "./revocation-hash.js";
+
+export interface ChainEntry {
+  kind: "approval" | "revocation";
+  record: ApprovalRecord | RevocationRecord;
+}
+
+export function loadGovernanceChain(cwd: string, scopeKey: string): ChainEntry[] {
+  const base = governanceScopeDir(cwd, scopeKey);
+  const entries: ChainEntry[] = [];
+  for (const folder of ["approvals", "revocations"] as const) {
+    const dir = join(base, folder);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue;
+      const raw = JSON.parse(readFileSync(join(dir, name), "utf8")) as unknown;
+      if (folder === "approvals") {
+        entries.push({ kind: "approval", record: approvalRecordSchema.parse(raw) });
+      } else {
+        entries.push({ kind: "revocation", record: revocationRecordSchema.parse(raw) });
+      }
+    }
+  }
+  return entries.sort((a, b) => a.record.chainPosition - b.record.chainPosition);
+}
+
+export interface ChainVerification {
+  ok: boolean;
+  errors: string[];
+}
+
+function verifyLinkage(entries: readonly ChainEntry[]): ChainVerification {
+  const errors: string[] = [];
+  let expectedPrev: string | null = null;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry === undefined) continue;
+    const { record } = entry;
+    if (record.chainPosition !== index) {
+      errors.push(`chainPosition ${record.chainPosition} expected ${index}`);
+    }
+    if (record.prevHash !== expectedPrev) {
+      errors.push(`prevHash mismatch at position ${index}`);
+    }
+    try {
+      if (entry.kind === "approval") {
+        assertApprovalHash(entry.record as ApprovalRecord);
+      } else {
+        assertRevocationHash(entry.record as RevocationRecord);
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+    expectedPrev = record.hash;
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function assertRevocationHash(record: RevocationRecord): void {
+  const expected = revocationRecordHash(record);
+  if (record.hash !== expected) {
+    throw new Error(`revocation hash mismatch for ${record.id}`);
+  }
+}
+
+export function verifyGovernanceChain(cwd: string, scopeKey: string): ChainVerification {
+  const entries = loadGovernanceChain(cwd, scopeKey);
+  return verifyLinkage(entries);
+}
+
+export type ApprovalDraft = Omit<ApprovalRecord, "hash" | "chainPosition" | "prevHash" | "id"> & {
+  id?: string;
+};
+
+/**
+ * Appends an approval record to the scope chain after hash verification of
+ * existing entries. Does not create a Git commit (Git integration is separate).
+ */
+export function appendApprovalRecord(cwd: string, draft: ApprovalDraft): ApprovalRecord {
+  const existing = loadGovernanceChain(cwd, draft.scopeKey);
+  const verification = verifyLinkage(existing);
+  if (!verification.ok) {
+    throw new Error(`governance chain invalid: ${verification.errors.join("; ")}`);
+  }
+  const tail = existing.at(-1);
+  const chainPosition = existing.length;
+  const id = draft.id ?? newId("ap");
+  const withoutHash = {
+    ...draft,
+    id,
+    chainPosition,
+    prevHash: tail?.record.hash ?? null,
+  };
+  const hash = approvalRecordHash(withoutHash);
+  const record = approvalRecordSchema.parse({ ...withoutHash, hash });
+  assertApprovalHash(record);
+  const path = approvalRecordPath(cwd, draft.scopeKey, record.id);
+  if (existsSync(path)) {
+    throw new Error(`approval already exists: ${record.id}`);
+  }
+  atomicWriteJson(path, record);
+  return record;
+}
+
+export type RevocationDraft = Omit<
+  RevocationRecord,
+  "hash" | "chainPosition" | "prevHash" | "id"
+> & { id?: string };
+
+export function appendRevocationRecord(cwd: string, draft: RevocationDraft): RevocationRecord {
+  const existing = loadGovernanceChain(cwd, draft.scopeKey);
+  const verification = verifyLinkage(existing);
+  if (!verification.ok) {
+    throw new Error(`governance chain invalid: ${verification.errors.join("; ")}`);
+  }
+  const tail = existing.at(-1);
+  const chainPosition = existing.length;
+  const id = draft.id ?? newId("rv");
+  const withoutHash = {
+    ...draft,
+    id,
+    chainPosition,
+    prevHash: tail?.record.hash ?? null,
+  };
+  const hash = revocationRecordHash(withoutHash);
+  const record = revocationRecordSchema.parse({ ...withoutHash, hash });
+  assertRevocationHash(record);
+  const path = revocationRecordPath(cwd, draft.scopeKey, record.id);
+  if (existsSync(path)) {
+    throw new Error(`revocation already exists: ${record.id}`);
+  }
+  atomicWriteJson(path, record);
+  return record;
+}
+
+/** Returns the latest decision for a subject, revocations taking precedence. */
+export function subjectGovernanceState(
+  cwd: string,
+  scopeKey: string,
+  subject: { type: string; id: string; version?: number },
+  options: { now?: () => Date } = {},
+): "approved" | "revoked" | "none" {
+  const entries = loadGovernanceChain(cwd, scopeKey);
+  const verification = verifyLinkage(entries);
+  if (!verification.ok) return "none";
+
+  const nowMs = (options.now ?? (() => new Date()))().getTime();
+  let state: "approved" | "revoked" | "none" = "none";
+  for (const entry of entries) {
+    const subjectMatch = (() => {
+      const s = entry.record.subject;
+      if (s.type !== subject.type || s.id !== subject.id) return false;
+      const recordVersion = "version" in s ? s.version : undefined;
+      if (recordVersion !== undefined && subject.version === undefined) return false;
+      if (
+        subject.version !== undefined &&
+        recordVersion !== undefined &&
+        recordVersion !== subject.version
+      ) {
+        return false;
+      }
+      return true;
+    })();
+    if (!subjectMatch) continue;
+    if (entry.kind === "revocation") state = "revoked";
+    if (entry.kind === "approval") {
+      const approval = entry.record as ApprovalRecord;
+      if (approval.decision === "rejected") {
+        state = "none";
+        continue;
+      }
+      if (approval.decision === "approved") {
+        const expiresMs = Date.parse(approval.expiresAt);
+        if (Number.isNaN(expiresMs) || expiresMs <= nowMs) continue;
+        state = "approved";
+      }
+    }
+  }
+  return state;
+}

@@ -252,6 +252,46 @@ export const approvalRecordSchema = z
     }
   });
 
+export const revocationRecordSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    id: prefixedId("rv"),
+    subject: z.object({
+      type: z.enum(["knowledge", "skill", "policy", "scope-grant"]),
+      id: z.string().min(1),
+      version: z.number().int().positive().optional(),
+      contentHash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    }),
+    reasonCode: z.enum([
+      "incorrect",
+      "obsolete",
+      "security",
+      "user-request",
+      "policy",
+      "superseded",
+    ]),
+    reason: z.string().min(1),
+    revokedBy: z.object({
+      type: z.enum(["human", "agent", "policy"]),
+      id: z.string().min(1),
+      principalId: z.string().min(1),
+    }),
+    createdAt: z.iso.datetime(),
+    chainPosition: z.number().int().nonnegative(),
+    scopeKey: z.string().min(1),
+    prevHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    hash: z.string().regex(/^[a-f0-9]{64}$/),
+    signature: z.string().optional(),
+  })
+  .strict();
+
+export type RevocationRecord = z.infer<typeof revocationRecordSchema>;
 export type KnowledgeRecord = z.infer<typeof knowledgeRecordSchema>;
 export type LearningCandidate = z.infer<typeof learningCandidateSchema>;
 export type ApprovalRecord = z.infer<typeof approvalRecordSchema>;
