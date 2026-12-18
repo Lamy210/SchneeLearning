@@ -9,6 +9,9 @@ import {
   handleClaudeCodeHook,
 } from "../../src/connect/claude-code/adapter.js";
 import { withBusyRetry } from "../../src/connect/shared/hook.js";
+import { listKnowledgeRecordPaths, readKnowledgeRecord } from "../../src/memory/git/knowledge.js";
+import { readProposedLessonForTest } from "../../src/memory/git/persist.js";
+import { syncGitKnowledgeToIndex } from "../../src/memory/git/sync.js";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
 import { type AppendEventInput, appendEventWithJob } from "../../src/memory/local/events.js";
 import type { EnqueueJobInput } from "../../src/memory/local/jobs.js";
@@ -16,6 +19,7 @@ import { SearchEngine } from "../../src/retrieval/engine.js";
 import { loadConfig } from "../../src/shared/config.js";
 import { repositoryScopeKey } from "../../src/shared/scope.js";
 import { runWorkerOnce } from "../../src/worker/runner.js";
+import { activateKnowledgeWithHumanApproval } from "../helpers/approve-knowledge-fixture.js";
 
 let dir: string | undefined;
 
@@ -25,7 +29,7 @@ afterEach(() => {
 });
 
 describe("learning loop", () => {
-  it("init → hook event → worker → search finds indexed lesson", () => {
+  it("init → hook → worker persists proposed; search works after human approval fixture", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-loop-"));
     execFileSync("git", ["init"], { cwd: dir });
     execFileSync(
@@ -84,9 +88,33 @@ describe("learning loop", () => {
     const searchDb = openDatabase(databasePath);
     const engine = new SearchEngine(searchDb, config.retrieval.weights);
     try {
-      const result = engine.search("キャッシュキー 削除", { scopeKey: scope });
-      expect(result.noAnswer).toBe(false);
-      expect(result.hits.length).toBeGreaterThan(0);
+      const beforeApproval = engine.search("キャッシュキー 削除", { scopeKey: scope });
+      expect(beforeApproval.noAnswer).toBe(true);
+
+      const paths = listKnowledgeRecordPaths(dir as string);
+      expect(paths.length).toBe(1);
+      const proposed = readKnowledgeRecord(paths[0] as string);
+      expect(proposed.status).toBe("proposed");
+      readProposedLessonForTest(dir as string, proposed.id);
+      expect(proposed.approvalRef).toBeUndefined();
+      expect(proposed.generatedBy.principalId).toBe("pr_learning_ingest");
+
+      activateKnowledgeWithHumanApproval({
+        cwd: dir as string,
+        scopeKey: scope,
+        record: proposed,
+        approverPrincipal: "pr_human_reviewer",
+      });
+      const syncResult = syncGitKnowledgeToIndex(searchDb, engine, {
+        cwd: dir as string,
+        rebuild: true,
+        scopeKey: scope,
+      });
+      expect(syncResult.indexedActive).toBe(1);
+
+      const afterApproval = engine.search(proposed.text.original, { scopeKey: scope });
+      expect(afterApproval.noAnswer).toBe(false);
+      expect(afterApproval.hits.length).toBeGreaterThan(0);
     } finally {
       searchDb.close();
     }

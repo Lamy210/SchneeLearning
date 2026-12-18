@@ -44,7 +44,7 @@ function dispatchJob(
   switch (job.type) {
     case "learning.ingest": {
       const result = processLearningIngestJob(db, engine, config, cwd, parseIngestPayload(job));
-      return `episode=${result.episodeKey} candidates=${result.candidates} indexed=${result.indexed}`;
+      return `episode=${result.episodeKey} candidates=${result.candidates} persisted=${result.persisted}`;
     }
     case "session.checkpoint":
       return "checkpoint acknowledged (snapshot persistence is P0-10)";

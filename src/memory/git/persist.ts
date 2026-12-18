@@ -1,12 +1,22 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendApprovalRecord } from "../../governance/chain.js";
+import type { z } from "zod";
+import { subjectGovernanceState } from "../../governance/chain.js";
+import { LEARNING_INGEST_PRINCIPAL } from "../../learning/constants.js";
+import type { RiskAssessment } from "../../learning/risk.js";
 import { detectLanguage, normalizeForMatching } from "../../retrieval/text.js";
 import type { SchneeConfig } from "../../shared/config.js";
 import { sha256 } from "../../shared/hash.js";
-import type { KnowledgeRecord } from "../../shared/schemas.js";
-import { atomicWriteJson } from "./atomic.js";
-import { knowledgeRecordContentHash } from "./knowledge.js";
+import type { classificationSchema, KnowledgeRecord } from "../../shared/schemas.js";
+
+type Classification = z.infer<typeof classificationSchema>;
+
+import { assertPersistableJson, atomicWriteJson } from "./atomic.js";
+import {
+  assertKnowledgeContentHash,
+  knowledgeRecordContentHash,
+  readKnowledgeRecord,
+} from "./knowledge.js";
 import { knowledgeRecordPath } from "./paths.js";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -22,27 +32,99 @@ export function knowledgeIdFromCandidate(candidateId: string): string {
   return `kn_${suffix}`;
 }
 
-export interface WriteApprovedLessonInput {
+export interface WriteProposedLessonInput {
   cwd: string;
   config: SchneeConfig;
   scopeKey: string;
   candidateId: string;
   text: string;
+  assessment: RiskAssessment;
   sourceEventIds: readonly string[];
+  eventClassifications: readonly Classification[];
   tags: readonly string[];
   now?: string;
 }
 
-/**
- * Persists an R0 lesson to Git with a local governance approval, then returns
- * the record id. Does not run `sync` (caller runs index reconciliation).
- */
-export function writeAutoApprovedLesson(input: WriteApprovedLessonInput): string {
+export type ProposedWriteOutcome = "created" | "unchanged" | "skipped";
+
+export interface WriteProposedLessonResult {
+  knowledgeId: string;
+  outcome: ProposedWriteOutcome;
+  reason?: string;
+}
+
+function classificationForRecord(
+  config: SchneeConfig,
+  eventClassifications: readonly Classification[],
+): Classification {
+  const order: Classification[] = ["D0", "D1", "D2"];
+  let maxIndex = order.indexOf(config.privacy.classification);
+  for (const value of eventClassifications) {
+    maxIndex = Math.max(maxIndex, order.indexOf(value));
+  }
+  return order[maxIndex] ?? "D1";
+}
+
+/** Pre-write gate: classification, scope, and secret-shaped content (GOV-007). */
+export function assertLessonPersistAllowed(input: {
+  config: SchneeConfig;
+  scopeKey: string;
+  text: string;
+  eventClassifications: readonly Classification[];
+}): void {
   if (!input.config.organizationId || !input.config.repositoryId) {
     throw new Error("organizationId and repositoryId are required to persist knowledge");
   }
-  const now = input.now ?? new Date().toISOString();
+  if (input.eventClassifications.some((value) => String(value) === "D3")) {
+    throw new Error("D3 event classification cannot be written to Git memory");
+  }
+  const scopeFromConfig = `${input.config.organizationId}__${input.config.repositoryId}`;
+  if (input.scopeKey !== scopeFromConfig) {
+    throw new Error("scopeKey does not match configured repository scope");
+  }
+  assertPersistableJson({ statement: input.text, title: input.text.slice(0, 120) });
+}
+
+function existingRecordAtVersion(
+  cwd: string,
+  knowledgeId: string,
+  version: number,
+): KnowledgeRecord | null {
+  const path = knowledgeRecordPath(cwd, "lesson", knowledgeId, version);
+  if (!existsSync(path)) return null;
+  return readKnowledgeRecord(path);
+}
+
+/**
+ * Persists a lesson candidate as `proposed` in Git (no approval record).
+ * Idempotent per candidate id; does not revive revoked subjects.
+ */
+export function writeProposedLessonFromCandidate(
+  input: WriteProposedLessonInput,
+): WriteProposedLessonResult {
+  assertLessonPersistAllowed({
+    config: input.config,
+    scopeKey: input.scopeKey,
+    text: input.text,
+    eventClassifications: input.eventClassifications,
+  });
+
   const knowledgeId = knowledgeIdFromCandidate(input.candidateId);
+  const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
+    type: "knowledge",
+    id: knowledgeId,
+    version: 1,
+  });
+  if (governed === "revoked") {
+    return {
+      knowledgeId,
+      outcome: "skipped",
+      reason: "subject revoked; ingest will not revive",
+    };
+  }
+
+  const now = input.now ?? new Date().toISOString();
+  const classification = classificationForRecord(input.config, input.eventClassifications);
   const language = detectLanguage(input.text);
   const bodyWithoutHash = {
     schemaVersion: 1 as const,
@@ -50,15 +132,15 @@ export function writeAutoApprovedLesson(input: WriteApprovedLessonInput): string
     kind: "lesson" as const,
     scope: {
       level: "repository" as const,
-      orgId: input.config.organizationId,
-      repoId: input.config.repositoryId,
+      orgId: input.config.organizationId as string,
+      repoId: input.config.repositoryId as string,
     },
-    generatedBy: { principalId: "pr_local_operator" },
+    generatedBy: { principalId: LEARNING_INGEST_PRINCIPAL },
     title: input.text.slice(0, 120),
     statement: input.text,
     confidence: 0.75,
-    risk: "R0" as const,
-    status: "active" as const,
+    risk: input.assessment.risk,
+    status: "proposed" as const,
     approvalEpoch: 0,
     version: 1,
     supersedes: [] as string[],
@@ -78,44 +160,39 @@ export function writeAutoApprovedLesson(input: WriteApprovedLessonInput): string
       termRefs: [],
     },
     tags: [...input.tags],
-    classification: input.config.privacy.classification,
+    classification,
     createdAt: now,
     updatedAt: now,
   };
-  const artifactHash = knowledgeRecordContentHash(bodyWithoutHash);
-  const manifestDigest = artifactHash;
-  const approval = appendApprovalRecord(input.cwd, {
-    schemaVersion: 1,
-    subject: {
-      type: "knowledge",
-      id: knowledgeId,
-      version: 1,
-      contentHash: artifactHash,
-      manifestDigest,
-    },
-    approvalEpoch: 0,
-    decision: "approved",
-    risk: "R0",
-    approver: {
-      type: "human",
-      id: "local-operator",
-      principalId: "pr_local_operator",
-      role: "owner",
-      requestedRole: "owner",
-    },
-    rationale: "R0 deterministic lesson auto-approved for local operator",
-    evidence: [],
-    createdAt: now,
-    expiresAt: new Date(Date.parse(now) + 365 * 86_400_000).toISOString(),
-    scopeKey: input.scopeKey,
-  });
-  const record: KnowledgeRecord = {
-    ...bodyWithoutHash,
-    contentHash: artifactHash,
-    approvalRef: approval.id,
-  };
+  const contentHash = knowledgeRecordContentHash(bodyWithoutHash);
+  const existing = existingRecordAtVersion(input.cwd, knowledgeId, 1);
+  if (existing) {
+    if (existing.status === "revoked") {
+      return { knowledgeId, outcome: "skipped", reason: "record status revoked" };
+    }
+    if (existing.contentHash === contentHash && existing.status === "proposed") {
+      return { knowledgeId, outcome: "unchanged", reason: "proposed record already present" };
+    }
+    if (existing.status === "active" && existing.approvalRef !== undefined) {
+      return {
+        knowledgeId,
+        outcome: "skipped",
+        reason: "active approved record exists; ingest will not overwrite",
+      };
+    }
+  }
+
+  const record: KnowledgeRecord = { ...bodyWithoutHash, contentHash };
   const path = knowledgeRecordPath(input.cwd, "lesson", knowledgeId, 1);
   mkdirSync(dirname(path), { recursive: true });
   atomicWriteJson(path, record);
-  return knowledgeId;
+  return { knowledgeId, outcome: "created" };
+}
+
+/** Test-only helper: read back a proposed record when hash is valid. */
+export function readProposedLessonForTest(cwd: string, knowledgeId: string): KnowledgeRecord {
+  const record = existingRecordAtVersion(cwd, knowledgeId, 1);
+  if (!record) throw new Error(`missing knowledge ${knowledgeId}`);
+  assertKnowledgeContentHash(record);
+  return record;
 }
