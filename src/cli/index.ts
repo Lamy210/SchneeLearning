@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { Command } from "commander";
 import { runDoctor } from "./commands/doctor.js";
 import { runInit } from "./commands/init.js";
+import { runMcp } from "./commands/mcp.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
 
 const program = new Command();
@@ -80,6 +81,20 @@ verifyCommand.action(() => {
   console.log(`attestation: ${result.path}`);
   console.log(`result: ${result.attestation.result}`);
   if (result.attestation.result !== "passed") process.exitCode = 1;
+});
+
+const mcpCommand = program
+  .command("mcp")
+  .description("serve MCP search and knowledge tools over stdio")
+  .option("--cwd <path>", "working directory", process.cwd());
+mcpCommand.action(async () => {
+  const options = mcpCommand.opts<{ cwd: string }>();
+  try {
+    await runMcp({ cwd: resolve(options.cwd), version: program.version() ?? "0.0.0" });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 });
 
 await program.parseAsync(process.argv);

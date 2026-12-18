@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultConfig, parseConfig, scopeRefSchema } from "../../src/shared/config.js";
+import { defaultConfig, loadConfig, parseConfig, scopeRefSchema } from "../../src/shared/config.js";
 
 describe("config", () => {
   it("provides safe defaults", () => {
@@ -29,5 +32,24 @@ describe("config", () => {
 
   it("rejects an invalid classification", () => {
     expect(() => parseConfig({ privacy: { classification: "D9" } })).toThrow();
+  });
+});
+
+describe("loadConfig", () => {
+  it("reads schnee.config.json and falls back to defaults", () => {
+    const dir = mkdtempSync(join(tmpdir(), "schnee-config-"));
+    try {
+      expect(loadConfig(dir).retrieval.limit).toBe(10);
+      writeFileSync(
+        join(dir, "schnee.config.json"),
+        JSON.stringify({ organizationId: "org-a", repositoryId: "repo-a" }),
+      );
+      const config = loadConfig(dir);
+      expect(config.organizationId).toBe("org-a");
+      expect(config.repositoryId).toBe("repo-a");
+      expect(config.privacy.sendToExternalLlm).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -17,6 +17,8 @@ export * from "./learning/episode.js";
 export * from "./learning/extract.js";
 export * from "./learning/pipeline.js";
 export * from "./learning/risk.js";
+export * from "./mcp/local-backend.js";
+export * from "./mcp/server.js";
 export * from "./memory/local/db.js";
 export * from "./memory/local/events.js";
 export * from "./memory/local/jobs.js";
