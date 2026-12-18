@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.schnee/local/
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*credentials*
+**/*secret*

@@ -1,0 +1,16 @@
+---
+description: SchneeLearning development workflow, quality gates, and OpenSpec usage
+alwaysApply: true
+---
+
+Follow `AGENTS.md` as the canonical agent rules.
+
+Before substantive changes: read relevant specs under `docs/specifications/`, ADRs in `docs/adr/`, and the owning `openspec/changes/<name>/` change.
+
+Quality gate before PR: `bun run check`, `bun run openspec:validate`, and spec linters in `tools/spec/` when docs/specs change.
+
+Do not disable tests/lint/types to pass CI. Do not delete or re-init OpenSpec changes.
+
+Git: use feature branches; respect worktree + `.schnee/local/` separation; never force-push or amend unless asked.
+
+Security invariants in `AGENTS.md` are hard requirements.
