@@ -66,7 +66,7 @@ export const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     normalized: {
       type: "tool.failed",
       sessionId: "s1",
-      payload: { tool: "bash", error: "exit 1" },
+      payload: { tool: "bash", command: "bun test", error: "exit 1" },
     },
   },
   {
@@ -83,7 +83,7 @@ export const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     normalized: {
       type: "tool.failed",
       sessionId: "s1",
-      payload: { tool: "bash", error: "exit 1" },
+      payload: { tool: "bash", command: "bun test", error: "exit 1" },
     },
   },
   {
