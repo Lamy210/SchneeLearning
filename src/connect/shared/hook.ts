@@ -68,7 +68,7 @@ export function registerEventHook(
   const job: EnqueueJobInput = {
     type: "learning.ingest",
     idempotencyKey: `ingest:${eventKey}`,
-    payload: { eventType: event.type },
+    payload: { eventKey, eventType: event.type },
   };
   const result = withBusyRetry(
     () => runtime.appendEventWithJob(event, job),

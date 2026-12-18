@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { migrate, openDatabase } from "../../memory/local/db.js";
-import { defaultConfig } from "../../shared/config.js";
+import { defaultConfig, parseConfig } from "../../shared/config.js";
+import { inferGitRepositoryIds } from "../../shared/git-remote.js";
 
 export interface InitOptions {
   cwd: string;
@@ -24,7 +25,13 @@ export function runInit(options: InitOptions): InitResult {
   const configPath = join(options.cwd, "schnee.config.json");
   let createdConfig = false;
   if (!existsSync(configPath) || options.force === true) {
-    writeFileSync(configPath, `${JSON.stringify(defaultConfig(), null, 2)}\n`);
+    const inferred = inferGitRepositoryIds(options.cwd);
+    const config = parseConfig({
+      ...defaultConfig(),
+      ...(inferred.organizationId ? { organizationId: inferred.organizationId } : {}),
+      ...(inferred.repositoryId ? { repositoryId: inferred.repositoryId } : {}),
+    });
+    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
     createdConfig = true;
   }
 

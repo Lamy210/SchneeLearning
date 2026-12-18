@@ -160,3 +160,22 @@ export function countEvents(db: DatabaseSync): number {
   const row = db.prepare("SELECT count(*) AS count FROM events").get() as { count: number };
   return row.count;
 }
+
+export function getEventByKey(db: DatabaseSync, eventKey: string): StoredEvent | undefined {
+  const row = db.prepare("SELECT * FROM events WHERE event_key = ?").get(eventKey) as
+    | EventRow
+    | undefined;
+  return row ? toEvent(row) : undefined;
+}
+
+export function listEventsForSession(
+  db: DatabaseSync,
+  sessionId: string,
+  options: { limit?: number } = {},
+): StoredEvent[] {
+  const limit = options.limit ?? 500;
+  const rows = db
+    .prepare(`SELECT * FROM events WHERE session_id = ? ORDER BY occurred_at ASC, id ASC LIMIT ?`)
+    .all(sessionId, limit) as unknown as EventRow[];
+  return rows.map(toEvent);
+}
