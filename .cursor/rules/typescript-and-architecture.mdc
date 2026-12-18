@@ -1,0 +1,11 @@
+---
+description: TypeScript strictness and dependency-cruiser architecture boundaries
+globs: src/**/*.ts,tests/**/*.ts,tools/**/*
+alwaysApply: false
+---
+
+TypeScript: keep `strict` settings; no `any` without documented exception; prefer existing patterns in neighboring files.
+
+Run `bun run check:arch` when changing imports across modules. Rules live in `.dependency-cruiser.cjs` — learning/retrieval/skill must not import connect/cli; adapter packages must not depend on each other.
+
+Local-first: avoid network calls in core paths unless explicitly specified; external LLM usage remains optional and opt-in per spec.
