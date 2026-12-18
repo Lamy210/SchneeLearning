@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { subjectGovernanceState } from "../../governance/chain.js";
+import { evaluateGovernanceTrust } from "../../governance/watermark.js";
 import { scopeKeyOf } from "../../shared/config.js";
 import { contentHash } from "../../shared/hash.js";
 import { type KnowledgeRecord, knowledgeRecordSchema } from "../../shared/schemas.js";
@@ -49,6 +50,10 @@ export function searchIndexStatus(
   record: KnowledgeRecord,
 ): "active" | "revoked" | "quarantined" {
   const scopeKey = scopeKeyOf(record.scope);
+  const trust = evaluateGovernanceTrust(cwd, scopeKey);
+  if (trust.level === "rollback" || trust.level === "unverified") {
+    return "quarantined";
+  }
   const governed = subjectGovernanceState(cwd, scopeKey, {
     type: "knowledge",
     id: record.id,
