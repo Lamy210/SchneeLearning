@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runInit } from "../../src/cli/commands/init.js";
 import { appendApprovalRecord } from "../../src/governance/chain.js";
+import { advanceGovernanceWatermark } from "../../src/governance/watermark.js";
 import { atomicWriteJson } from "../../src/memory/git/atomic.js";
 import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
@@ -93,6 +94,7 @@ describe("schnee sync", () => {
     const path = knowledgeRecordPath(dir as string, "lesson", KN_ID, 1);
     mkdirSync(join(path, ".."), { recursive: true });
     atomicWriteJson(path, record);
+    advanceGovernanceWatermark(dir as string, SCOPE);
 
     const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
     const db = openDatabase(dbPath);

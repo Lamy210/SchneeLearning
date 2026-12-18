@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { runDoctor } from "./commands/doctor.js";
+import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
@@ -165,6 +166,43 @@ workerCommand.action(async () => {
       cwd: resolve(options.cwd),
       once: options.once === true,
       ...(maxJobs !== undefined && Number.isFinite(maxJobs) ? { maxJobs } : {}),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const govCommand = program.command("gov").description("governance chain and watermark");
+
+const govStatusCommand = govCommand
+  .command("status")
+  .description("report governance chain verification and trust level")
+  .option("--scope-key <key>", "repository scope key")
+  .option("--cwd <path>", "working directory", process.cwd());
+govStatusCommand.action(() => {
+  const options = govStatusCommand.opts<{ scopeKey?: string; cwd: string }>();
+  runGovStatus({
+    cwd: resolve(options.cwd),
+    ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
+  });
+});
+
+const govWatermarkCommand = govCommand
+  .command("watermark")
+  .description("GovernanceWatermark (GOV-010)");
+
+const govWatermarkAdvanceCommand = govWatermarkCommand
+  .command("advance")
+  .description("update watermark to the current verified chain head")
+  .option("--scope-key <key>", "repository scope key")
+  .option("--cwd <path>", "working directory", process.cwd());
+govWatermarkAdvanceCommand.action(() => {
+  const options = govWatermarkAdvanceCommand.opts<{ scopeKey?: string; cwd: string }>();
+  try {
+    runGovWatermarkAdvance({
+      cwd: resolve(options.cwd),
+      ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
     });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

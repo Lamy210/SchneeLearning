@@ -291,6 +291,35 @@ export const revocationRecordSchema = z
   })
   .strict();
 
+export const governanceWatermarkSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    scopeKey: z.string().min(1),
+    chainHeadHash: z.string().regex(/^[a-f0-9]{64}$/),
+    chainPosition: z.number().int().nonnegative(),
+    verifiedAt: z.iso.datetime(),
+    subjectHeads: z
+      .record(
+        z.string(),
+        z.object({
+          approvalId: prefixedId("ap").optional(),
+          revocationId: prefixedId("rv").optional(),
+          epoch: z.number().int().nonnegative().optional(),
+        }),
+      )
+      .default({}),
+    source: z.enum(["local", "remote-anchor"]),
+    trust: z.enum(["anchored", "local-verified", "unverified"]),
+    anchor: z
+      .object({
+        ref: z.string().min(1),
+        pushedAt: z.iso.datetime().optional(),
+      })
+      .optional(),
+  })
+  .strict();
+
+export type GovernanceWatermark = z.infer<typeof governanceWatermarkSchema>;
 export type RevocationRecord = z.infer<typeof revocationRecordSchema>;
 export type KnowledgeRecord = z.infer<typeof knowledgeRecordSchema>;
 export type LearningCandidate = z.infer<typeof learningCandidateSchema>;

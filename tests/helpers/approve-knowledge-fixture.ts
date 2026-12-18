@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appendApprovalRecord } from "../../src/governance/chain.js";
+import { advanceGovernanceWatermark } from "../../src/governance/watermark.js";
 import { atomicWriteJson } from "../../src/memory/git/atomic.js";
 import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
@@ -13,6 +14,7 @@ export function activateKnowledgeWithHumanApproval(input: {
   record: KnowledgeRecord;
   approverPrincipal?: string;
   now?: string;
+  advanceWatermark?: boolean;
 }): KnowledgeRecord {
   const now = input.now ?? "2026-12-18T12:00:00.000Z";
   const { contentHash: _oldHash, approvalRef: _oldRef, ...base } = input.record;
@@ -63,5 +65,8 @@ export function activateKnowledgeWithHumanApproval(input: {
   );
   mkdirSync(join(path, ".."), { recursive: true });
   atomicWriteJson(path, active);
+  if (input.advanceWatermark !== false) {
+    advanceGovernanceWatermark(input.cwd, input.scopeKey);
+  }
   return active;
 }
