@@ -25,7 +25,7 @@ export function runSync(options: SyncCommandOptions) {
       ...(options.rebuild === true ? { rebuild: true } : {}),
     });
     console.log(
-      `sync: scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} skipped=${result.skipped}`,
+      `sync: scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} skipped=${result.skipped} purged=${result.purged}`,
     );
     if (result.errors.length > 0) {
       for (const error of result.errors) {

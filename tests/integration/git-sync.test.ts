@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,5 +106,34 @@ describe("schnee sync", () => {
     const search = engine.search("source of truth", { scopeKey: SCOPE });
     expect(search.hits.map((hit) => hit.documentId)).toContain(KN_ID);
     db.close();
+  });
+
+  it("rebuild purges index rows missing from Git", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-sync-purge-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    runInit({ cwd: dir });
+    const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const config = loadConfig(dir as string);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const scopeKey = `${config.organizationId}__${config.repositoryId}`;
+    const orphanId = "kn_00000000000000000000000099";
+    engine.upsertDocument({
+      id: orphanId,
+      kind: "lesson",
+      scopeKey,
+      title: "orphan",
+      text: "orphan stale index row",
+      tags: [],
+      status: "active",
+    });
+    const result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.purged).toBe(1);
   });
 });
