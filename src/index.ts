@@ -1,4 +1,5 @@
 export * from "./connect/contract/types.js";
+export * from "./learning/extract.js";
 export * from "./learning/pipeline.js";
 export * from "./memory/local/db.js";
 export * from "./memory/local/events.js";
