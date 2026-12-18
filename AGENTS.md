@@ -51,7 +51,7 @@ node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs
 
 - `lefthook install` は **既存フックを確認してから** 手動実行（無断上書き禁止）。
 - ローカル状態は `.schnee/local/`（Git 追跡外）。Worktree ごとに分離する。
-- CLI: `node dist/cli/index.js`（`init` / `doctor` / `verify` / `worker` / `hooks` / `mcp`）。
+- CLI: `node dist/cli/index.js`（`init` / `doctor` / `verify` / `sync` / `worker` / `hooks` / `mcp`）。
 
 ## 品質ゲート
 

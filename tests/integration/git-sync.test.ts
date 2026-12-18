@@ -1,0 +1,109 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runInit } from "../../src/cli/commands/init.js";
+import { appendApprovalRecord } from "../../src/governance/chain.js";
+import { atomicWriteJson } from "../../src/memory/git/atomic.js";
+import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
+import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
+import { syncGitKnowledgeToIndex } from "../../src/memory/git/sync.js";
+import { migrate, openDatabase } from "../../src/memory/local/db.js";
+import { SearchEngine } from "../../src/retrieval/engine.js";
+import { loadConfig } from "../../src/shared/config.js";
+
+let dir: string | undefined;
+
+const SCOPE = "Lamy210__SchneeLearning";
+const KN_ID = "kn_00000000000000000000000010";
+
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = undefined;
+});
+
+describe("schnee sync", () => {
+  it("indexes Git knowledge when governance approves", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-sync-"));
+    runInit({ cwd: dir });
+
+    const manifestDigest = "c".repeat(64);
+    const withoutHash = {
+      schemaVersion: 1 as const,
+      id: KN_ID,
+      kind: "lesson" as const,
+      scope: { level: "repository" as const, orgId: "Lamy210", repoId: "SchneeLearning" },
+      generatedBy: { principalId: "pr_local" },
+      title: "Sync lesson",
+      statement: "Git is the source of truth for this lesson.",
+      confidence: 0.9,
+      risk: "R0" as const,
+      status: "active" as const,
+      approvalEpoch: 0,
+      version: 1,
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000011" }],
+      durability: "persistent" as const,
+      sourceEvents: [],
+      supersedes: [],
+      related: [],
+      contradicts: [],
+      text: {
+        original: "Git is the source of truth for this lesson.",
+        normalized: "git is the source of truth for this lesson.",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: ["sync"],
+      createdAt: "2026-12-18T04:14:00.000Z",
+      updatedAt: "2026-12-18T04:14:00.000Z",
+      classification: "D1" as const,
+    };
+    const contentHash = knowledgeRecordContentHash(withoutHash);
+    const approval = appendApprovalRecord(dir as string, {
+      schemaVersion: 1,
+      subject: {
+        type: "knowledge",
+        id: KN_ID,
+        version: 1,
+        contentHash,
+        manifestDigest,
+      },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R0",
+      approver: {
+        type: "human",
+        id: "human-1",
+        principalId: "pr_local",
+        role: "owner",
+        requestedRole: "owner",
+      },
+      rationale: "test approval for sync",
+      evidence: [],
+      createdAt: "2026-12-18T04:15:00.000Z",
+      expiresAt: "2027-12-18T04:15:00.000Z",
+      scopeKey: SCOPE,
+    });
+    const record = { ...withoutHash, contentHash, approvalRef: approval.id };
+    const path = knowledgeRecordPath(dir as string, "lesson", KN_ID, 1);
+    mkdirSync(join(path, ".."), { recursive: true });
+    atomicWriteJson(path, record);
+
+    const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const config = loadConfig(dir as string);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.errors).toEqual([]);
+    expect(result.indexedActive).toBe(1);
+
+    const search = engine.search("source of truth", { scopeKey: SCOPE });
+    expect(search.hits.map((hit) => hit.documentId)).toContain(KN_ID);
+    db.close();
+  });
+});
