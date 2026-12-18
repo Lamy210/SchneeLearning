@@ -10,6 +10,8 @@ export interface CapabilitySet {
   skills: boolean;
   sessionEvents: string[];
   modelAccess: "none" | "sampling" | "external";
+  /** Non-fatal capability warnings, aggregated by `schnee doctor`. */
+  warnings?: string[];
 }
 
 /** The eight interfaces every client adapter implements (ADR-0009). */

@@ -13,6 +13,12 @@ import type {
   SkillAdapter,
 } from "../contract/types.js";
 import { buildCommonEvent } from "../shared/common-event.js";
+import {
+  type HookOutcome,
+  type HookRuntime,
+  registerEventHook,
+  withBusyRetry,
+} from "../shared/hook.js";
 
 /** Documented Claude Code hook names (docs/specifications/client-adapters.md §4.2). */
 const HOOK_TO_EVENT: Record<string, string> = {
@@ -201,42 +207,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Clie
   };
 }
 
-export interface HookRuntime {
-  appendEventWithJob(
-    event: AppendEventInput,
-    job: EnqueueJobInput,
-  ): {
-    event: { status: string; event: { eventKey: string } };
-    job: { id: string; created: boolean };
-  };
-  enqueueJob(job: EnqueueJobInput): { id: string; created: boolean };
-  warn?(message: string): void;
-}
-
-export interface HookOutcome {
-  handled: boolean;
-  eventType?: string;
-  jobType?: string;
-  warning?: string;
-  error?: string;
-}
-
-function withBusyRetry<T>(
-  fn: () => T,
-  maxAttempts: number,
-): { ok: true; value: T } | { ok: false; error: string } {
-  let last = "";
-  for (let attempt = 0; attempt < Math.max(1, maxAttempts); attempt += 1) {
-    try {
-      return { ok: true, value: fn() };
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-      // SQLite waits via busy_timeout; retry only transient locks.
-      if (!/SQLITE_BUSY|database is locked/i.test(last)) return { ok: false, error: last };
-    }
-  }
-  return { ok: false, error: last };
-}
+export type { HookOutcome, HookRuntime } from "../shared/hook.js";
 
 /**
  * Short-lived hook handler (CLNT-CC-011, CLNT-UC-003): it only appends the
@@ -269,36 +240,10 @@ export function handleClaudeCodeHook(
       };
     }
 
-    const event = adapter.events.normalize(raw);
-    if (!event) {
-      const warning = `unknown or unsupported hook: ${hook ?? "missing hook name"}`;
-      runtime.warn?.(warning);
-      return { handled: false, warning };
-    }
-    const eventKey = canonicalEventKey({
-      client: event.source.client,
-      ...(event.source.clientInstanceId ? { clientInstanceId: event.source.clientInstanceId } : {}),
-      ...(event.sessionId ? { sessionId: event.sessionId } : {}),
-      type: event.type,
-      ...(event.externalId ? { externalId: event.externalId } : {}),
-      occurredAt: event.occurredAt,
-      contentHash: event.contentHash,
+    return registerEventHook(adapter, raw, runtime, {
+      ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+      warning: `unknown or unsupported hook: ${hook ?? "missing hook name"}`,
     });
-    const job: EnqueueJobInput = {
-      type: "learning.ingest",
-      idempotencyKey: `ingest:${eventKey}`,
-      payload: { eventType: event.type },
-    };
-    const result = withBusyRetry(
-      () => runtime.appendEventWithJob(event, job),
-      options.maxAttempts ?? 3,
-    );
-    return {
-      handled: true,
-      eventType: event.type,
-      jobType: job.type,
-      ...(result.ok ? {} : { error: result.error }),
-    };
   } catch (error) {
     return { handled: false, error: error instanceof Error ? error.message : String(error) };
   }
