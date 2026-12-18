@@ -12,7 +12,7 @@ import type {
   FeedbackInput,
   SkillAdapter,
 } from "../contract/types.js";
-import { scrubPayload } from "../shared/scrub.js";
+import { buildCommonEvent } from "../shared/common-event.js";
 
 /** Documented Claude Code hook names (docs/specifications/client-adapters.md §4.2). */
 const HOOK_TO_EVENT: Record<string, string> = {
@@ -25,24 +25,7 @@ const HOOK_TO_EVENT: Record<string, string> = {
   SessionEnd: "session.ended",
 };
 
-const EVENT_TRUST: Record<string, AppendEventInput["trust"]> = {
-  "prompt.submitted": "T1",
-  "tool.completed": "T1",
-  "tool.failed": "T1",
-  "agent.response": "T2",
-  "subagent.result": "T2",
-  "session.started": "T2",
-  "session.ended": "T2",
-};
-
 const COMPACT_HOOKS = new Set(["PreCompact", "PostCompact"]);
-
-const BASE_REDACTION: RedactionReport = {
-  applied: false,
-  detectors: [],
-  fields: [],
-  classification: "D1",
-};
 
 export interface ClaudeCodeAdapterOptions {
   scopeKey: string;
@@ -145,34 +128,19 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Clie
         const type = HOOK_TO_EVENT[hook];
         if (!type) return null;
 
-        const payload = payloadFor(type, object);
-        const scrubbed = scrubPayload(payload);
-        const redaction: RedactionReport = scrubbed.applied
-          ? {
-              ...(options.redaction ?? BASE_REDACTION),
-              applied: true,
-              detectors: [
-                ...new Set([...(options.redaction?.detectors ?? []), "adapter-secret-scrub"]),
-              ],
-            }
-          : (options.redaction ?? BASE_REDACTION);
         const sessionId = sessionIdOf(object);
         const externalId = externalIdOf(object);
-        return {
+        return buildCommonEvent({
           type,
-          source: {
-            client: "claude-code",
-            ...(options.clientInstanceId ? { clientInstanceId: options.clientInstanceId } : {}),
-          },
+          client: "claude-code",
+          ...(options.clientInstanceId ? { clientInstanceId: options.clientInstanceId } : {}),
           ...(sessionId ? { sessionId } : {}),
           scopeKey: options.scopeKey,
-          trust: EVENT_TRUST[type] ?? "T2",
           occurredAt: now(),
           ...(externalId ? { externalId } : {}),
-          contentHash: sha256(canonicalJson({ type, payload: scrubbed.value })),
-          payload: scrubbed.value,
-          redaction,
-        };
+          payload: payloadFor(type, object),
+          ...(options.redaction ? { redaction: options.redaction } : {}),
+        });
       },
       async collect() {
         // Hook handlers register events through handleClaudeCodeHook.
