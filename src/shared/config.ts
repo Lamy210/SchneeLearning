@@ -81,3 +81,19 @@ export function loadConfig(cwd: string): SchneeConfig {
   if (!existsSync(path)) return defaultConfig();
   return parseConfig(JSON.parse(readFileSync(path, "utf8")));
 }
+
+/** Stable storage key for a resolved scope (used by the index and evaluators). */
+export function scopeKeyOf(scope: ScopeRef): string {
+  switch (scope.level) {
+    case "organization":
+      return scope.orgId;
+    case "repository":
+      return `${scope.orgId}__${scope.repoId}`;
+    case "component":
+      return `${scope.orgId}__${scope.repoId}__${scope.component}`;
+    case "personal":
+      return `personal__${scope.ownerId}`;
+    case "session":
+      return `session__${scope.sessionId}`;
+  }
+}
