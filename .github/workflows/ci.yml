@@ -16,6 +16,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Merge commits on main are not always reachable with the default depth-1 SHA fetch.
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
