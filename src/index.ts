@@ -1,3 +1,6 @@
+export * from "./analytics/aggregate.js";
+export * from "./analytics/report.js";
+export * from "./analytics/server.js";
 export * from "./connect/claude-code/adapter.js";
 export * from "./connect/codex/adapter.js";
 export * from "./connect/conformance/fixtures.js";
