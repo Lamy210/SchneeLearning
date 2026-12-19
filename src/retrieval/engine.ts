@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { contentHash, sha256 } from "../shared/hash.js";
+import { type AdaptiveBounds, type AdaptiveConfig, selectAdaptivePlan } from "./adaptive.js";
 import {
   cosine,
   float64FromBlob,
@@ -49,7 +50,13 @@ export interface SearchHit {
 
 export interface SearchResponse {
   query: string;
-  plan: { klass: string; language: string; arms: string[]; degraded: string[] };
+  plan: {
+    klass: string;
+    language: string;
+    arms: string[];
+    degraded: string[];
+    adaptive?: { version: number; applied: boolean; reason: string; clamped: string[] };
+  };
   hits: SearchHit[];
   noAnswer: boolean;
   truncated: boolean;
@@ -80,6 +87,7 @@ export class SearchEngine {
     private readonly db: DatabaseSync,
     private readonly weights: Readonly<Record<string, number>> = DEFAULT_ARM_WEIGHTS,
     private readonly k = 60,
+    private readonly adaptive?: { config: AdaptiveConfig; bounds?: AdaptiveBounds },
   ) {}
 
   upsertDocument(input: SearchDocumentInput): void {
@@ -185,14 +193,38 @@ export class SearchEngine {
     const arms: RankedList[] = [];
     const exactRank = new Map<string, number>();
     const limit = options.limit ?? 10;
-    const candidates = Math.min(100, Math.max(limit * 3, 24));
+    const adaptive = this.adaptive
+      ? selectAdaptivePlan(plan.klass, this.adaptive.config, {
+          ...(this.adaptive.bounds ? { bounds: this.adaptive.bounds } : {}),
+          baselineWeights: this.weights,
+        })
+      : undefined;
+    const effectiveWeights = adaptive?.weights ?? this.weights;
+    const armEnabled = (arm: string): boolean =>
+      adaptive === undefined || adaptive.enabledArms.includes(arm);
+    const candidates = Math.min(adaptive?.maxCandidates ?? 100, Math.max(limit * 3, 24));
     const now = new Date().toISOString();
     const visible = this.visibleClause(options, now);
 
     if (plan.klass === "empty") {
       return {
         query: raw,
-        plan: { klass: plan.klass, language: plan.language, arms: [], degraded },
+        plan: {
+          klass: plan.klass,
+          language: plan.language,
+          arms: [],
+          degraded,
+          ...(adaptive
+            ? {
+                adaptive: {
+                  version: adaptive.version,
+                  applied: adaptive.applied,
+                  reason: adaptive.reason,
+                  clamped: adaptive.clamped,
+                },
+              }
+            : {}),
+        },
         hits: [],
         noAnswer: true,
         truncated: false,
@@ -219,7 +251,7 @@ export class SearchEngine {
     }
 
     const bm25Tokens = [...new Set([...analyze(raw), ...segmentJapanese(raw)])];
-    if (bm25Tokens.length > 0) {
+    if (bm25Tokens.length > 0 && armEnabled("bm25")) {
       try {
         const match = [
           ...bm25Tokens.map(escapeFtsToken),
@@ -238,7 +270,7 @@ export class SearchEngine {
     }
 
     const normalizedQuery = normalizeForMatching(plan.quoted[0] ?? raw);
-    if ([...normalizedQuery].length >= 3) {
+    if ([...normalizedQuery].length >= 3 && armEnabled("trigram")) {
       try {
         const rows = this.db
           .prepare(
@@ -256,7 +288,9 @@ export class SearchEngine {
     const idfRow = this.db.prepare("SELECT value FROM feature_meta WHERE key = 'idf'").get() as
       | { value: string }
       | undefined;
-    if (idfRow) {
+    if (!armEnabled("feature")) {
+      // disabled by the adaptive plan
+    } else if (idfRow) {
       try {
         const idf = JSON.parse(idfRow.value) as number[];
         const query = weightedNormalized(textFeatures(raw), idf);
@@ -279,7 +313,7 @@ export class SearchEngine {
       degraded.push("feature");
     }
 
-    const fused = reciprocalRankFusion(arms, this.weights, this.k);
+    const fused = reciprocalRankFusion(arms, effectiveWeights, this.k);
     for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
     const ordered = [...fused.entries()]
       .sort(([idA, scoreA], [idB, scoreB]) => {
@@ -341,6 +375,16 @@ export class SearchEngine {
         language: plan.language,
         arms: arms.map((list) => list.arm),
         degraded,
+        ...(adaptive
+          ? {
+              adaptive: {
+                version: adaptive.version,
+                applied: adaptive.applied,
+                reason: adaptive.reason,
+                clamped: adaptive.clamped,
+              },
+            }
+          : {}),
       },
       hits,
       noAnswer: !hasEvidence,
