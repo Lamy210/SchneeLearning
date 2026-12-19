@@ -157,7 +157,7 @@ RB-031 に従い、B5 は製品へ内包せず評価環境で独立して実行�
 
 1. 対象OSSを別ディレクトリ（評価専用の worktree）へ取得し、`git rev-parse HEAD` でコミットSHAを記録する。
 2. 同一コーパス・同一ケース・同一K（既定10）で実行する。P0-mini は `src/eval/p0-mini.ts` の `P0_MINI_CORPUS` / `P0_MINI_CASES` を JSON へ書き出して渡す。
-3. 出力は文書IDの順位リストに正規化し、`runBaselineSuite` の `extraBaselines`（`BaselineSpec`）として同じ指標計算に流す。これにより B2 基準との比較条件が揃う。
+3. 出力は文書IDの順位リストに正規化し、`runBaselineSuite` の `extraBaselines`（`BaselineSpec`）として同じ指標計算に流す。no-answer 判定を実装が持つ場合は `BaselineRanking.noAnswer` として返し、持たない場合は空結果から推定される（B2 基準と同じ扱い）。文書IDはケースのスコープ内の候補に限定される。
 4. 結果には OSS名・バージョン/SHA・実行コマンド・環境情報を記録し、製品リポジトリには結果レポートのみを置く（ソースは取り込まない）。
 
 ## 6. 性能検証

@@ -81,7 +81,7 @@ describe("benchmark baselines", () => {
 });
 
 describe("baseline suite on P0-mini", () => {
-  it("compares every baseline on the same corpus, cases and K", () => {
+  it("compares every baseline on the same corpus, cases and K", async () => {
     const db = openDatabase(":memory:");
     migrate(db);
     try {
@@ -91,7 +91,7 @@ describe("baseline suite on P0-mini", () => {
         const response = engine.search(query, { scopeKey, limit: k });
         return { ids: response.hits.map((hit) => hit.documentId), noAnswer: response.noAnswer };
       };
-      const results = runBaselineSuite({
+      const results = await runBaselineSuite({
         cases: P0_MINI_CASES,
         corpus: P0_MINI_CORPUS,
         k: 10,
@@ -117,7 +117,7 @@ describe("baseline suite on P0-mini", () => {
       expect(byId.get("B2")?.aggregate.pass).toBe(false);
 
       // Scope filtering: knowledge of org-b never appears in org-a's cases.
-      const scoped = runBaselineSuite({
+      const scoped = await runBaselineSuite({
         cases: P0_MINI_CASES.filter((item) => item.category === "stale-conflict-authz"),
         corpus: P0_MINI_CORPUS,
         k: 10,
@@ -128,7 +128,7 @@ describe("baseline suite on P0-mini", () => {
       }
 
       // Every baseline is deterministic.
-      const again = runBaselineSuite({
+      const again = await runBaselineSuite({
         cases: P0_MINI_CASES,
         corpus: P0_MINI_CORPUS,
         k: 10,
@@ -142,9 +142,9 @@ describe("baseline suite on P0-mini", () => {
     }
   });
 
-  it("accepts extra baselines (B5-B8) through the same interface", () => {
+  it("accepts extra baselines (B5-B8) through the same interface", async () => {
     const seen: string[] = [];
-    const results = runBaselineSuite({
+    const results = await runBaselineSuite({
       cases: P0_MINI_CASES,
       corpus: P0_MINI_CORPUS,
       baselines: [],
@@ -165,9 +165,9 @@ describe("baseline suite on P0-mini", () => {
     expect(seen).toHaveLength(P0_MINI_CASES.length);
   });
 
-  it("warms up once per case before measuring", () => {
+  it("warms up once per case before measuring", async () => {
     let calls = 0;
-    runBaselineSuite({
+    await runBaselineSuite({
       cases: P0_MINI_CASES.slice(0, 2),
       corpus: P0_MINI_CORPUS,
       baselines: [],
@@ -186,18 +186,78 @@ describe("baseline suite on P0-mini", () => {
     expect(calls).toBe(4);
   });
 
-  it("rejects a custom baseline that shadows a built-in id", () => {
-    expect(() =>
+  it("rejects a custom baseline that shadows a built-in id", async () => {
+    for (const id of ["B2", "b2", " B2 ", ""]) {
+      await expect(
+        runBaselineSuite({
+          cases: [],
+          corpus: [],
+          extraBaselines: [{ id, description: "x", rank: () => [] }],
+        }),
+      ).rejects.toThrow(/duplicate baseline id/);
+    }
+    await expect(
       runBaselineSuite({
         cases: [],
         corpus: [],
-        extraBaselines: [{ id: "B2", description: "x", rank: () => [] }],
+        extraBaselines: [
+          { id: "B5", description: "x", rank: () => [] },
+          { id: "B5", description: "y", rank: () => [] },
+        ],
       }),
-    ).toThrow(/duplicate baseline id/);
+    ).rejects.toThrow(/duplicate baseline id/);
   });
 
-  it("skips B9 when no full pipeline is provided", () => {
-    const results = runBaselineSuite({
+  it("discards the warmup aggregate and supports async arms with their own no-answer", async () => {
+    const calls = new Map<string, number>();
+    const results = await runBaselineSuite({
+      cases: P0_MINI_CASES.slice(0, 1),
+      corpus: P0_MINI_CORPUS,
+      baselines: [],
+      extraBaselines: [
+        {
+          id: "B7",
+          description: "embedding-like arm",
+          // First (warmup) call ranks the relevant document; the measured call
+          // must be the one in the aggregate.
+          rank: async (query, documents) => {
+            const seen = (calls.get(query) ?? 0) + 1;
+            calls.set(query, seen);
+            // The explicit no-answer decision must be honored even with no
+            // ids (the case expects an answer), and the warmup must be gone.
+            return seen === 1
+              ? { ids: documents.map((document) => document.id), noAnswer: false }
+              : { ids: [], noAnswer: false };
+          },
+        },
+      ],
+    });
+    expect(results[0]?.aggregate.mean.hitRateAtK).toBe(0);
+    expect(results[0]?.aggregate.mean.noAnswerAccuracy).toBe(1);
+  });
+
+  it("ignores ids a custom arm returns outside the case scope", async () => {
+    const results = await runBaselineSuite({
+      cases: P0_MINI_CASES.filter((item) => item.category === "stale-conflict-authz"),
+      corpus: P0_MINI_CORPUS,
+      baselines: [],
+      warmup: false,
+      extraBaselines: [
+        {
+          id: "B5",
+          description: "global ranker",
+          rank: () => ({
+            ids: [...P0_MINI_CORPUS.map((document) => document.docId)],
+            noAnswer: false,
+          }),
+        },
+      ],
+    });
+    expect(results[0]?.aggregate.rates.unauthorized).toBe(0);
+  });
+
+  it("skips B9 when no full pipeline is provided", async () => {
+    const results = await runBaselineSuite({
       cases: P0_MINI_CASES,
       corpus: P0_MINI_CORPUS,
       baselines: ["B1", "B9"],
