@@ -28,10 +28,6 @@ export const blindGradingRecordSchema = z
     runId: z.string().min(1),
     /** The task being graded (for reference; not shown to the grader). */
     taskId: z.string().min(1),
-    /** Condition is HIDDEN from the grader (LB-104). */
-    condition: z.undefined(),
-    /** Trial number is HIDDEN from the grader. */
-    trial: z.undefined(),
     /** Grader identifier (anonymized or real, depending on policy). */
     graderId: z.string().min(1),
     /** Per-criterion scores. */
@@ -39,7 +35,27 @@ export const blindGradingRecordSchema = z
     /** ISO 8601 timestamp of when the grading was submitted. */
     gradedAt: z.string().datetime(),
   })
-  .strict();
+  .strict()
+  .superRefine((record, context) => {
+    // Condition and trial are HIDDEN (LB-104): they must not appear at all.
+    // z.undefined() would require the key present with value undefined;
+    // instead we reject any presence via superRefine on the raw object.
+    const raw = record as Record<string, unknown>;
+    if ("condition" in raw) {
+      context.addIssue({
+        code: "custom",
+        path: ["condition"],
+        message: "condition must not be present in blind grading record (LB-104)",
+      });
+    }
+    if ("trial" in raw) {
+      context.addIssue({
+        code: "custom",
+        path: ["trial"],
+        message: "trial must not be present in blind grading record (LB-104)",
+      });
+    }
+  });
 
 export type BlindGradingRecord = z.infer<typeof blindGradingRecordSchema>;
 
