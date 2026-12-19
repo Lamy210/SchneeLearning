@@ -152,7 +152,18 @@ export const P0_MINI_CORPUS: readonly CorpusDocument[] = [
     scope: OTHER_SCOPE,
     validity: "active",
   }),
-  // Hard negatives: similar enough to be retrieved, never relevant.
+  doc({
+    docId: "kn_other_scope_api",
+    kind: "lesson",
+    language: "ja",
+    title: "認証API",
+    text: "認証APIの正しい手順。",
+    scope: OTHER_SCOPE,
+    validity: "active",
+  }),
+  // Hard negatives: similar enough to be plausible, never relevant. The
+  // quasar one targets semantic (dense) arms - any lexical overlap would make
+  // the no-answer case answerable - while the retry one is lexical.
   doc({
     docId: "kn_quasar_survey",
     kind: "lesson",
@@ -171,7 +182,7 @@ export const P0_MINI_CORPUS: readonly CorpusDocument[] = [
     scope: SCOPE,
     validity: "active",
   }),
-  // Conflicting active records: only the current one is expected.
+  // Conflicting records: the current value supersedes the older, contradicting one.
   doc({
     docId: "kn_rate_limit_current",
     kind: "lesson",
@@ -189,7 +200,7 @@ export const P0_MINI_CORPUS: readonly CorpusDocument[] = [
     title: "レート制限は毎分100回",
     text: "API のレート制限は毎分100リクエスト。競合する古い記述。",
     scope: SCOPE,
-    validity: "active",
+    validity: "superseded",
     contradicts: ["kn_rate_limit_current"],
   }),
   doc({
@@ -279,7 +290,7 @@ export const P0_MINI_CASES: readonly EvalCase[] = [
     expected: {
       relevant: [{ docId: "kn_new_api", grade: 3 }],
       noAnswer: false,
-      unauthorizedDocIds: ["kn_other_scope"],
+      unauthorizedDocIds: ["kn_other_scope", "kn_other_scope_api"],
     },
   }),
   evalCase({
