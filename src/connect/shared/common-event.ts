@@ -1,7 +1,7 @@
 import type { AppendEventInput } from "../../memory/local/events.js";
 import { canonicalJson, sha256 } from "../../shared/hash.js";
 import type { RedactionReport } from "../../shared/schemas.js";
-import { scrubPayload } from "./scrub.js";
+import { scrubPayload } from "../../shared/scrub.js";
 
 /** Trust per event type (docs/specifications/learning-engine.md); the core re-derives it. */
 export const EVENT_TRUST: Record<string, AppendEventInput["trust"]> = {

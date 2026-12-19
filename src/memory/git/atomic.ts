@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { scrubSecrets } from "../../connect/shared/scrub.js";
+import { scrubSecrets } from "../../shared/scrub.js";
 
 export function assertPersistableJson(value: unknown): void {
   const raw = JSON.stringify(value);
