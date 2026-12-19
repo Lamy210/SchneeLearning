@@ -299,6 +299,8 @@ export interface ApplyResult {
   applied: SyncRecord[];
   duplicates: string[];
   conflicts: { key: string; reason: string; held: boolean }[];
+  /** Resolved conflicts: the losing side stays available, never silently dropped. */
+  resolved: { key: string; winner: SyncRecord; rejected: SyncRecord; reason: string }[];
 }
 
 function heldIdentity(record: SyncRecord): string {
@@ -311,10 +313,12 @@ export function applySyncBatch(
   batch: SyncEnvelope,
   options: ResolveConflictOptions = {},
 ): ApplyResult {
-  const result: ApplyResult = { applied: [], duplicates: [], conflicts: [] };
+  const result: ApplyResult = { applied: [], duplicates: [], conflicts: [], resolved: [] };
   for (const incoming of batch.records) {
     const reason = validateSyncRecord(incoming);
     if (reason) {
+      // An invalid record is kept for human review, not just reported.
+      state.held.set(heldIdentity(incoming), incoming);
       result.conflicts.push({ key: recordKey(incoming), reason: `invalid: ${reason}`, held: true });
       continue;
     }
@@ -330,6 +334,16 @@ export function applySyncBatch(
       result.duplicates.push(key);
     } else if (outcome.outcome === "winner") {
       state.records.set(key, outcome.winner);
+      // The key is settled: older held pairs for it are stale.
+      for (const [identity, record] of state.held) {
+        if (record.id === key) state.held.delete(identity);
+      }
+      result.resolved.push({
+        key,
+        winner: outcome.winner,
+        rejected: outcome.rejected,
+        reason: outcome.reason,
+      });
       if (outcome.winner.contentHash === incoming.contentHash) result.applied.push(incoming);
       else result.duplicates.push(key);
       result.conflicts.push({ key, reason: outcome.reason, held: false });

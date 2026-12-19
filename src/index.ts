@@ -56,6 +56,8 @@ export * from "./shared/ids.js";
 export * from "./shared/result.js";
 export * from "./shared/schemas.js";
 export * from "./shared/scrub.js";
+export * from "./sharing/cache.js";
+export * from "./sharing/git-sync.js";
 export * from "./sharing/records.js";
 export * from "./sharing/sync.js";
 export * from "./skill/evolution.js";
