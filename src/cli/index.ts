@@ -442,7 +442,7 @@ analyticsReportCommand.action(() => {
       ...(options.from !== undefined ? { from: options.from } : {}),
       ...(options.to !== undefined ? { to: options.to } : {}),
       ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
-      ...(options.out !== undefined ? { outDir: resolve(options.out) } : {}),
+      ...(options.out !== undefined ? { outDir: resolve(options.cwd, options.out) } : {}),
     });
     console.log(options.json ? result.json : result.markdown);
     if (result.reportPath) console.error(`written: ${result.reportPath}`);
@@ -472,18 +472,22 @@ dashboardCommand.action(async () => {
     cwd: string;
   }>();
   try {
+    if (!/^\d+$/.test(options.port)) throw new Error(`invalid port: ${options.port}`);
+    const port = Number(options.port);
+    if (port > 65535) throw new Error(`invalid port: ${options.port}`);
     const server = await runAnalyticsDashboard({
       cwd: resolve(options.cwd),
       host: options.host,
-      port: Number.parseInt(options.port, 10),
+      port,
       ...(options.token !== undefined ? { token: options.token } : {}),
       ...(options.csrfToken !== undefined ? { csrfToken: options.csrfToken } : {}),
       ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
     });
     console.log(`dashboard: ${server.url}`);
-    console.log(`token: ${server.token}`);
-    console.log(`csrf: ${server.csrfToken}`);
-    console.log("send both headers: authorization: Bearer <token>, x-schnee-csrf: <csrf>");
+    // Tokens go to stderr so piped stdout logs never capture them.
+    console.error(`token: ${server.token}`);
+    console.error(`csrf: ${server.csrfToken}`);
+    console.error("send both headers: authorization: Bearer <token>, x-schnee-csrf: <csrf>");
     console.log("read-only; press Ctrl+C to stop");
     await new Promise<void>((resolve) => {
       process.once("SIGINT", () => resolve());

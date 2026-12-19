@@ -83,6 +83,8 @@ export function aggregateAnalytics(
   const eventsByType: Record<string, number> = {};
   for (const row of eventRows) eventsByType[row.type] = Number(row.n);
 
+  // Jobs carry no scope: they are local-queue metrics, unlike events and
+  // documents, which are filtered by scope.
   const jobRows = db
     .prepare(
       "SELECT state, COUNT(*) AS n FROM jobs WHERE created_at >= ? AND created_at < ? GROUP BY state ORDER BY state",

@@ -16,6 +16,10 @@ let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "schnee-analytics-cli-"));
+  writeFileSync(
+    join(dir, "schnee.config.json"),
+    JSON.stringify({ schemaVersion: 1, organizationId: "org-a", repositoryId: "repo-a" }),
+  );
   const databasePath = join(dir, ".schnee", "local", "schnee.db");
   mkdirSync(dirname(databasePath), { recursive: true });
   const db = openDatabase(databasePath);
@@ -99,8 +103,52 @@ describe("schnee analytics report", () => {
     expect(readFileSync(result.markdownPath as string, "utf8")).toContain("分析レポート");
   });
 
-  it("rejects an invalid period", () => {
+  it("resolves the scope from config and refuses scopes outside it", () => {
+    const { scopeKey: _ignored, ...withoutScope } = options();
+    expect(runAnalyticsReport(withoutScope).metrics.scopeKey).toBe(SCOPE);
+    expect(() => runAnalyticsReport({ ...options(), scopeKey: "org-b__repo-b" })).toThrow(
+      /not in the configured grants/,
+    );
+    // Organization-level scope is part of the configured authority.
+    expect(runAnalyticsReport({ ...options(), scopeKey: "org-a" }).metrics.scopeKey).toBe("org-a");
+  });
+
+  it("rejects invalid and inverted periods", () => {
     expect(() => runAnalyticsReport({ ...options(), from: "not-a-date" })).toThrow(/invalid from/);
+    expect(() => runAnalyticsReport({ ...options(), to: "not-a-date" })).toThrow(/invalid to/);
+    expect(() =>
+      runAnalyticsReport({
+        ...options(),
+        from: "2026-12-20T00:00:00.000Z",
+        to: "2026-12-01T00:00:00.000Z",
+      }),
+    ).toThrow(/invalid period/);
+  });
+
+  it("normalizes offset timestamps before querying", () => {
+    const result = runAnalyticsReport({
+      ...options(),
+      from: "2026-12-01T09:00:00+09:00",
+      to: "2026-12-20T09:00:00+09:00",
+    });
+    expect(result.metrics.period).toEqual({
+      from: "2026-12-01T00:00:00.000Z",
+      to: "2026-12-20T00:00:00.000Z",
+    });
+    expect(result.metrics.events.byType).toEqual({ "prompt.submitted": 1 });
+  });
+
+  it("reports a missing database instead of creating one", () => {
+    const empty = mkdtempSync(join(tmpdir(), "schnee-analytics-empty-"));
+    writeFileSync(
+      join(empty, "schnee.config.json"),
+      JSON.stringify({ schemaVersion: 1, organizationId: "org-a", repositoryId: "repo-a" }),
+    );
+    try {
+      expect(() => runAnalyticsReport({ ...options(), cwd: empty })).toThrow(/database not found/);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 });
 
@@ -123,6 +171,13 @@ describe("schnee dashboard", () => {
       const page = await fetch(server.url, { headers });
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("分析レポート");
+
+      // A request-time failure is a bare 500, uncacheable, without internals.
+      rmSync(join(dir, ".schnee"), { recursive: true, force: true });
+      const broken = await fetch(`${server.url}api/metrics`, { headers });
+      expect(broken.status).toBe(500);
+      expect(broken.headers.get("cache-control")).toBe("no-store");
+      expect(await broken.text()).toBe("internal error");
     } finally {
       await server.close();
     }
