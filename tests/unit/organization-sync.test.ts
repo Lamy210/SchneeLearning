@@ -10,6 +10,7 @@ import {
   openAtRest,
   readAtRestKey,
   readSyncToken,
+  recordIdentity,
   recordKey,
   resolveSyncConflict,
   SYNC_TOKEN_ENV,
@@ -229,14 +230,15 @@ describe("offline queue", () => {
     expect(queue.enqueue(first)).toEqual({ queued: false, reason: "already-queued" });
     const newer = record({ version: 2, contentHash: "b".repeat(64) });
     expect(queue.enqueue(newer)).toEqual({ queued: true });
-    expect(queue.pending().map(recordKey)).toEqual([recordKey(newer)]);
+    // Two versions of one subject can be pending at the same time.
+    expect(queue.pending().map((item) => item.version)).toEqual([1, 2]);
 
     const batch: SyncEnvelope = {
       schemaVersion: 1,
       batchId: "batch_1",
       destination: "https://sync.example",
       sentAt: NOW,
-      records: [newer],
+      records: [first, newer],
     };
     queue.markSent(batch);
     queue.markSent(batch);
@@ -314,7 +316,7 @@ describe("sync client", () => {
   });
 
   it("sends a deterministic envelope, marks it sent and never resends it", async () => {
-    const { port, batches } = transport({ accepted: [recordKey(record())], rejected: [] });
+    const { port, batches } = transport({ accepted: [recordIdentity(record())], rejected: [] });
     const client = createSyncClient({
       endpoint: "https://sync.example",
       principal: PRINCIPAL,
@@ -324,7 +326,7 @@ describe("sync client", () => {
     });
     client.enqueue([record()]);
     const first = await client.flush();
-    expect(first).toEqual({ ok: true, accepted: [recordKey(record())], rejected: [] });
+    expect(first).toEqual({ ok: true, accepted: [recordIdentity(record())], rejected: [] });
     expect(batches[0]?.destination).toBe("https://sync.example");
     expect(batches[0]?.batchId).toMatch(/^batch_[a-f0-9]{32}$/);
 
@@ -352,7 +354,7 @@ describe("sync client", () => {
 
     const refusing = transport({
       accepted: [],
-      rejected: [{ key: recordKey(record()), reason: "invalid signature" }],
+      rejected: [{ key: recordIdentity(record()), reason: "invalid signature" }],
     });
     const client = createSyncClient({
       endpoint: "https://sync.example",
@@ -364,7 +366,9 @@ describe("sync client", () => {
     client.enqueue([record()]);
     const outcome = await client.flush();
     expect(outcome.ok).toBe(false);
-    expect(outcome.rejected).toEqual([{ key: recordKey(record()), reason: "invalid signature" }]);
+    expect(outcome.rejected).toEqual([
+      { key: recordIdentity(record()), reason: "invalid signature" },
+    ]);
     expect(client.pending()).toEqual([]);
   });
 
@@ -373,7 +377,7 @@ describe("sync client", () => {
     const env = { [SYNC_TOKEN_ENV]: token };
     expect(readSyncToken(env)).toBe(token);
 
-    const { port, batches } = transport({ accepted: [recordKey(record())], rejected: [] });
+    const { port, batches } = transport({ accepted: [recordIdentity(record())], rejected: [] });
     const audit = new SyncAuditLog();
     const client = createSyncClient({
       endpoint: "https://sync.example",

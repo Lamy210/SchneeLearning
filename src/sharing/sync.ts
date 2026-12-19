@@ -43,7 +43,8 @@ export function recordKey(record: SyncRecord): string {
   return record.id;
 }
 
-function recordIdentity(record: SyncRecord): string {
+/** Exact version identity: two clients may update one subject offline. */
+export function recordIdentity(record: SyncRecord): string {
   return `${recordKey(record)}:${record.version}:${record.contentHash}`;
 }
 
@@ -250,11 +251,8 @@ export class OfflineSyncQueue {
   enqueue(record: SyncRecord): { queued: boolean; reason?: "already-sent" | "already-queued" } {
     const identity = recordIdentity(record);
     if (this.sent.has(identity)) return { queued: false, reason: "already-sent" };
-    const existing = this.queued.get(recordKey(record));
-    if (existing?.contentHash === record.contentHash) {
-      return { queued: false, reason: "already-queued" };
-    }
-    this.queued.set(recordKey(record), record);
+    if (this.queued.has(identity)) return { queued: false, reason: "already-queued" };
+    this.queued.set(identity, record);
     return { queued: true };
   }
 
@@ -267,16 +265,15 @@ export class OfflineSyncQueue {
   /** Idempotent: marking a batch twice changes nothing. */
   markSent(batch: SyncEnvelope): void {
     for (const record of batch.records) {
-      this.sent.add(recordIdentity(record));
-      if (this.queued.get(recordKey(record))?.contentHash === record.contentHash) {
-        this.queued.delete(recordKey(record));
-      }
+      const identity = recordIdentity(record);
+      this.sent.add(identity);
+      this.queued.delete(identity);
     }
   }
 
   /** Drops records the receiver refused; they are reported, not retried forever. */
   discard(records: readonly SyncRecord[]): void {
-    for (const record of records) this.queued.delete(recordKey(record));
+    for (const record of records) this.queued.delete(recordIdentity(record));
   }
 
   isSent(record: SyncRecord): boolean {
@@ -472,7 +469,7 @@ export function createSyncClient(options: CreateSyncClientOptions): SyncClient {
       try {
         const outcome = await options.transport.send(endpoint, envelope);
         const rejectedRecords = records.filter((record) =>
-          outcome.rejected.some((rejection) => rejection.key === recordKey(record)),
+          outcome.rejected.some((rejection) => rejection.key === recordIdentity(record)),
         );
         queue.markSent(envelope);
         queue.discard(rejectedRecords);
