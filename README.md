@@ -8,8 +8,9 @@ SchneeLearning は、Claude Code・OpenCode などのコーディングエージ
 
 ## 現在の状態
 
-**仕様策定フェーズ。実装はまだ提供していません。** 仕様群は `docs/` と `openspec/` にあります。
+**P0 実装進行中。** CLI・ローカルイベントストア・日英検索・学習 ingest（Git `proposed` 正本）・ガバナンスチェーン・GovernanceWatermark・RecallBench P0-mini などが動作します。詳細は `docs/roadmap.md` の Exit Criteria と各 OpenSpec Change を参照してください。
 
+- エージェント共通ルール: [`AGENTS.md`](AGENTS.md)
 - ビジョン・製品要件: [`docs/vision.md`](docs/vision.md), [`docs/product-requirements.md`](docs/product-requirements.md)
 - アーキテクチャ: [`docs/architecture/`](docs/architecture/)
 - 仕様: [`docs/specifications/`](docs/specifications/)
@@ -29,7 +30,6 @@ SchneeLearning は、Claude Code・OpenCode などのコーディングエージ
 - **監査可能性**: 承認・失効・変更履歴を Git で追跡できる。
 - **Agent Skills / MCP 互換**: 標準を尊重し、独自メタデータは分離する。
 
-
 ## 開発 / Development
 
 ```sh
@@ -44,7 +44,7 @@ node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs
 openspec validate --all --strict
 ```
 
-Node.js 24 LTS is the supported runtime; Bun is used for development. The CLI currently provides `init`, `doctor`, and `verify` on top of the local SQLite store.
+Node.js 24 LTS is the supported runtime; Bun is used for development (`mise.toml`). Run `bun run build` then `node dist/cli/index.js --help` for CLI commands (`init`, `doctor`, `verify`, `sync`, `worker`, `hooks`, `mcp`, `memory`, `gov`). See [`AGENTS.md`](AGENTS.md) for quality gates.
 
 ## ライセンス
 
@@ -60,7 +60,7 @@ SchneeLearning learns from coding-agent work (prompts, feedback, reviews, tool r
 
 ### Status
 
-**Specification phase. No implementation is available yet.** The specification set lives in `docs/` and `openspec/`. Start with [`docs/README.md`](docs/README.md).
+**P0 implementation in progress.** Local-first CLI, learning ingest, bilingual search, governance chain, and RecallBench mini are available in-repo; see [`AGENTS.md`](AGENTS.md) and [`docs/roadmap.md`](docs/roadmap.md) for exit criteria. Specifications remain in `docs/` and `openspec/`.
 
 ### Principles (summary)
 
