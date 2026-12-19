@@ -177,6 +177,27 @@ export function rankBaseline(
     .map(([id]) => id);
 }
 
+/** A ranking result; custom arms may report their own no-answer decision. */
+export interface BaselineRanking {
+  ids: string[];
+  noAnswer?: boolean;
+}
+
+/** A pluggable baseline; B5-B8 (repo-lessons, embedding arms) join in P1. */
+export interface BaselineSpec {
+  id: string;
+  description: string;
+  /**
+   * Async is allowed, so an embedding arm can embed the query in P1 through
+   * the same interface. Ids outside the case's scoped candidates are ignored.
+   */
+  rank: (
+    query: string,
+    documents: readonly BaselineDocument[],
+    options: BaselineOptions,
+  ) => BaselineRanking | string[] | Promise<BaselineRanking | string[]>;
+}
+
 export interface BaselineSuiteOptions {
   cases: readonly EvalCase[];
   corpus: readonly CorpusDocument[];
@@ -184,40 +205,73 @@ export interface BaselineSuiteOptions {
   /** Required to evaluate B9; the engine is driven through its public search. */
   schnee?: (query: string, scopeKey: string, k: number) => SchneeBaselineResult;
   baselines?: readonly BaselineId[];
+  /** Additional arms (B5-B8) registered through the same interface. */
+  extraBaselines?: readonly BaselineSpec[];
+  /** One discarded ranking pass first, so caches are warm (RB-104); default true. */
+  warmup?: boolean;
 }
 
 export interface BaselineSuiteResult {
-  baseline: BaselineId;
+  baseline: string;
   description: string;
   aggregate: AggregateMetrics;
+}
+
+function asRanking(result: BaselineRanking | string[]): BaselineRanking {
+  return Array.isArray(result) ? { ids: result } : result;
 }
 
 /**
  * Runs the RecallBench cases against each baseline on the same corpus and K
  * (RB-104). Scope filtering mirrors the engine: only documents of the case's
- * scope are candidates.
+ * scope are candidates, and custom arms cannot earn credit for others.
  */
-export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteResult[] {
+export async function runBaselineSuite(
+  options: BaselineSuiteOptions,
+): Promise<BaselineSuiteResult[]> {
   const k = options.k ?? 10;
-  const results: BaselineSuiteResult[] = [];
-  for (const baseline of options.baselines ?? BASELINES) {
-    if (baseline === "B9" && !options.schnee) continue;
-    const runs: CaseRun[] = options.cases.map((item) => {
-      const scopeKey = scopeKeyOf(item.scope);
-      const documents = options.corpus
-        .filter((document) => scopeKeyOf(document.scope) === scopeKey)
-        .map((document) => ({
-          id: document.docId,
-          title: document.title,
-          text: document.text,
-        }));
-      const schnee = baseline === "B9" ? options.schnee?.(item.query, scopeKey, k) : undefined;
-      const ranked =
-        baseline === "B9"
-          ? (schnee?.ids ?? [])
-          : rankBaseline(baseline, item.query, documents, { k });
-      const byId = new Map(options.corpus.map((document) => [document.docId, document]));
-      return {
+  const custom = new Map<string, BaselineSpec>();
+  for (const spec of options.extraBaselines ?? []) {
+    const id = spec.id.trim();
+    const shadowed = (BASELINES as readonly string[]).some(
+      (builtin) => builtin.toLowerCase() === id.toLowerCase(),
+    );
+    if (id.length === 0 || shadowed || custom.has(id)) {
+      throw new Error(`duplicate baseline id: ${spec.id}`);
+    }
+    custom.set(id, { ...spec, id });
+  }
+  const byId = new Map(options.corpus.map((document) => [document.docId, document]));
+
+  const rankFor = async (
+    baseline: string,
+    item: EvalCase,
+  ): Promise<{ ids: string[]; noAnswer: boolean }> => {
+    const scopeKey = scopeKeyOf(item.scope);
+    const documents = options.corpus
+      .filter((document) => scopeKeyOf(document.scope) === scopeKey)
+      .map((document) => ({ id: document.docId, title: document.title, text: document.text }));
+    const customSpec = custom.get(baseline);
+    if (customSpec) {
+      const ranking = asRanking(await customSpec.rank(item.query, documents, { k }));
+      const allowed = new Set(documents.map((document) => document.id));
+      const ids = ranking.ids.filter((id) => allowed.has(id)).slice(0, k);
+      return { ids, noAnswer: ranking.noAnswer ?? ids.length === 0 };
+    }
+    if (baseline === "B9") {
+      const schnee = options.schnee?.(item.query, scopeKey, k);
+      const ids = schnee?.ids ?? [];
+      return { ids, noAnswer: schnee?.noAnswer ?? ids.length === 0 };
+    }
+    const ids = rankBaseline(baseline as BaselineId, item.query, documents, { k });
+    return { ids, noAnswer: ids.length === 0 };
+  };
+
+  const execute = async (baseline: string): Promise<AggregateMetrics> => {
+    const runs: CaseRun[] = [];
+    for (const item of options.cases) {
+      const { ids, noAnswer } = await rankFor(baseline, item);
+      runs.push({
         caseId: item.id,
         category: item.category,
         query: item.query,
@@ -227,7 +281,7 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
           applicableSkills: item.expected.applicableSkills,
           unauthorizedDocIds: item.expected.unauthorizedDocIds,
         },
-        retrieved: ranked.map((docId) => {
+        retrieved: ids.map((docId) => {
           const document = byId.get(docId);
           return {
             docId,
@@ -236,19 +290,30 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
             duplicateOf: document?.duplicateOf ?? null,
           };
         }),
-        // B9 reports the pipeline's own decision; baselines can only infer it.
-        noAnswer:
-          baseline === "B9" ? (schnee?.noAnswer ?? ranked.length === 0) : ranked.length === 0,
+        noAnswer,
         appliedSkills: [],
-      };
-    });
+      });
+    }
+    return aggregateMetrics(
+      runs.map((run) => evaluateCase(run, k)),
+      k,
+    );
+  };
+
+  const results: BaselineSuiteResult[] = [];
+  for (const baseline of [...(options.baselines ?? BASELINES), ...custom.keys()]) {
+    if (baseline === "B9" && !options.schnee) continue;
+    if (options.warmup !== false) {
+      // Warm only the ranking path; the warmup never contributes metrics.
+      for (const item of options.cases) await rankFor(baseline, item);
+    }
     results.push({
       baseline,
-      description: BASELINE_DESCRIPTIONS[baseline],
-      aggregate: aggregateMetrics(
-        runs.map((run) => evaluateCase(run, k)),
-        k,
-      ),
+      description:
+        custom.get(baseline)?.description ??
+        BASELINE_DESCRIPTIONS[baseline as BaselineId] ??
+        baseline,
+      aggregate: await execute(baseline),
     });
   }
   return results;
