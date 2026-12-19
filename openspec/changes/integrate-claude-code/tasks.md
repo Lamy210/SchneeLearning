@@ -6,9 +6,9 @@
 
 ## 2. Hookマッピング
 
-- [ ] 2.1 SessionStart/UserPromptSubmit/PostToolUse/PostToolUseFailure/Stop/PreCompact/PostCompact/SessionEnd/SubagentStop のマッピングを実装する。
+- [x] 2.1 SessionStart/UserPromptSubmit/PostToolUse/PostToolUseFailure/Stop/PreCompact/PostCompact/SessionEnd/SubagentStop のマッピングを実装する。
 - [ ] 2.2 フィクスチャ入力からのイベント生成ゴールデンテストを追加する。
-- [ ] 2.3 未知イベントの無視と警告を実装する。
+- [x] 2.3 未知イベントの無視と警告を実装する。
 
 ## 3. Plugin構成
 
@@ -21,11 +21,11 @@
 
 - [ ] 4.1 Activeのみを `.claude/skills` へマニフェスト付きでエクスポートする。
 - [ ] 4.2 MCPサーバー設定の登録手順を実装・文書化する。
-- [ ] 4.3 承認系MCPツールを無認可で公開しない。
+- [x] 4.3 承認系MCPツールを無認可で公開しない。
 
 ## 5. セキュリティと検証
 
 - [ ] 5.1 認証情報アクセスの静的検査。
 - [ ] 5.2 機密情報がフック出力・ログに現れないテスト。
 - [ ] 5.3 イベント再生によるE2Eテスト。
-- [ ] 5.4 `openspec validate integrate-claude-code --strict`。
+- [x] 5.4 `openspec validate integrate-claude-code --strict`。
