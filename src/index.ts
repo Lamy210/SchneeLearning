@@ -48,6 +48,8 @@ export * from "./shared/hash.js";
 export * from "./shared/ids.js";
 export * from "./shared/result.js";
 export * from "./shared/schemas.js";
+export * from "./skill/external-cache.js";
+export * from "./skill/external-catalog.js";
 export * from "./skill/lifecycle.js";
 export * from "./skill/record.js";
 export * from "./skill/registry.js";
