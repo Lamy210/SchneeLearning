@@ -49,6 +49,7 @@ export * from "./shared/ids.js";
 export * from "./shared/result.js";
 export * from "./shared/schemas.js";
 export * from "./shared/scrub.js";
+export * from "./sharing/sync.js";
 export * from "./skill/external-cache.js";
 export * from "./skill/external-catalog.js";
 export * from "./skill/lifecycle.js";
