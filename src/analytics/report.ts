@@ -22,9 +22,17 @@ function percent(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-/** Approved over decided candidates; 0 when nothing has been decided yet. */
+/** The schema requires UTC ISO timestamps; aggregation accepts any parseable one. */
+function toIso(value: string, label: string): string {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) throw new Error(`invalid ${label}: ${value}`);
+  return new Date(ms).toISOString();
+}
+
+/** Approved (merged counts as approved) over decided candidates. */
 function approvalRate(metrics: AnalyticsMetrics): number {
-  const approved = metrics.candidates.byStatus.approved ?? 0;
+  const approved =
+    (metrics.candidates.byStatus.approved ?? 0) + (metrics.candidates.byStatus.merged ?? 0);
   const rejected = metrics.candidates.byStatus.rejected ?? 0;
   return approved + rejected === 0 ? 0 : approved / (approved + rejected);
 }
@@ -35,13 +43,14 @@ function qualityAnalysis(metrics: AnalyticsMetrics): string[] {
   const totalSuccesses = metrics.skills.reduce((sum, skill) => sum + skill.successes, 0);
   const overall = totalUses === 0 ? 0 : totalSuccesses / totalUses;
   const weak = metrics.skills.filter((skill) => skill.uses > 0 && skill.successRate < 0.5);
-  const mislearnedRatio =
-    metrics.candidates.total === 0 ? 0 : metrics.mislearned / metrics.candidates.total;
+  // Mislearned samples are their own population, so this is a ratio against
+  // candidates, not a subset rate; it is labelled as such.
+  const mislearnedRatio = metrics.mislearned / Math.max(1, metrics.candidates.total);
   return [
     `- 検索ヒット率: ${percent(metrics.search.hitRate)}（${metrics.search.hitRuns}/${metrics.search.runs}）`,
     `- Skill 成功率（全体）: ${percent(overall)}（${totalSuccesses}/${totalUses}）`,
     `- 成功率 50% 未満の Skill: ${weak.length === 0 ? "なし" : weak.map((skill) => skill.skillId).join(", ")}`,
-    `- 誤学習比率: ${percent(mislearnedRatio)}（${metrics.mislearned}/${metrics.candidates.total}）`,
+    `- 誤学習比率（誤学習/候補）: ${percent(mislearnedRatio)}（${metrics.mislearned}/${metrics.candidates.total}）`,
   ];
 }
 
@@ -51,12 +60,16 @@ function qualityAnalysis(metrics: AnalyticsMetrics): string[] {
  * JSON document is validated against the published schema before it leaves.
  */
 export function buildAnalyticsReport(input: AnalyticsReportInput): AnalyticsReport {
-  const { metrics } = input;
-  const generatedAt = input.generatedAt ?? new Date().toISOString();
+  const generatedAt = toIso(input.generatedAt ?? new Date().toISOString(), "generatedAt");
+  const period = {
+    from: toIso(input.metrics.period.from, "period.from"),
+    to: toIso(input.metrics.period.to, "period.to"),
+  };
+  const metrics: AnalyticsMetrics = { ...input.metrics, period };
   const payload: AnalyticsReportPayload = {
     schemaVersion: 1,
     generatedAt,
-    period: metrics.period,
+    period,
     scopeKey: metrics.scopeKey,
     ...(input.environment !== undefined ? { environment: input.environment } : {}),
     metrics,
@@ -67,7 +80,7 @@ export function buildAnalyticsReport(input: AnalyticsReportInput): AnalyticsRepo
   const markdown = [
     "# SchneeLearning 分析レポート",
     "",
-    `- 期間: ${metrics.period.from} 〜 ${metrics.period.to}`,
+    `- 期間: ${period.from} 〜 ${period.to}`,
     `- スコープ: ${metrics.scopeKey}`,
     `- 生成日時: ${generatedAt}`,
     "",

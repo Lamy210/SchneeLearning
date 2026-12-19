@@ -61,6 +61,17 @@ export async function startAnalyticsServer(
   const csrfToken = options.csrfToken ?? randomBytes(24).toString("hex");
   const app = new Hono();
 
+  // Registered first so it also wraps refusals (401/403/405): every response,
+  // including errors, is uncacheable and non-sniffable. No CORS headers ever.
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+    c.header("x-content-type-options", "nosniff");
+    if (c.req.method === "HEAD") {
+      c.res = new Response(null, { status: c.res.status, headers: c.res.headers });
+    }
+  });
+
   app.use("*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       return c.text(
@@ -91,17 +102,13 @@ export async function startAnalyticsServer(
         return c.text("cross-origin requests are not allowed", 403);
       }
     }
-    await next();
-  });
-
-  // No CORS headers ever; responses are aggregate content only.
-  app.use("*", async (c, next) => {
-    await next();
-    c.header("cache-control", "no-store");
-    c.header("x-content-type-options", "nosniff");
-    if (c.req.method === "HEAD") {
-      c.res = new Response(null, { status: c.res.status, headers: c.res.headers });
+    // Only the exact, unnormalized paths are served: no query strings, double
+    // slashes or dot segments.
+    const raw = new URL(c.req.raw.url);
+    if (raw.search !== "" || raw.pathname !== c.req.path) {
+      return c.text("not found", 404);
     }
+    await next();
   });
 
   const page = (c: Context) => {
