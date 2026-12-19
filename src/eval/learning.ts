@@ -131,6 +131,14 @@ export interface LearningTaskRun {
   skillsUpdated?: number;
   /** Updated skills whose success rate improved post-update. */
   skillsImprovedAfterUpdate?: number;
+  /** Knowledge items transferred to another repository. */
+  crossRepoTransferred?: number;
+  /** Transferred knowledge items that succeeded in the target repository. */
+  crossRepoSucceeded?: number;
+  /** Knowledge items shared across clients (e.g. Claude Code → OpenCode). */
+  crossClientShared?: number;
+  /** Cross-client shared knowledge items that succeeded. */
+  crossClientSucceeded?: number;
 }
 
 /** Wilson score interval for a proportion (used for mislearning rates). */
@@ -166,6 +174,10 @@ export interface LearningAggregate {
   errorRecurrenceRate: number | null;
   /** Rate of updated skills whose success rate improved. */
   skillUpdateImprovementRate: number | null;
+  /** Rate of transferred knowledge that succeeded in another repository. */
+  crossRepoTransferAccuracy: number | null;
+  /** Success rate difference for cross-client shared knowledge (shared vs not shared). */
+  crossClientSharingEffect: number | null;
   passesMislearningThreshold: boolean;
 }
 
@@ -225,6 +237,24 @@ export function aggregateLearning(
     0,
   );
 
+  // 2.5 Cross-repo transfer and cross-client sharing
+  const crossRepoTransferred = selected.reduce(
+    (sum, run) => sum + (run.crossRepoTransferred ?? 0),
+    0,
+  );
+  const crossRepoSucceeded = selected.reduce(
+    (sum, run) => sum + (run.crossRepoSucceeded ?? 0),
+    0,
+  );
+  const crossClientShared = selected.reduce(
+    (sum, run) => sum + (run.crossClientShared ?? 0),
+    0,
+  );
+  const crossClientSucceeded = selected.reduce(
+    (sum, run) => sum + (run.crossClientSucceeded ?? 0),
+    0,
+  );
+
   const mislearningRate = ratio(mislearned, applied.length) ?? 0;
   const threshold = options.mislearningThreshold ?? 0.05;
 
@@ -248,6 +278,8 @@ export function aggregateLearning(
     pointerRecurrenceRate: ratio(pointerRecurrences, pointerTotal),
     errorRecurrenceRate: ratio(errorRecurrences, errorFingerprintsTotal),
     skillUpdateImprovementRate: ratio(skillsImproved, skillsUpdated),
+    crossRepoTransferAccuracy: ratio(crossRepoSucceeded, crossRepoTransferred),
+    crossClientSharingEffect: ratio(crossClientSucceeded, crossClientShared),
     passesMislearningThreshold: mislearningRate < threshold,
   };
 }

@@ -75,6 +75,8 @@ describe("learning aggregates", () => {
     expect(aggregate.pointerRecurrenceRate).toBeNull();
     expect(aggregate.errorRecurrenceRate).toBeNull();
     expect(aggregate.skillUpdateImprovementRate).toBeNull();
+    expect(aggregate.crossRepoTransferAccuracy).toBeNull();
+    expect(aggregate.crossClientSharingEffect).toBeNull();
     expect(aggregate.costPerSuccessUsd).not.toBeNull();
     expect(aggregateLearning([], "C").successRate).toBe(0);
   });
