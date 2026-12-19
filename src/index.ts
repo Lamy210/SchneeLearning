@@ -13,6 +13,7 @@ export * from "./connect/paperclip/adapter.js";
 export * from "./connect/shared/common-event.js";
 export * from "./connect/shared/hook.js";
 export * from "./eval/adaptive-comparison.js";
+export * from "./eval/baselines.js";
 export * from "./eval/dataset.js";
 export * from "./eval/dense-comparison.js";
 export * from "./eval/learning.js";
