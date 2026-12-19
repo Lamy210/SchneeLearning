@@ -84,6 +84,29 @@ CREATE TABLE doc_vectors (
 CREATE INDEX doc_vectors_model ON doc_vectors (model_id);
 `,
   },
+  {
+    id: "0004_shared_records",
+    sql: `
+CREATE TABLE shared_records (
+  id TEXT PRIMARY KEY,
+  record TEXT NOT NULL,
+  attribution TEXT NOT NULL,
+  synced_at TEXT NOT NULL
+);
+CREATE TABLE shared_held (
+  identity TEXT PRIMARY KEY,
+  record TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  held_at TEXT NOT NULL
+);
+CREATE TABLE shared_outbox (
+  identity TEXT PRIMARY KEY,
+  record TEXT NOT NULL,
+  attribution TEXT NOT NULL,
+  queued_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {
