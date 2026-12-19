@@ -25,6 +25,8 @@ export interface CaseRun {
   appliedSkills?: string[];
   latencyMs?: number;
   contextTokens?: number;
+  /** The context budget cut the result list. */
+  truncated?: boolean;
 }
 
 export interface CaseMetrics {
@@ -48,6 +50,8 @@ export interface CaseMetrics {
   retrievedCount: number;
   latencyMs?: number;
   contextTokens?: number;
+  /** The context budget cut the result list. */
+  truncated?: boolean;
 }
 
 function idsInTop(list: readonly RetrievedDoc[], k: number): RetrievedDoc[] {
@@ -113,6 +117,7 @@ export function evaluateCase(run: CaseRun, k = 10): CaseMetrics {
     retrievedCount: top.length,
     ...(run.latencyMs !== undefined ? { latencyMs: run.latencyMs } : {}),
     ...(run.contextTokens !== undefined ? { contextTokens: run.contextTokens } : {}),
+    ...(run.truncated !== undefined ? { truncated: run.truncated } : {}),
   };
 }
 

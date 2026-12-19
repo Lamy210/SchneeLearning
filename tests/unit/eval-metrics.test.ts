@@ -210,6 +210,44 @@ describe("no-answer confusion matrix", () => {
 });
 
 describe("evaluation report", () => {
+  it("records resource measurements in JSON and Markdown", () => {
+    const metrics = evaluateCase(run(), 10);
+    const { report, json, markdown } = buildEvaluationReport({
+      suite: "p0-mini",
+      environment: {
+        os: "darwin",
+        arch: "arm64",
+        cpu: "cpu",
+        ramGb: 16,
+        storage: "ssd",
+        node: "v24",
+        sqlite: "3",
+      },
+      datasetHash: "d".repeat(64),
+      configHash: "c".repeat(64),
+      aggregate: aggregateMetrics([metrics], 10),
+      cases: [metrics],
+      runs: [run()],
+      resources: {
+        wallMs: 12,
+        cpuMs: 3.5,
+        rssBytes: 2048,
+        peakRssBytes: 4096,
+        heapUsedBytes: 1024,
+        indexedMs: 2,
+        indexUpdate: { iterations: 100, addMs: 0.1, changeMs: 0.2, revokeMs: 0.05 },
+        indexBytes: 4096,
+        contextTokens: { total: 7, p50: 3, p95: 7, truncatedCases: 0 },
+      },
+    });
+    expect(report.resources).toEqual(expect.objectContaining({ indexedMs: 2, indexBytes: 4096 }));
+    expect(JSON.parse(json).resources.contextTokens.total).toBe(7);
+    expect(markdown).toContain("## リソース");
+    expect(markdown).toContain("索引構築（一括）: 2ms");
+    expect(markdown).toContain("索引更新（1件平均、100回）");
+    expect(markdown).toContain("ピークRSS");
+  });
+
   it("serializes failures with expected and actual results", () => {
     const failing = run({
       retrieved: [{ docId: "d9", authorized: true, validity: "active" }],

@@ -41,6 +41,13 @@ export interface SearchDocumentInput {
   expiresAt?: string;
 }
 
+export const DEFAULT_CONTEXT_BUDGET = 2000;
+
+/** Token charge of one hit: snippet length plus fixed overhead. */
+export function contextCostOf(snippet: string): number {
+  return Math.ceil(snippet.length / 4) + 8;
+}
+
 export interface SearchHit {
   documentId: string;
   rank: number;
@@ -388,7 +395,7 @@ export class SearchEngine {
 
     const hasEvidence = exactRank.size > 0 || arms.some((list) => list.ids.length > 0);
     const checkedAt = new Date().toISOString();
-    const budget = options.budgetTokens ?? 2000;
+    const budget = options.budgetTokens ?? DEFAULT_CONTEXT_BUDGET;
     let used = 0;
     let truncated = false;
     const hits: SearchHit[] = [];
@@ -401,7 +408,7 @@ export class SearchEngine {
         | undefined;
       if (!meta) continue; // revoked or out of scope since the arms ran
       const snippet = meta.title;
-      const cost = Math.ceil(snippet.length / 4) + 8;
+      const cost = contextCostOf(snippet);
       if (used + cost > budget) {
         truncated = true;
         break;

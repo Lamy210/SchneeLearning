@@ -4,9 +4,17 @@ import { join } from "node:path";
 import type { AggregateMetrics } from "../../eval/metrics.js";
 import { P0_MINI_CASES, P0_MINI_CORPUS } from "../../eval/p0-mini.js";
 import { buildEvaluationReport, datasetHashOf } from "../../eval/report.js";
+import {
+  contextTokenSummary,
+  indexBytes,
+  measureIndexUpdates,
+  measureResources,
+  type ResourceProbes,
+} from "../../eval/resources.js";
 import { runRecallBench } from "../../eval/runner.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
 import { SearchEngine } from "../../retrieval/engine.js";
+import { scopeKeyOf } from "../../shared/config.js";
 import { contentHash } from "../../shared/hash.js";
 
 export interface EvalOptions {
@@ -15,6 +23,8 @@ export interface EvalOptions {
   /** When set, JSON and Markdown reports are written here. */
   outDir?: string;
   now?: string;
+  /** Injectable resource probes for deterministic reports. */
+  probes?: ResourceProbes;
 }
 
 export interface EvalResult {
@@ -32,12 +42,17 @@ export function runEval(options: EvalOptions): EvalResult {
     migrate(db);
     const engine = new SearchEngine(db);
     const k = options.k ?? 10;
-    const result = runRecallBench({
-      engine,
-      cases: P0_MINI_CASES,
-      corpus: P0_MINI_CORPUS,
-      k,
-    });
+    const measured = measureResources(
+      () =>
+        runRecallBench({
+          engine,
+          cases: P0_MINI_CASES,
+          corpus: P0_MINI_CORPUS,
+          k,
+        }),
+      options.probes ?? {},
+    );
+    const result = measured.value;
     const sqliteRow = db.prepare("SELECT sqlite_version() AS v").get() as { v: string };
     const { json, markdown } = buildEvaluationReport({
       suite: "p0-mini",
@@ -56,6 +71,23 @@ export function runEval(options: EvalOptions): EvalResult {
       aggregate: result.aggregate,
       cases: result.metrics,
       runs: result.runs,
+      resources: {
+        ...measured.resources,
+        indexedMs: result.indexedMs,
+        indexUpdate: measureIndexUpdates({
+          engine,
+          document: {
+            id: "eval_update_probe",
+            kind: "lesson",
+            scopeKey: scopeKeyOf((P0_MINI_CASES[0] as (typeof P0_MINI_CASES)[number]).scope),
+            title: "index update probe",
+            text: "index update probe",
+          },
+          ...(options.probes?.now ? { now: options.probes.now } : {}),
+        }),
+        indexBytes: indexBytes(db),
+        contextTokens: contextTokenSummary(result.metrics),
+      },
       ...(options.now ? { generatedAt: options.now } : {}),
     });
 

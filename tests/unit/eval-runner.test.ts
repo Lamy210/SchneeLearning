@@ -104,6 +104,20 @@ describe("P0-mini RecallBench", () => {
     expect(second.runs.map((run) => run.retrieved)).toEqual(first.runs.map((run) => run.retrieved));
   });
 
+  it("records indexing time and context tokens", () => {
+    const { db, result } = bench();
+    try {
+      expect(result.indexedMs).toBeGreaterThanOrEqual(0);
+      for (const run of result.runs) {
+        expect(run.contextTokens).toBeGreaterThanOrEqual(0);
+      }
+      // The no-answer case delivers no context.
+      expect(result.runs.find((run) => run.caseId === "RB-NA-0001")?.contextTokens).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it("returns no answer for an absent topic", () => {
     const { db, result } = bench();
     try {
