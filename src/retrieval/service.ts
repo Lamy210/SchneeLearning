@@ -24,7 +24,7 @@ export class SearchService {
     try {
       const [vector] = await this.dense.model.embed([e5Input("query", raw)]);
       // An all-zero embedding has no direction and would rank every document.
-      if (vector && vector.some((value) => value !== 0)) queryVector = l2Normalize(vector);
+      if (vector?.some((value) => value !== 0)) queryVector = l2Normalize(vector);
     } catch {
       queryVector = undefined;
     }
