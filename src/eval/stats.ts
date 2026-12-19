@@ -1,6 +1,6 @@
 import { seededRandom } from "./random.js";
 
-/** Standard normal quantile, Acklam's rational approximation (|error| < 1e-9). */
+/** Standard normal quantile, Acklam's rational approximation (relative error < 1e-9). */
 export function normalQuantile(p: number): number {
   if (!(p > 0 && p < 1)) throw new Error(`normalQuantile requires 0 < p < 1, got ${p}`);
   const a = [
@@ -74,6 +74,8 @@ export interface BootstrapOptions {
 
 export interface PairedBootstrapResult {
   samples: number;
+  /** Too few pairs to estimate an effect: p is 1 and the effect size is 0. */
+  insufficientData: boolean;
   /** Observed mean of a - b. */
   meanDifference: number;
   ci: [number, number];
@@ -81,6 +83,12 @@ export interface PairedBootstrapResult {
   pValue: number;
   /** Cohen's dz = mean difference / sd of the differences. */
   effectSize: number;
+}
+
+function assertUnitInterval(value: number, label: string): void {
+  if (!Number.isFinite(value) || value <= 0 || value >= 1) {
+    throw new Error(`${label} must be in (0, 1), got ${value}`);
+  }
 }
 
 function mean(values: readonly number[]): number {
@@ -95,15 +103,42 @@ export function pairedBootstrap(
 ): PairedBootstrapResult {
   if (a.length !== b.length) throw new Error("paired samples must have equal length");
   const differences = a.map((value, index) => value - (b[index] as number));
+  if (differences.some((value) => !Number.isFinite(value))) {
+    throw new Error("paired samples must be finite numbers");
+  }
   const n = differences.length;
   const observed = mean(differences);
   if (n === 0) {
-    return { samples: 0, meanDifference: 0, ci: [0, 0], pValue: 1, effectSize: 0 };
+    return {
+      samples: 0,
+      insufficientData: true,
+      meanDifference: 0,
+      ci: [0, 0],
+      pValue: 1,
+      effectSize: 0,
+    };
   }
-  const sd =
-    n < 2
-      ? 0
-      : Math.sqrt(differences.reduce((sum, value) => sum + (value - observed) ** 2, 0) / (n - 1));
+  const iterations = options.iterations ?? 2000;
+  if (!Number.isInteger(iterations) || iterations < 1) {
+    throw new Error(`iterations must be a positive integer, got ${iterations}`);
+  }
+  const alpha = options.alpha ?? 0.05;
+  assertUnitInterval(alpha, "alpha");
+
+  if (n < 2) {
+    // One pair cannot support a resampling test or a standardized effect.
+    return {
+      samples: n,
+      insufficientData: true,
+      meanDifference: observed,
+      ci: [observed, observed],
+      pValue: 1,
+      effectSize: 0,
+    };
+  }
+  const sd = Math.sqrt(
+    differences.reduce((sum, value) => sum + (value - observed) ** 2, 0) / (n - 1),
+  );
   const effectSize =
     sd === 0
       ? observed === 0
@@ -111,8 +146,6 @@ export function pairedBootstrap(
         : Math.sign(observed) * Number.POSITIVE_INFINITY
       : observed / sd;
 
-  const iterations = options.iterations ?? 2000;
-  const alpha = options.alpha ?? 0.05;
   const random = seededRandom(options.seed ?? 42);
   const resampled: number[] = [];
   for (let iteration = 0; iteration < iterations; iteration += 1) {
@@ -130,6 +163,7 @@ export function pairedBootstrap(
   const pValue = Math.min(1, (2 * (Math.min(le, ge) + 1)) / (iterations + 1));
   return {
     samples: n,
+    insufficientData: false,
     meanDifference: observed,
     ci: [at(alpha / 2), at(1 - alpha / 2)],
     pValue,
@@ -145,6 +179,10 @@ export interface HolmResult {
 
 /** Holm-Bonferroni step-down correction (多重比較補正). */
 export function holmCorrection(pValues: readonly number[], alpha = 0.05): HolmResult {
+  for (const p of pValues) {
+    if (!Number.isFinite(p) || p < 0 || p > 1) throw new Error(`invalid p-value: ${p}`);
+  }
+  assertUnitInterval(alpha, "alpha");
   const m = pValues.length;
   const order = pValues
     .map((p, index) => ({ p, index }))
@@ -174,6 +212,11 @@ export function minimumDetectableEffect(options: {
 }): number {
   const alpha = options.alpha ?? 0.05;
   const power = options.power ?? 0.8;
+  assertUnitInterval(alpha, "alpha");
+  assertUnitInterval(power, "power");
+  if (!Number.isFinite(options.sd) || options.sd < 0) {
+    throw new Error(`sd must be a non-negative number, got ${options.sd}`);
+  }
   if (options.n <= 0) return Number.POSITIVE_INFINITY;
   return (
     ((normalQuantile(1 - alpha / 2) + normalQuantile(power)) * options.sd) / Math.sqrt(options.n)
@@ -187,8 +230,9 @@ export function achievedPower(options: {
   n: number;
   alpha?: number;
 }): number {
-  if (options.n <= 0 || options.sd <= 0) return 0;
   const alpha = options.alpha ?? 0.05;
+  assertUnitInterval(alpha, "alpha");
+  if (options.n <= 0 || options.sd <= 0) return 0;
   const critical = normalQuantile(1 - alpha / 2);
   const nonCentral = (Math.abs(options.effect) * Math.sqrt(options.n)) / options.sd;
   return Math.min(1, 1 - normalCdf(critical - nonCentral) + normalCdf(-critical - nonCentral));

@@ -65,6 +65,47 @@ describe("paired bootstrap", () => {
     expect(pairedBootstrap(a, b, { seed: 7 })).toEqual(pairedBootstrap(a, b, { seed: 7 }));
     expect(() => pairedBootstrap([1, 2], [1])).toThrow(/equal length/);
   });
+
+  it("pins an analytically known resample distribution", () => {
+    // Every difference is 1, so every resample is exactly 1: the CI is a
+    // point and the two-sided p-value is 2 / (iterations + 1) with no RNG
+    // dependence at all.
+    const result = pairedBootstrap([2, 2, 2, 2, 2], [1, 1, 1, 1, 1], { iterations: 999 });
+    expect(result.insufficientData).toBe(false);
+    expect(result.meanDifference).toBe(1);
+    expect(result.ci).toEqual([1, 1]);
+    expect(result.pValue).toBeCloseTo(2 / 1000, 10);
+    expect(result.effectSize).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("shrinks the CI as pairs are added", () => {
+    const noise = [0.5, -0.3, 0.8, -0.1, 0.2, -0.6, 0.4, 0.1];
+    const baseline = [0.3, 0.2, 0.1, 0.4, 0.2, 0.3, 0.1, 0.2];
+    const small = pairedBootstrap(noise.slice(0, 4), baseline.slice(0, 4), { seed: 1 });
+    const large = pairedBootstrap(noise, baseline, { seed: 1 });
+    const width = (ci: [number, number]) => ci[1] - ci[0];
+    expect(width(large.ci)).toBeLessThan(width(small.ci));
+  });
+
+  it("flags a single pair as insufficient instead of overstating evidence", () => {
+    const result = pairedBootstrap([5], [1]);
+    expect(result).toMatchObject({
+      samples: 1,
+      insufficientData: true,
+      meanDifference: 4,
+      pValue: 1,
+      effectSize: 0,
+      ci: [4, 4],
+    });
+    expect(pairedBootstrap([], []).insufficientData).toBe(true);
+  });
+
+  it("rejects invalid options and non-finite samples", () => {
+    expect(() => pairedBootstrap([1, 2], [1, 2], { iterations: 0 })).toThrow(/positive integer/);
+    expect(() => pairedBootstrap([1, 2], [1, 2], { iterations: -5 })).toThrow(/positive integer/);
+    expect(() => pairedBootstrap([1, 2], [1, 2], { alpha: 2 })).toThrow(/alpha/);
+    expect(() => pairedBootstrap([Number.NaN, 2], [1, 2])).toThrow(/finite/);
+  });
 });
 
 describe("holm correction", () => {
@@ -76,6 +117,15 @@ describe("holm correction", () => {
       expect.closeTo(0.06, 10),
     ]);
     expect(rejected).toEqual([true, false, false]);
+  });
+
+  it("handles ties deterministically and rejects invalid p-values", () => {
+    const tied = holmCorrection([0.02, 0.02], 0.05);
+    expect(tied.adjusted).toEqual([expect.closeTo(0.04, 10), expect.closeTo(0.04, 10)]);
+    expect(tied.rejected).toEqual([true, true]);
+    expect(() => holmCorrection([0.1, Number.NaN])).toThrow(/p-value/);
+    expect(() => holmCorrection([-0.1])).toThrow(/p-value/);
+    expect(() => holmCorrection([0.1], 0)).toThrow(/alpha/);
   });
 
   it("never rejects more than the step-down allows", () => {
@@ -93,6 +143,9 @@ describe("power analysis", () => {
     expect(large).toBeLessThan(small);
     expect(small).toBeGreaterThan(0);
     expect(minimumDetectableEffect({ sd: 0.5, n: 0 })).toBe(Number.POSITIVE_INFINITY);
+    expect(() => minimumDetectableEffect({ sd: -1, n: 10 })).toThrow(/sd/);
+    expect(() => minimumDetectableEffect({ sd: 1, n: 10, alpha: 0 })).toThrow(/alpha/);
+    expect(() => minimumDetectableEffect({ sd: 1, n: 10, power: 1 })).toThrow(/power/);
   });
 
   it("has roughly the target power at the MDE", () => {
