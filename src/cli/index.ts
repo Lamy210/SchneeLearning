@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { Command } from "commander";
+import {
+  applyClaudeCodeMcpRegistration,
+  CLAUDE_MCP_CONFIG_FILE,
+  previewClaudeCodeMcpRegistration,
+} from "../connect/claude-code/mcp.js";
 import { applyCodexMcpRegistration, previewCodexMcpRegistration } from "../connect/codex/mcp.js";
 import {
   applyOpencodeMcpRegistration,
@@ -529,6 +534,42 @@ opencodeMcpCommand.action(() => {
     }
     if (options.write) {
       const result = applyOpencodeMcpRegistration(resolve(options.cwd), {
+        command: options.command,
+        consent: true,
+      });
+      console.log(result.written ? "written" : `not written: ${result.reason}`);
+    } else if (registration.action !== "already-registered") {
+      console.log("");
+      console.log("preview only; re-run with --write to apply");
+    }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const claudeMcpCommand = connectCommand
+  .command("claude-mcp")
+  .description(`register the MCP server in ${CLAUDE_MCP_CONFIG_FILE}`)
+  .option("--write", "write the registration instead of only previewing it", false)
+  .option("--command <exe>", "executable Claude Code should start", "schnee")
+  .option("--cwd <path>", "working directory", process.cwd());
+claudeMcpCommand.action(() => {
+  const options = claudeMcpCommand.opts<{ write: boolean; command: string; cwd: string }>();
+  try {
+    const registration = previewClaudeCodeMcpRegistration(resolve(options.cwd), {
+      command: options.command,
+    });
+    console.log(`config: ${registration.path}`);
+    console.log(`action: ${registration.action}`);
+    if (registration.existingServers.length > 0) {
+      console.log(`existing servers (untouched): ${registration.existingServers.join(", ")}`);
+    }
+    if (registration.action !== "already-registered") {
+      console.log(`mcpServers.schnee: ${JSON.stringify(registration.entry)}`);
+    }
+    if (options.write) {
+      const result = applyClaudeCodeMcpRegistration(resolve(options.cwd), {
         command: options.command,
         consent: true,
       });

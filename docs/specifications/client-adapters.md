@@ -111,7 +111,7 @@ interface ModelProvider {
 - Hookハンドラ種別: `command`, `http`, `mcp_tool`, `prompt`, `agent`。
 - **Plugins**: marketplace経由の導入、`hooks/hooks.json`、`${CLAUDE_PLUGIN_ROOT}`、`${CLAUDE_PROJECT_DIR}`。
 - **Skills**: `SKILL.md` 形式（Agent Skills）。
-- **MCP**: MCPサーバー接続。
+- **MCP**: MCPサーバー接続。`schnee connect claude-mcp` がプロジェクトの `.mcp.json` の `mcpServers.schnee`（`command: "schnee"`, `args: ["mcp"]`）をプレビューし、`--write` で追記する。既存の `mcpServers.*` と他のキー、既存の `schnee` エントリは上書きせず、クライアント設定の変更はプレビューと明示的な同意を必須とする。
 - **設定**: `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`, 管理ポリシー。
 
 ### 4.2 マッピング
