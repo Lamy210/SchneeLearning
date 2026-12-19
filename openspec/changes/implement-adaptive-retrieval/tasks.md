@@ -8,11 +8,11 @@
 
 - [x] 2.1 重み・上限の範囲とクランプを実装する。
 - [x] 2.2 変更履歴（根拠、版、ロールバック先）を保存する。
-- [ ] 2.3 ロールバックコマンドを実装する。
+- [x] 2.3 ロールバックコマンドを実装する（`schnee adaptive rollback <version>`、履歴保持）。
 
 ## 3. 評価ゲート
 
-- [ ] 3.1 RecallBench dev で固定設定との比較を実行する。
+- [x] 3.1 RecallBench dev で固定設定との比較を実行する（`evaluation.md`、P0-mini 8ケースでは改善なし）。
 - [x] 3.2 劣化またはセキュリティ後退時に不採用にする。
 - [x] 3.3 採用時は結果を記録する。
 
@@ -23,5 +23,5 @@
 
 ## 5. 検証
 
-- [ ] 5.1 適応あり/なしの比較レポート。
+- [x] 5.1 適応あり/なしの比較レポート（`evaluation.md`、`schnee adaptive evaluate --out`）。
 - [x] 5.2 `openspec validate implement-adaptive-retrieval --strict`。

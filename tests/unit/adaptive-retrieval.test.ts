@@ -149,10 +149,15 @@ describe("adaptive settings history", () => {
     expect(proposed.status).toBe("candidate");
     expect(store.current().status).toBe("candidate");
 
-    expect(
-      store.activate({ activate: false, code: "no-improvement", reason: "no gain" }, "t2"),
-    ).toBeUndefined();
-    const active = store.activate({ activate: true, reason: "gain" }, "t3");
+    const gate = (hitRate: number) =>
+      evaluateAdaptiveActivation({
+        fixed: { hitRate: 0.5, permissionViolations: 0, revokedLeakage: 0 },
+        adaptive: { hitRate, permissionViolations: 0, revokedLeakage: 0 },
+      });
+    expect(store.activate(gate(0.4), "t2")).toBeUndefined();
+    // A decision without gate evidence is rejected at runtime too.
+    expect(store.activate({ activate: true, reason: "trust me" } as never, "t2")).toBeUndefined();
+    const active = store.activate(gate(0.8), "t3");
     expect(active?.status).toBe("active");
     expect(active?.version).toBe(2);
 
