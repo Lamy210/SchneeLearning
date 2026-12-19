@@ -16,9 +16,9 @@
 ## 3. ランナー
 
 - [x] 3.1 B0（検索なし）、B1（キーワード）、B2（BM25）、B3（trigram）、B4（Feature Hashing）、B9（Schnee完全）を実装する（`src/eval/baselines.ts`）。
-- [ ] 3.2 B5（repo-lessons方式）を独立環境で実行する手順を文書化する（製品には内包しない）。
-- [ ] 3.3 B6〜B8（Embedding系）はP1で追加できるインターフェースにする。
-- [ ] 3.4 同一コーパス・K・ウォームアップで実行する。
+- [x] 3.2 B5（repo-lessons方式）を独立環境で実行する手順を文書化する（製品には内包しない。`docs/evaluation/recallbench.md` §5.1）。
+- [x] 3.3 B6〜B8（Embedding系）はP1で追加できるインターフェースにする（`BaselineSpec` / `extraBaselines`）。
+- [x] 3.4 同一コーパス・K・ウォームアップで実行する（既定でウォームアップ1回）。
 
 ## 4. 再現性と報告
 

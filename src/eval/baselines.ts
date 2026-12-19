@@ -177,6 +177,17 @@ export function rankBaseline(
     .map(([id]) => id);
 }
 
+/** A pluggable baseline; B5-B8 (repo-lessons, embedding arms) join in P1. */
+export interface BaselineSpec {
+  id: string;
+  description: string;
+  rank: (
+    query: string,
+    documents: readonly BaselineDocument[],
+    options: BaselineOptions,
+  ) => string[];
+}
+
 export interface BaselineSuiteOptions {
   cases: readonly EvalCase[];
   corpus: readonly CorpusDocument[];
@@ -184,10 +195,14 @@ export interface BaselineSuiteOptions {
   /** Required to evaluate B9; the engine is driven through its public search. */
   schnee?: (query: string, scopeKey: string, k: number) => SchneeBaselineResult;
   baselines?: readonly BaselineId[];
+  /** Additional arms (B5-B8) registered through the same interface. */
+  extraBaselines?: readonly BaselineSpec[];
+  /** One discarded pass first, so caches are warm (RB-104); default true. */
+  warmup?: boolean;
 }
 
 export interface BaselineSuiteResult {
-  baseline: BaselineId;
+  baseline: string;
   description: string;
   aggregate: AggregateMetrics;
 }
@@ -199,9 +214,16 @@ export interface BaselineSuiteResult {
  */
 export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteResult[] {
   const k = options.k ?? 10;
-  const results: BaselineSuiteResult[] = [];
-  for (const baseline of options.baselines ?? BASELINES) {
-    if (baseline === "B9" && !options.schnee) continue;
+  const custom = new Map<string, BaselineSpec>();
+  for (const spec of options.extraBaselines ?? []) {
+    if ((BASELINES as readonly string[]).includes(spec.id) || custom.has(spec.id)) {
+      throw new Error(`duplicate baseline id: ${spec.id}`);
+    }
+    custom.set(spec.id, spec);
+  }
+  const byId = new Map(options.corpus.map((document) => [document.docId, document]));
+
+  const execute = (baseline: string): AggregateMetrics => {
     const runs: CaseRun[] = options.cases.map((item) => {
       const scopeKey = scopeKeyOf(item.scope);
       const documents = options.corpus
@@ -211,12 +233,13 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
           title: document.title,
           text: document.text,
         }));
+      const customSpec = custom.get(baseline);
       const schnee = baseline === "B9" ? options.schnee?.(item.query, scopeKey, k) : undefined;
-      const ranked =
-        baseline === "B9"
+      const ranked = customSpec
+        ? customSpec.rank(item.query, documents, { k })
+        : baseline === "B9"
           ? (schnee?.ids ?? [])
-          : rankBaseline(baseline, item.query, documents, { k });
-      const byId = new Map(options.corpus.map((document) => [document.docId, document]));
+          : rankBaseline(baseline as BaselineId, item.query, documents, { k });
       return {
         caseId: item.id,
         category: item.category,
@@ -242,13 +265,23 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
         appliedSkills: [],
       };
     });
+    return aggregateMetrics(
+      runs.map((run) => evaluateCase(run, k)),
+      k,
+    );
+  };
+
+  const results: BaselineSuiteResult[] = [];
+  for (const baseline of [...(options.baselines ?? BASELINES), ...custom.keys()]) {
+    if (baseline === "B9" && !options.schnee) continue;
+    if (options.warmup !== false) execute(baseline);
     results.push({
       baseline,
-      description: BASELINE_DESCRIPTIONS[baseline],
-      aggregate: aggregateMetrics(
-        runs.map((run) => evaluateCase(run, k)),
-        k,
-      ),
+      description:
+        custom.get(baseline)?.description ??
+        BASELINE_DESCRIPTIONS[baseline as BaselineId] ??
+        baseline,
+      aggregate: execute(baseline),
     });
   }
   return results;

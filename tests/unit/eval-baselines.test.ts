@@ -142,6 +142,60 @@ describe("baseline suite on P0-mini", () => {
     }
   });
 
+  it("accepts extra baselines (B5-B8) through the same interface", () => {
+    const seen: string[] = [];
+    const results = runBaselineSuite({
+      cases: P0_MINI_CASES,
+      corpus: P0_MINI_CORPUS,
+      baselines: [],
+      extraBaselines: [
+        {
+          id: "B7",
+          description: "hybrid RRF",
+          rank: (query) => {
+            seen.push(query);
+            return [];
+          },
+        },
+      ],
+      warmup: false,
+    });
+    expect(results.map((result) => result.baseline)).toEqual(["B7"]);
+    expect(results[0]?.description).toBe("hybrid RRF");
+    expect(seen).toHaveLength(P0_MINI_CASES.length);
+  });
+
+  it("warms up once per case before measuring", () => {
+    let calls = 0;
+    runBaselineSuite({
+      cases: P0_MINI_CASES.slice(0, 2),
+      corpus: P0_MINI_CORPUS,
+      baselines: [],
+      extraBaselines: [
+        {
+          id: "B5",
+          description: "repo-lessons",
+          rank: () => {
+            calls += 1;
+            return [];
+          },
+        },
+      ],
+    });
+    // Two cases, one discarded warmup pass and one measured pass each.
+    expect(calls).toBe(4);
+  });
+
+  it("rejects a custom baseline that shadows a built-in id", () => {
+    expect(() =>
+      runBaselineSuite({
+        cases: [],
+        corpus: [],
+        extraBaselines: [{ id: "B2", description: "x", rank: () => [] }],
+      }),
+    ).toThrow(/duplicate baseline id/);
+  });
+
   it("skips B9 when no full pipeline is provided", () => {
     const results = runBaselineSuite({
       cases: P0_MINI_CASES,
