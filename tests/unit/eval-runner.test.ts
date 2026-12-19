@@ -61,6 +61,48 @@ describe("P0-mini RecallBench", () => {
     }
   });
 
+  it("reports no-answer accuracy, false positives and false negatives", () => {
+    const { db, result } = bench();
+    try {
+      // One no-answer case, answered correctly: no false positive.
+      expect(result.aggregate.noAnswer.cases).toBe(1);
+      expect(result.aggregate.noAnswer.falsePositives).toBe(0);
+      expect(result.aggregate.noAnswer.falsePositiveRate).toBe(0);
+      // Every false negative is an answerable case the engine called empty.
+      const missed = result.runs.filter((run) => !run.expected.noAnswer && run.noAnswer);
+      expect(result.aggregate.noAnswer.falseNegatives).toBe(missed.length);
+      expect(result.aggregate.mean.noAnswerAccuracy).toBe(
+        (result.runs.length - missed.length) / result.runs.length,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("is deterministic for the same corpus, cases and clock", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    try {
+      const engine = new SearchEngine(db);
+      const options = {
+        engine,
+        cases: P0_MINI_CASES,
+        corpus: P0_MINI_CORPUS,
+        k: 10,
+        now: () => 0,
+      };
+      const first = runRecallBench(options);
+      const second = runRecallBench(options);
+      expect(second.metrics).toEqual(first.metrics);
+      expect(second.aggregate).toEqual(first.aggregate);
+      expect(second.runs.map((run) => run.retrieved)).toEqual(
+        first.runs.map((run) => run.retrieved),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it("returns no answer for an absent topic", () => {
     const { db, result } = bench();
     try {

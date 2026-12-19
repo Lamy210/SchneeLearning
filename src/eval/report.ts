@@ -101,7 +101,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
     failures,
   };
 
-  const { mean, ci95, rates, latency, pass } = input.aggregate;
+  const { mean, ci95, rates, noAnswer, latency, pass } = input.aggregate;
   const ci = (value: [number, number]): string =>
     `[${value[0].toFixed(3)}, ${value[1].toFixed(3)}]`;
   const suiteLabel = input.suite === "p0-mini" ? "p0-mini（最終800件とは数値比較しない）" : "full";
@@ -125,6 +125,8 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
     `| nDCG@K | ${mean.ndcgAtK.toFixed(4)} | ${ci(ci95.ndcgAtK)} |`,
     `| Hit Rate@K | ${mean.hitRateAtK.toFixed(4)} | ${ci(ci95.hitRateAtK)} |`,
     `| No-answer Accuracy | ${mean.noAnswerAccuracy.toFixed(4)} | - |`,
+    `| No-answer False Positive Rate | ${noAnswer.falsePositiveRate.toFixed(4)} (${noAnswer.falsePositives}/${noAnswer.cases}) | - |`,
+    `| No-answer False Negatives | ${noAnswer.falseNegatives} | - |`,
     `| Skill Routing Accuracy | ${mean.skillRoutingAccuracy.toFixed(4)} | - |`,
     "",
     "## 権限・有効性",

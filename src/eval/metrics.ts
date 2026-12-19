@@ -35,6 +35,8 @@ export interface CaseMetrics {
   mrr: number;
   ndcgAtK: number;
   hitRateAtK: number;
+  /** The case has no relevant document; the system should say so. */
+  expectedNoAnswer: boolean;
   noAnswerCorrect: boolean;
   skillRoutingCorrect: boolean;
   unauthorized: number;
@@ -98,6 +100,7 @@ export function evaluateCase(run: CaseRun, k = 10): CaseMetrics {
     mrr,
     ndcgAtK,
     hitRateAtK,
+    expectedNoAnswer: run.expected.noAnswer,
     noAnswerCorrect: run.noAnswer === run.expected.noAnswer,
     skillRoutingCorrect,
     unauthorized,
@@ -163,6 +166,13 @@ export interface AggregateMetrics {
     invalid: number;
     duplicate: number;
   };
+  /** No-answer behavior: false positives answered an unanswerable query. */
+  noAnswer: {
+    cases: number;
+    falsePositives: number;
+    falseNegatives: number;
+    falsePositiveRate: number;
+  };
   latency: { p50: number; p95: number; p99: number };
   pass: boolean;
   failures: string[];
@@ -190,6 +200,12 @@ export function aggregateMetrics(cases: readonly CaseMetrics[], k = 10): Aggrega
     invalid: rate(cases.reduce((sum, item) => sum + item.invalid, 0)),
     duplicate: rate(cases.reduce((sum, item) => sum + item.duplicate, 0)),
   };
+
+  const noAnswerCases = cases.filter((item) => item.expectedNoAnswer);
+  const falsePositives = noAnswerCases.filter((item) => !item.noAnswerCorrect).length;
+  const falseNegatives = cases.filter(
+    (item) => !item.expectedNoAnswer && !item.noAnswerCorrect,
+  ).length;
 
   const latencies = cases
     .flatMap((item) => (item.latencyMs !== undefined ? [item.latencyMs] : []))
@@ -220,6 +236,12 @@ export function aggregateMetrics(cases: readonly CaseMetrics[], k = 10): Aggrega
       hitRateAtK: bootstrapCi(hit),
     },
     rates,
+    noAnswer: {
+      cases: noAnswerCases.length,
+      falsePositives,
+      falseNegatives,
+      falsePositiveRate: noAnswerCases.length === 0 ? 0 : falsePositives / noAnswerCases.length,
+    },
     latency: {
       p50: percentile(latencies, 0.5),
       p95: percentile(latencies, 0.95),
