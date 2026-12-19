@@ -27,8 +27,11 @@ const gradingCriterionSchema = z
 const repoSchema = z
   .object({
     url: z.string().min(1),
-    /** Pinned starting commit: 40 hex (SHA-1) or 64 hex (SHA-256). */
-    initialSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    /** Pinned starting commit: 40 hex (SHA-1) or 64 hex (SHA-256), case-insensitive. */
+    initialSha: z
+      .string()
+      .regex(/^(?:[A-Fa-f0-9]{40}|[A-Fa-f0-9]{64})$/)
+      .transform((sha) => sha.toLowerCase()),
   })
   .strict();
 
@@ -57,10 +60,15 @@ export const learningTaskDefinitionSchema = z
     grading: z
       .object({
         automatic: z.array(gradingCriterionSchema).min(1),
-        human: z.array(gradingCriterionSchema).default([]),
+        /** Blind human grading is required for every task (LB-104). */
+        human: z.array(gradingCriterionSchema).min(1),
       })
       .strict(),
-    conditions: z.array(z.enum(TASK_CONDITION_IDS)).min(1),
+    /** Order-insensitive: the set of conditions the task runs under. */
+    conditions: z
+      .array(z.enum(TASK_CONDITION_IDS))
+      .min(1)
+      .transform((conditions) => [...conditions].sort()),
     limits: z
       .object({
         timeoutMs: z.number().int().positive(),
@@ -99,8 +107,8 @@ export function learningTaskHash(task: LearningTaskDefinition): string {
 }
 
 /**
- * Parses and validates a task definition. The test split is immutable: callers
- * that would edit it must go through an explicit version bump.
+ * Parses and validates a task definition. `split` is metadata: the dev/test
+ * separation (never tuning on test) is enforced by the harness (task 1.4).
  */
 export function parseLearningTaskDefinition(raw: unknown): LearningTaskDefinition {
   return learningTaskDefinitionSchema.parse(raw);
