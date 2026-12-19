@@ -17,6 +17,7 @@ export * from "./learning/candidates.js";
 export * from "./learning/cause.js";
 export * from "./learning/episode.js";
 export * from "./learning/extract.js";
+export * from "./learning/feedback.js";
 export * from "./learning/pipeline.js";
 export * from "./learning/risk.js";
 export * from "./mcp/local-backend.js";
