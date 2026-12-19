@@ -149,6 +149,66 @@ describe("retrieval metrics", () => {
   });
 });
 
+describe("no-answer confusion matrix", () => {
+  it("counts answered unanswerable queries as false positives", () => {
+    const noAnswerCase = (overrides: Partial<CaseRun> = {}): CaseRun =>
+      run({
+        caseId: "RB-NA-0001",
+        category: "no-answer",
+        expected: { relevant: [], noAnswer: true, applicableSkills: [], unauthorizedDocIds: [] },
+        retrieved: [],
+        noAnswer: true,
+        ...overrides,
+      });
+    const answered = noAnswerCase({
+      noAnswer: false,
+      retrieved: [{ docId: "d9", authorized: true, validity: "active" }],
+    });
+    // Returning hits while claiming "no answer" still answers the query.
+    const hitsDespiteNoAnswer = noAnswerCase({
+      retrieved: [{ docId: "d9", authorized: true, validity: "active" }],
+    });
+    const clean = noAnswerCase();
+    const answerable = run();
+
+    const aggregate = aggregateMetrics(
+      [answered, hitsDespiteNoAnswer, clean, answerable].map((item) => evaluateCase(item, 10)),
+      10,
+    );
+    expect(aggregate.noAnswer.cases).toBe(3);
+    expect(aggregate.noAnswer.answerable).toBe(1);
+    expect(aggregate.noAnswer.falsePositives).toBe(2);
+    expect(aggregate.noAnswer.falseNegatives).toBe(0);
+    expect(aggregate.noAnswer.sensitivity).toBe(1);
+    expect(aggregate.noAnswer.specificity).toBeCloseTo(1 / 3);
+    expect(aggregate.noAnswer.falsePositiveRate).toBeCloseTo(2 / 3);
+    expect(aggregate.noAnswer.balancedAccuracy).toBeCloseTo((1 + 1 / 3) / 2);
+  });
+
+  it("uses the single available class when one side is absent", () => {
+    const noAnswerOnly = aggregateMetrics(
+      [
+        evaluateCase(
+          run({
+            expected: {
+              relevant: [],
+              noAnswer: true,
+              applicableSkills: [],
+              unauthorizedDocIds: [],
+            },
+            retrieved: [],
+            noAnswer: true,
+          }),
+          10,
+        ),
+      ],
+      10,
+    );
+    expect(noAnswerOnly.noAnswer.answerable).toBe(0);
+    expect(noAnswerOnly.noAnswer.balancedAccuracy).toBe(1);
+  });
+});
+
 describe("evaluation report", () => {
   it("serializes failures with expected and actual results", () => {
     const failing = run({
