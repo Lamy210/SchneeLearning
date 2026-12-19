@@ -130,6 +130,12 @@ export async function startAnalyticsServer(
     }),
   );
   app.notFound((c) => c.text("not found", 404));
+  // Never leak internals, and keep error responses uncacheable like the rest.
+  app.onError((_error, c) => {
+    c.header("cache-control", "no-store");
+    c.header("x-content-type-options", "nosniff");
+    return c.text("internal error", 500);
+  });
 
   const server: Server = createAdaptorServer({ fetch: app.fetch }) as Server;
   await new Promise<void>((resolve, reject) => {
@@ -147,7 +153,7 @@ export async function startAnalyticsServer(
     port,
     token,
     csrfToken,
-    url: `http://${host}:${port}/`,
+    url: `http://${host.includes(":") ? `[${host}]` : host}:${port}/`,
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

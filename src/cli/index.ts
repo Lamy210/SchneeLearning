@@ -11,6 +11,7 @@ import {
   runAdaptiveRollback,
   runAdaptiveStatus,
 } from "./commands/adaptive.js";
+import { runAnalyticsDashboard, runAnalyticsReport } from "./commands/analytics.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
@@ -407,6 +408,92 @@ codexMcpCommand.action(() => {
       console.log("");
       console.log("preview only; re-run with --write to apply");
     }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const analyticsCommand = program
+  .command("analytics")
+  .description("aggregate local learning metrics (read-only)");
+
+const analyticsReportCommand = analyticsCommand
+  .command("report")
+  .description("print the analytics report as Markdown or JSON")
+  .option("--from <iso>", "inclusive period start (default: 30 days before --to)")
+  .option("--to <iso>", "exclusive period end (default: now)")
+  .option("--scope-key <key>", "scope to aggregate (default: from config)")
+  .option("--out <dir>", "write JSON and Markdown reports to this directory")
+  .option("--json", "print JSON instead of Markdown", false)
+  .option("--cwd <path>", "working directory", process.cwd());
+analyticsReportCommand.action(() => {
+  const options = analyticsReportCommand.opts<{
+    from?: string;
+    to?: string;
+    scopeKey?: string;
+    out?: string;
+    json: boolean;
+    cwd: string;
+  }>();
+  try {
+    const result = runAnalyticsReport({
+      cwd: resolve(options.cwd),
+      ...(options.from !== undefined ? { from: options.from } : {}),
+      ...(options.to !== undefined ? { to: options.to } : {}),
+      ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
+      ...(options.out !== undefined ? { outDir: resolve(options.cwd, options.out) } : {}),
+    });
+    console.log(options.json ? result.json : result.markdown);
+    if (result.reportPath) console.error(`written: ${result.reportPath}`);
+    if (result.markdownPath) console.error(`written: ${result.markdownPath}`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const dashboardCommand = program
+  .command("dashboard")
+  .description("serve the read-only analytics dashboard on loopback")
+  .option("--host <host>", "loopback host", "127.0.0.1")
+  .option("--port <n>", "port (0 picks a free one)", "0")
+  .option("--token <token>", "bearer token (generated when omitted)")
+  .option("--csrf-token <token>", "CSRF header value (generated when omitted)")
+  .option("--scope-key <key>", "scope to aggregate (default: from config)")
+  .option("--cwd <path>", "working directory", process.cwd());
+dashboardCommand.action(async () => {
+  const options = dashboardCommand.opts<{
+    host: string;
+    port: string;
+    token?: string;
+    csrfToken?: string;
+    scopeKey?: string;
+    cwd: string;
+  }>();
+  try {
+    if (!/^\d+$/.test(options.port)) throw new Error(`invalid port: ${options.port}`);
+    const port = Number(options.port);
+    if (port > 65535) throw new Error(`invalid port: ${options.port}`);
+    const server = await runAnalyticsDashboard({
+      cwd: resolve(options.cwd),
+      host: options.host,
+      port,
+      ...(options.token !== undefined ? { token: options.token } : {}),
+      ...(options.csrfToken !== undefined ? { csrfToken: options.csrfToken } : {}),
+      ...(options.scopeKey !== undefined ? { scopeKey: options.scopeKey } : {}),
+    });
+    console.log(`dashboard: ${server.url}`);
+    // Tokens go to stderr so piped stdout logs never capture them.
+    console.error(`token: ${server.token}`);
+    console.error(`csrf: ${server.csrfToken}`);
+    console.error("send both headers: authorization: Bearer <token>, x-schnee-csrf: <csrf>");
+    console.log("read-only; press Ctrl+C to stop");
+    await new Promise<void>((resolve) => {
+      process.once("SIGINT", () => resolve());
+      process.once("SIGTERM", () => resolve());
+    });
+    await server.close();
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
