@@ -25,6 +25,7 @@ export * from "./mcp/server.js";
 export * from "./memory/local/db.js";
 export * from "./memory/local/events.js";
 export * from "./memory/local/jobs.js";
+export * from "./memory/local/retention.js";
 export * from "./quality/diagnostic.js";
 export * from "./quality/rules.js";
 export * from "./retrieval/engine.js";
