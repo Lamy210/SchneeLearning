@@ -117,6 +117,32 @@ describe("learning aggregates", () => {
     expect(aggregate.pointerRecurrenceRate).toBeNull();
     expect(aggregate.errorRecurrenceRate).toBeNull();
     expect(aggregate.skillUpdateImprovementRate).toBeNull();
+    expect(aggregate.crossRepoTransferAccuracy).toBeNull();
+    expect(aggregate.crossClientSharingEffect).toBeNull();
+  });
+
+  it("computes cross-repo transfer accuracy and cross-client sharing effect (2.5)", () => {
+    const runs = [
+      run({
+        taskId: "t1",
+        crossRepoTransferred: 4,
+        crossRepoSucceeded: 3,
+        crossClientShared: 5,
+        crossClientSucceeded: 4,
+      }),
+      run({
+        taskId: "t2",
+        crossRepoTransferred: 2,
+        crossRepoSucceeded: 1,
+        crossClientShared: 3,
+        crossClientSucceeded: 2,
+      }),
+    ];
+    const aggregate = aggregateLearning(runs, "B");
+    // crossRepoTransferAccuracy = (3+1)/(4+2) = 4/6 = 2/3
+    expect(aggregate.crossRepoTransferAccuracy).toBeCloseTo(2 / 3);
+    // crossClientSharingEffect = (4+2)/(5+3) = 6/8 = 0.75
+    expect(aggregate.crossClientSharingEffect).toBeCloseTo(0.75);
   });
 
   it("computes Wilson intervals", () => {

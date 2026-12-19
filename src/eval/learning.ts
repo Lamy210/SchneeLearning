@@ -176,7 +176,7 @@ export interface LearningAggregate {
   skillUpdateImprovementRate: number | null;
   /** Rate of transferred knowledge that succeeded in another repository. */
   crossRepoTransferAccuracy: number | null;
-  /** Success rate difference for cross-client shared knowledge (shared vs not shared). */
+  /** Success rate of knowledge items shared across clients (e.g. Claude Code → OpenCode). */
   crossClientSharingEffect: number | null;
   passesMislearningThreshold: boolean;
 }
@@ -242,14 +242,8 @@ export function aggregateLearning(
     (sum, run) => sum + (run.crossRepoTransferred ?? 0),
     0,
   );
-  const crossRepoSucceeded = selected.reduce(
-    (sum, run) => sum + (run.crossRepoSucceeded ?? 0),
-    0,
-  );
-  const crossClientShared = selected.reduce(
-    (sum, run) => sum + (run.crossClientShared ?? 0),
-    0,
-  );
+  const crossRepoSucceeded = selected.reduce((sum, run) => sum + (run.crossRepoSucceeded ?? 0), 0);
+  const crossClientShared = selected.reduce((sum, run) => sum + (run.crossClientShared ?? 0), 0);
   const crossClientSucceeded = selected.reduce(
     (sum, run) => sum + (run.crossClientSucceeded ?? 0),
     0,
