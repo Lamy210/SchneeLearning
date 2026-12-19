@@ -106,5 +106,43 @@ describe("resource measurement", () => {
         { ...base, contextTokens: 30 },
       ]),
     ).toBe(42);
+
+    const summary = contextTokenSummary([
+      { ...base, contextTokens: 10 },
+      { ...base, contextTokens: 20 },
+      { ...base, contextTokens: 30, truncated: true },
+      base,
+    ]);
+    expect(summary).toEqual({ total: 60, p50: 20, p95: 30, truncatedCases: 1 });
+    expect(contextTokenSummary([])).toEqual({ total: 0, p50: 0, p95: 0, truncatedCases: 0 });
+  });
+
+  it("averages add, change and revoke of one document", () => {
+    const calls: string[] = [];
+    const engine = {
+      upsertDocument(input: { id: string; status?: string }) {
+        calls.push(`${input.id}:${input.status ?? "active"}`);
+      },
+    };
+    let clock = 0;
+    const timing = measureIndexUpdates({
+      engine,
+      document: { id: "d1", kind: "lesson", scopeKey: "s", title: "t", text: "x" },
+      iterations: 3,
+      now: () => {
+        clock += 2;
+        return clock;
+      },
+    });
+    expect(calls).toHaveLength(9);
+    expect(calls.filter((call) => call.endsWith("revoked"))).toHaveLength(3);
+    expect(timing).toEqual({ iterations: 3, addMs: 2, changeMs: 2, revokeMs: 2 });
+    expect(() =>
+      measureIndexUpdates({
+        engine,
+        document: { id: "d1", kind: "lesson", scopeKey: "s", title: "t", text: "x" },
+        iterations: 0,
+      }),
+    ).toThrow(/positive integer/);
   });
 });
