@@ -20,5 +20,5 @@
 ## 4. セキュリティと検証
 
 - [x] 4.1 認証情報アクセスの静的検査。
-- [ ] 4.2 フィクスチャによるE2Eテスト。
+- [x] 4.2 フィクスチャによるE2Eテスト（`tests/fixtures/codex/hooks.json`、イベント→候補→承認→検索→Skillエクスポート）。
 - [x] 4.3 `openspec validate integrate-codex --strict`。

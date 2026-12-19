@@ -1,0 +1,62 @@
+{
+  "client": "codex",
+  "version": "0.161.0",
+  "sessionId": "sess-fixture",
+  "hooks": [
+    {
+      "hook_event_name": "SessionStart",
+      "session_id": "sess-fixture",
+      "source": "startup"
+    },
+    {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "sess-fixture",
+      "prompt": "今後はフィクスチャを追加するたびに期待イベントも更新して"
+    },
+    {
+      "hook_event_name": "PostToolUse",
+      "session_id": "sess-fixture",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bun test"
+      }
+    },
+    {
+      "hook_event_name": "PostToolUseFailure",
+      "session_id": "sess-fixture",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bun run check"
+      },
+      "error": "exit 1"
+    },
+    {
+      "hook_event_name": "Stop",
+      "session_id": "sess-fixture"
+    },
+    {
+      "hook_event_name": "PreCompact",
+      "session_id": "sess-fixture"
+    },
+    {
+      "hook_event_name": "SessionEnd",
+      "session_id": "sess-fixture",
+      "reason": "exit"
+    }
+  ],
+  "expectedEvents": [
+    "session.started",
+    "prompt.submitted",
+    "tool.completed",
+    "tool.failed",
+    "agent.response",
+    "session.ended"
+  ],
+  "expectedCheckpointJobs": 1,
+  "unknownHooks": [
+    {
+      "hook_event_name": "SomethingNew",
+      "session_id": "sess-fixture"
+    }
+  ]
+}
