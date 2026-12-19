@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { Command } from "commander";
-import { runBenchRecall } from "./commands/bench-recall.js";
 import { runDoctor } from "./commands/doctor.js";
+import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
@@ -230,35 +230,21 @@ memoryCommitCommand.action(() => {
   }
 });
 
-const benchCommand = program.command("bench").description("RecallBench and LearningBench harness");
-
-const benchRecallCommand = benchCommand
-  .command("recall")
-  .description("run RecallBench (p0-mini in-repo dataset)")
-  .option("--suite <name>", "dataset suite", "p0-mini")
-  .option("-k, --k <n>", "top-K for metrics", "10")
-  .option("--out <dir>", "output directory", "results/recall")
-  .option("--cwd <path>", "working directory (reserved)", process.cwd());
-benchRecallCommand.action(() => {
-  const options = benchRecallCommand.opts<{ suite: string; k: string; out: string; cwd: string }>();
-  const suite = options.suite as "p0-mini" | "full";
-  const k = Number(options.k);
-  const outDir = resolve(options.cwd, options.out);
-  if (!Number.isFinite(k) || k < 1) {
-    console.error("invalid --k");
-    process.exitCode = 2;
-    return;
-  }
-  try {
-    const result = runBenchRecall({ suite, k, outDir });
-    console.log(`json: ${result.jsonPath}`);
-    console.log(`markdown: ${result.markdownPath}`);
-    console.log(`pass: ${result.pass}`);
-    if (!result.pass) process.exitCode = 1;
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
+const evalCommand = program
+  .command("eval")
+  .description("run the P0-mini RecallBench")
+  .option("--k <n>", "number of results to evaluate", "10")
+  .option("--out <dir>", "write JSON and Markdown reports to this directory")
+  .option("--cwd <path>", "working directory", process.cwd());
+evalCommand.action(() => {
+  const options = evalCommand.opts<{ k: string; out?: string; cwd: string }>();
+  const result = runEval({
+    cwd: resolve(options.cwd),
+    k: Number.parseInt(options.k, 10),
+    ...(options.out ? { outDir: resolve(options.out) } : {}),
+  });
+  console.log(result.markdown);
+  process.exitCode = result.ok ? 0 : 1;
 });
 
 const mcpCommand = program

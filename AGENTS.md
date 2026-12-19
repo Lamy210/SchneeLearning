@@ -62,7 +62,7 @@ node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs
 
 - `lefthook install` は **既存フックを確認してから** 手動実行（無断上書き禁止）。
 - ローカル状態は `.schnee/local/`（Git 追跡外）。Worktree ごとに分離する。
-- CLI（`bun run build` 後）: `node dist/cli/index.js` — `init`, `doctor`, `verify`, `sync`, `worker`, `hooks`, `mcp`, `memory commit`, `gov status`, `gov watermark advance`, `bench recall`（p0-mini）。
+- CLI（`bun run build` 後）: `node dist/cli/index.js` — `init`, `doctor`, `verify`, `sync`, `worker`, `hooks`, `mcp`, `memory commit`, `gov status`, `gov watermark advance`, `eval`（P0-mini RecallBench）。
 - バージョン: `mise.toml`（Node 24.11.1 / Bun 1.4.2）を正とし、無断で上げ下げしない。
 
 ## OpenSpec に基づく開発フロー

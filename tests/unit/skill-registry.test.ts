@@ -1,0 +1,238 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ApprovalBinding, SkillVersionRecord } from "../../src/skill/record.js";
+import {
+  exportActiveSkills,
+  SKILL_ENTRY_FILE,
+  SKILL_MANIFEST_FILE,
+  SkillRegistry,
+  selectExportableSkills,
+  verifySkillExport,
+} from "../../src/skill/registry.js";
+
+const SCOPE = "org-a__repo-a";
+const NOW = "2026-12-19T00:00:00.000Z";
+
+let dir: string | undefined;
+
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = undefined;
+});
+
+function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
+  return {
+    id: "sk_1",
+    lineageId: "lin_1",
+    name: "cache-fix",
+    version: 1,
+    status: "active",
+    statusVersion: 5,
+    approvalEpoch: 2,
+    contentHash: "c".repeat(64),
+    manifestDigest: "m".repeat(64),
+    classification: "D1",
+    risk: "R1",
+    capabilities: [],
+    scopeKey: SCOPE,
+    appliesWhen: ["cache miss"],
+    notAppliesWhen: [],
+    requires: [],
+    conflictsWith: [],
+    generatedByPrincipalId: "agent-1",
+    history: [],
+    ...overrides,
+  };
+}
+
+function approval(overrides: Partial<ApprovalBinding> = {}): ApprovalBinding {
+  return {
+    approvalId: "ap_1",
+    subjectId: "sk_1",
+    subjectVersion: 1,
+    contentHash: "c".repeat(64),
+    manifestDigest: "m".repeat(64),
+    approvalEpoch: 2,
+    risk: "R1",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    approverPrincipalId: "user-1",
+    approverRole: "approver",
+    ...overrides,
+  };
+}
+
+function registryWith(entries: { record: SkillVersionRecord; approval?: ApprovalBinding }[]) {
+  const registry = new SkillRegistry();
+  for (const entry of entries) registry.register(entry.record, entry.approval);
+  return registry;
+}
+
+describe("skill export selection", () => {
+  const allow = () => true;
+
+  it("exports only active, approved and authorized skills", () => {
+    const { exportable, skipped } = selectExportableSkills({
+      entries: [
+        { record: record(), approval: approval() },
+        {
+          record: record({ id: "sk_2", lineageId: "lin_2" }),
+          approval: approval({ subjectId: "sk_2" }),
+        },
+        {
+          record: record({ id: "sk_3", status: "pending_approval" }),
+          approval: approval({ subjectId: "sk_3" }),
+        },
+        { record: record({ id: "sk_4" }) },
+        {
+          record: record({ id: "sk_5", scopeKey: "org-b__repo-b" }),
+          approval: approval({ subjectId: "sk_5" }),
+        },
+      ],
+      scopeKey: SCOPE,
+      isAuthorized: allow,
+      now: NOW,
+    });
+    expect(exportable.map((entry) => entry.record.id)).toEqual(["sk_1", "sk_2"]);
+    expect(skipped.map((entry) => entry.id)).toEqual(
+      expect.arrayContaining(["sk_3", "sk_4", "sk_5"]),
+    );
+  });
+
+  it("rejects expired, mismatched and unauthorized approvals", () => {
+    const entries = [
+      { record: record(), approval: approval({ expiresAt: "2020-01-01T00:00:00.000Z" }) },
+      {
+        record: record({ id: "sk_2" }),
+        approval: approval({ subjectId: "sk_2", manifestDigest: "x".repeat(64) }),
+      },
+      {
+        record: record({ id: "sk_3" }),
+        approval: approval({ subjectId: "sk_3", approvalEpoch: 1 }),
+      },
+      { record: record({ id: "sk_4" }), approval: approval({ subjectId: "sk_4" }) },
+    ];
+    const { exportable, skipped } = selectExportableSkills({
+      entries,
+      scopeKey: SCOPE,
+      isAuthorized: (item) => item.id !== "sk_4",
+      now: NOW,
+    });
+    expect(exportable).toEqual([]);
+    expect(skipped.map((entry) => entry.reason)).toEqual(
+      expect.arrayContaining([
+        "approval expired",
+        "approval manifest",
+        "approval epoch",
+        "unauthorized",
+      ]),
+    );
+  });
+
+  it("keeps only the highest version per lineage", () => {
+    const { exportable, skipped } = selectExportableSkills({
+      entries: [
+        { record: record({ version: 1 }), approval: approval() },
+        {
+          record: record({ id: "sk_2", version: 2 }),
+          approval: approval({ subjectId: "sk_2", subjectVersion: 2 }),
+        },
+      ],
+      scopeKey: SCOPE,
+      isAuthorized: allow,
+      now: NOW,
+    });
+    expect(exportable.map((entry) => entry.record.id)).toEqual(["sk_2"]);
+    expect(skipped.some((entry) => entry.reason.includes("superseded"))).toBe(true);
+  });
+});
+
+describe("skill export", () => {
+  it("writes files plus a manifest and verifies cleanly", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+    expect(outcome.written).toEqual(["sk_1"]);
+    expect(readFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "utf8")).toContain("cache-fix");
+    expect(
+      JSON.parse(readFileSync(join(target, SKILL_MANIFEST_FILE), "utf8")).entries,
+    ).toHaveLength(1);
+    expect(verifySkillExport(target)).toEqual(expect.objectContaining({ ok: true }));
+  });
+
+  it("removes a previously exported skill that is no longer exportable", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+
+    registry.register(record({ status: "revoked" }), approval());
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+    expect(outcome.removed).toEqual(["sk_1"]);
+    expect(verifySkillExport(target)).toEqual(expect.objectContaining({ ok: true, entries: [] }));
+  });
+
+  it("never overwrites a foreign file", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    mkdirSync(join(target, "sk_1"), { recursive: true });
+    writeFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "user-owned\n");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+    expect(outcome.written).toEqual([]);
+    expect(outcome.skipped).toContainEqual({ id: "sk_1", reason: "foreign file" });
+    expect(readFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "utf8")).toBe("user-owned\n");
+  });
+
+  it("detects tampered and unmanifested skills in the load path", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+
+    writeFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "tampered\n");
+    mkdirSync(join(target, "sk_unapproved"));
+    writeFileSync(join(target, "sk_unapproved", SKILL_ENTRY_FILE), "rogue\n");
+
+    const verification = verifySkillExport(target);
+    expect(verification.ok).toBe(false);
+    expect(verification.violations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("file changed after export"),
+        expect.stringContaining("not in the manifest"),
+      ]),
+    );
+  });
+});

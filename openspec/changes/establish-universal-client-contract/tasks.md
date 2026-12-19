@@ -2,21 +2,21 @@
 
 - [ ] 1.1 `src/connect/contract/` に8インターフェースをTypeScript型とJSDoc不変条件付きで定義する。
 - [ ] 1.2 `CapabilitySet` と互換マトリクスの型を定義する。
-- [ ] 1.3 共有のアダプター適合テストスイート（モックアダプターに対して実行可能）を定義する。
+- [x] 1.3 共有のアダプター適合テストスイート（モックアダプターに対して実行可能）を定義する。
 
 ## 2. 正規化
 
-- [ ] 2.1 クライアントイベント→`LearningEvent` のマッピングレジストリを定義する。
+- [x] 2.1 クライアントイベント→`LearningEvent` のマッピングレジストリを定義する。
 - [ ] 2.2 未知フィールドを `extensions` に保存する。
-- [ ] 2.3 等価なClaude Code / OpenCodeイベントのゴールデンテストを追加する。
-- [ ] 2.4 モックアダプターと適合テストスイート（conformance kit）を提供する。
-- [ ] 2.5 新規アダプターが適合スイートを通過することをデモする。
+- [x] 2.3 等価なClaude Code / OpenCodeイベントのゴールデンテストを追加する。
+- [x] 2.4 モックアダプターと適合テストスイート（conformance kit）を提供する。
+- [x] 2.5 新規アダプターが適合スイートを通過することをデモする。
 
 ## 3. 安全性
 
 - [ ] 3.1 `src/connect/` で認証情報・トークン・認証ファイルへのアクセスを禁止する静的検査を追加する。
 - [ ] 3.2 ハンドラが登録して終了することを証明するフックタイムアウトのテストハーネスを追加する。
-- [ ] 3.3 DBロック時のリトライテストを追加する。
+- [x] 3.3 DBロック時のリトライテストを追加する。
 - [ ] 3.4 `Principal`/`Role`/`ScopeGrant` の型と全入口の認可テストを追加する。
 
 ## 4. 縮退
@@ -27,5 +27,5 @@
 
 ## 5. 検証
 
-- [ ] 5.1 `openspec validate establish-universal-client-contract --strict`。
+- [x] 5.1 `openspec validate establish-universal-client-contract --strict`。
 - [ ] 5.2 実装中に契約が変わった場合、`docs/specifications/client-adapters.md` を更新する。

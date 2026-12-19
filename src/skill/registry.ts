@@ -1,0 +1,305 @@
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { sha256 } from "../shared/hash.js";
+import type { ApprovalBinding, SkillVersionRecord } from "./record.js";
+
+export const SKILL_MANIFEST_FILE = "schnee-skills.json";
+export const SKILL_ENTRY_FILE = "SKILL.md";
+
+export interface RegistryEntry {
+  record: SkillVersionRecord;
+  approval?: ApprovalBinding;
+}
+
+/** In-memory view of skill versions. Durable state lives in Git in the full design. */
+export class SkillRegistry {
+  private readonly entries = new Map<string, RegistryEntry>();
+
+  register(record: SkillVersionRecord, approval?: ApprovalBinding): void {
+    this.entries.set(`${record.id}@${record.version}`, {
+      record,
+      ...(approval ? { approval } : {}),
+    });
+  }
+
+  get(id: string, version: number): RegistryEntry | undefined {
+    return this.entries.get(`${id}@${version}`);
+  }
+
+  list(scopeKey: string): RegistryEntry[] {
+    return [...this.entries.values()]
+      .filter((entry) => entry.record.scopeKey === scopeKey)
+      .sort((a, b) =>
+        a.record.id !== b.record.id
+          ? a.record.id < b.record.id
+            ? -1
+            : 1
+          : b.record.version - a.record.version,
+      );
+  }
+}
+
+const exportEntrySchema = z.object({
+  id: z.string().min(1),
+  version: z.number().int().nonnegative(),
+  lineageId: z.string().min(1),
+  contentHash: z.string().min(1),
+  manifestDigest: z.string().min(1),
+  approvalId: z.string().min(1),
+  fileHash: z.string().min(1),
+  exportedAt: z.string().min(1),
+});
+
+const exportManifestSchema = z.object({
+  schemaVersion: z.literal(1),
+  scopeKey: z.string().min(1),
+  generatedAt: z.string().min(1),
+  entries: z.array(exportEntrySchema),
+});
+
+export type SkillExportEntry = z.infer<typeof exportEntrySchema>;
+export type SkillExportManifest = z.infer<typeof exportManifestSchema>;
+
+export interface ExportableSkill {
+  record: SkillVersionRecord;
+  approval: ApprovalBinding;
+}
+
+export interface SelectExportableOptions {
+  entries: readonly RegistryEntry[];
+  scopeKey: string;
+  /** Resolved authority check (principal grants); must be explicit. */
+  isAuthorized: (record: SkillVersionRecord) => boolean;
+  now?: string;
+}
+
+/**
+ * Active, approved, unexpired and authorized skills only, one per lineage
+ * (highest version). Anything ambiguous is skipped (SKILL-040, fail closed).
+ */
+export function selectExportableSkills(options: SelectExportableOptions): {
+  exportable: ExportableSkill[];
+  skipped: { id: string; reason: string }[];
+} {
+  const nowMs = Date.parse(options.now ?? new Date().toISOString());
+  const skipped: { id: string; reason: string }[] = [];
+  const byLineage = new Map<string, ExportableSkill>();
+
+  for (const entry of options.entries) {
+    const { record, approval } = entry;
+    if (record.scopeKey !== options.scopeKey) {
+      skipped.push({ id: record.id, reason: "out of scope" });
+      continue;
+    }
+    if (record.status !== "active") {
+      skipped.push({ id: record.id, reason: `status ${record.status}` });
+      continue;
+    }
+    if (!approval) {
+      skipped.push({ id: record.id, reason: "missing approval" });
+      continue;
+    }
+    const expiry = Date.parse(approval.expiresAt);
+    const mismatch =
+      approval.subjectId !== record.id
+        ? "approval subject"
+        : approval.subjectVersion !== record.version
+          ? "approval version"
+          : approval.contentHash !== record.contentHash
+            ? "approval content"
+            : approval.manifestDigest !== record.manifestDigest
+              ? "approval manifest"
+              : approval.approvalEpoch !== record.approvalEpoch
+                ? "approval epoch"
+                : approval.risk !== record.risk
+                  ? "approval risk"
+                  : Number.isNaN(expiry) || expiry <= nowMs
+                    ? "approval expired"
+                    : undefined;
+    if (mismatch) {
+      skipped.push({ id: record.id, reason: mismatch });
+      continue;
+    }
+    if (!options.isAuthorized(record)) {
+      skipped.push({ id: record.id, reason: "unauthorized" });
+      continue;
+    }
+    const current = byLineage.get(record.lineageId);
+    if (!current || record.version > current.record.version) {
+      if (current) {
+        skipped.push({
+          id: current.record.id,
+          reason: `superseded by ${record.id} v${record.version}`,
+        });
+      }
+      byLineage.set(record.lineageId, { record, approval });
+    } else {
+      skipped.push({
+        id: record.id,
+        reason: `older than ${current.record.id} v${current.record.version}`,
+      });
+    }
+  }
+  return { exportable: [...byLineage.values()], skipped };
+}
+
+export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions, "entries"> {
+  registry: SkillRegistry;
+  targetDir: string;
+  /** Renders the SKILL.md body; defaults to a manifest summary. */
+  renderSkill?: (record: SkillVersionRecord) => string;
+}
+
+export interface ExportOutcome {
+  written: string[];
+  removed: string[];
+  skipped: { id: string; reason: string }[];
+  manifestPath: string;
+  entries: SkillExportEntry[];
+}
+
+function readManifest(targetDir: string): SkillExportManifest | undefined {
+  const path = join(targetDir, SKILL_MANIFEST_FILE);
+  if (!existsSync(path)) return undefined;
+  return exportManifestSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+function defaultRender(record: SkillVersionRecord): string {
+  return [
+    "---",
+    `name: ${record.name}`,
+    `id: ${record.id}`,
+    `version: ${record.version}`,
+    `risk: ${record.risk}`,
+    "---",
+    "",
+    `# ${record.name}`,
+    "",
+    `Applies when: ${record.appliesWhen.join("; ") || "unspecified"}`,
+    `Does not apply when: ${record.notAppliesWhen.join("; ") || "unspecified"}`,
+    "",
+  ].join("\n");
+}
+
+/**
+ * Writes only exportable skills plus a manifest, and removes files this tool
+ * exported earlier when they stop being exportable (revoked skills must not
+ * stay in a client load path). Foreign files are never overwritten.
+ */
+export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOutcome {
+  const now = options.now ?? new Date().toISOString();
+  const previous = readManifest(options.targetDir);
+  const { exportable, skipped } = selectExportableSkills({
+    entries: options.registry.list(options.scopeKey),
+    scopeKey: options.scopeKey,
+    isAuthorized: options.isAuthorized,
+    now,
+  });
+  mkdirSync(options.targetDir, { recursive: true, mode: 0o700 });
+
+  const render = options.renderSkill ?? defaultRender;
+  const entries: SkillExportEntry[] = [];
+  const written: string[] = [];
+  const removed: string[] = [];
+
+  for (const { record, approval } of exportable) {
+    const directory = join(options.targetDir, record.id);
+    const path = join(directory, SKILL_ENTRY_FILE);
+    const body = render(record);
+    const fileHash = sha256(body);
+    if (existsSync(path)) {
+      const existing = sha256(readFileSync(path, "utf8"));
+      const managed = previous?.entries.some(
+        (entry) => entry.id === record.id && entry.fileHash === existing,
+      );
+      if (existing !== fileHash && !managed) {
+        skipped.push({ id: record.id, reason: "foreign file" });
+        continue;
+      }
+    }
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(path, body, { mode: 0o600 });
+    written.push(record.id);
+    entries.push({
+      id: record.id,
+      version: record.version,
+      lineageId: record.lineageId,
+      contentHash: record.contentHash,
+      manifestDigest: record.manifestDigest,
+      approvalId: approval.approvalId,
+      fileHash,
+      exportedAt: now,
+    });
+  }
+
+  for (const stale of previous?.entries ?? []) {
+    if (entries.some((entry) => entry.id === stale.id)) continue;
+    const directory = join(options.targetDir, stale.id);
+    const path = join(directory, SKILL_ENTRY_FILE);
+    if (!existsSync(path)) continue;
+    if (sha256(readFileSync(path, "utf8")) !== stale.fileHash) {
+      skipped.push({ id: stale.id, reason: "stale file was modified; left in place" });
+      continue;
+    }
+    rmSync(path);
+    rmSync(directory, { recursive: true, force: true });
+    removed.push(stale.id);
+  }
+
+  const manifest: SkillExportManifest = {
+    schemaVersion: 1,
+    scopeKey: options.scopeKey,
+    generatedAt: now,
+    entries,
+  };
+  const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
+  const temporary = `${manifestPath}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, manifestPath);
+
+  return { written, removed, skipped, manifestPath, entries };
+}
+
+export interface ExportVerification {
+  ok: boolean;
+  violations: string[];
+  entries: SkillExportEntry[];
+}
+
+/** Audits a client load path: every SKILL.md must be manifested and unchanged. */
+export function verifySkillExport(targetDir: string): ExportVerification {
+  const violations: string[] = [];
+  if (!existsSync(targetDir)) return { ok: true, violations, entries: [] };
+  const manifest = readManifest(targetDir);
+  const entries = manifest?.entries ?? [];
+  const manifested = new Set(entries.map((entry) => entry.id));
+
+  for (const entry of entries) {
+    const path = join(targetDir, entry.id, SKILL_ENTRY_FILE);
+    if (!existsSync(path)) {
+      violations.push(`${entry.id}: manifested file is missing`);
+      continue;
+    }
+    if (sha256(readFileSync(path, "utf8")) !== entry.fileHash) {
+      violations.push(`${entry.id}: file changed after export`);
+    }
+  }
+
+  for (const child of readdirSync(targetDir, { withFileTypes: true })) {
+    if (!child.isDirectory()) continue;
+    if (!manifested.has(child.name)) {
+      violations.push(`${child.name}: not in the manifest (unapproved skill in the load path)`);
+    }
+  }
+
+  return { ok: violations.length === 0, violations, entries };
+}

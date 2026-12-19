@@ -1,7 +1,7 @@
 ## 1. セッションモデル
 
 - [ ] 1.1 `Session`、`SessionSnapshot` のZodスキーマを定義する（コア + `clientSpecific`）。
-- [ ] 1.2 `contentHash` とサイズ上限（256KB）を実装する。
+- [x] 1.2 `contentHash` とサイズ上限（256KB）を実装する。
 - [ ] 1.3 内部ID `ses_` / `ss_` とクライアントIDの対応を実装する。
 
 ## 2. 収集とチェックポイント
@@ -15,7 +15,7 @@
 - [ ] 3.1 コアフィールドの生成（タスク、決定、未完了、ファイル、Skill版、エラー、テスト、レビュー、次手）。
 - [ ] 3.2 事実と推測の区別、根拠、確信度。
 - [ ] 3.3 失効/無効/権限外の参照の除去・マスク。
-- [ ] 3.4 ハッシュ改変検出テスト。
+- [x] 3.4 ハッシュ改変検出テスト。
 
 ## 4. 取込と検索
 
@@ -26,7 +26,7 @@
 ## 5. 引き継ぎと保持
 
 - [ ] 5.1 引き継ぎCLI（`--to claude-code|opencode`）と `headCommit` 不一致の警告。
-- [ ] 5.2 「命令ではない」明示を含む注入フォーマット。
+- [x] 5.2 「命令ではない」明示を含む注入フォーマット。
 - [ ] 5.3 `session forget` と保持期間の自動削除。
 - [ ] 5.4 共有は `--share` の明示操作のみ。
 
@@ -34,4 +34,4 @@
 
 - [ ] 6.1 双方向の引き継ぎE2E（Claude Code→OpenCode→Claude Code）。
 - [ ] 6.2 機密テスト（ダミー秘密がスナップショットに残らない）。
-- [ ] 6.3 `openspec validate implement-session-handoff --strict`。
+- [x] 6.3 `openspec validate implement-session-handoff --strict`。
