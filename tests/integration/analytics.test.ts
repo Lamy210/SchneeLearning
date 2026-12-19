@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { aggregateAnalytics, type MetricsFilter } from "../../src/analytics/aggregate.js";
 import { buildAnalyticsReport } from "../../src/analytics/report.js";
+import { analyticsReportSchema } from "../../src/analytics/schema.js";
 import {
   type AnalyticsServer,
   assertLoopbackHost,
@@ -146,8 +147,67 @@ describe("analytics aggregation", () => {
     expect(report.markdown).toContain("# SchneeLearning 分析レポート");
     expect(report.markdown).toContain("期間: 2026-12-01");
     expect(report.markdown).toContain("ヒット率: 50.0%");
+    // Learning analysis: candidates and their outcome.
+    expect(report.markdown).toContain("## 学習分析");
+    expect(report.markdown).toContain("承認率（承認 / 承認+却下）: 50.0%");
+    expect(report.markdown).toContain("### リスク分布");
+    // Quality learning analysis: how good what was learned is.
+    expect(report.markdown).toContain("## 品質学習分析");
+    expect(report.markdown).toContain("Skill 成功率（全体）: 50.0%");
+    expect(report.markdown).toContain("成功率 50% 未満の Skill: なし");
+    expect(report.markdown).toContain("誤学習比率（誤学習/候補）: 50.0%");
     // Raw event payloads are never carried into reports.
     expect(report.json).not.toContain("raw secret");
+    // The exported JSON matches the published schema exactly.
+    expect(analyticsReportSchema.parse(parsed)).toEqual(parsed);
+  });
+
+  it("refuses to export aggregates that do not match the schema", () => {
+    const metrics = aggregateAnalytics(db, domain, filter(SCOPE_A));
+    const report = buildAnalyticsReport({ metrics, generatedAt: "2026-12-19T00:00:00.000Z" });
+    const parsed = JSON.parse(report.json);
+    expect(() =>
+      analyticsReportSchema.parse({
+        ...parsed,
+        metrics: { ...parsed.metrics, candidates: { ...parsed.metrics.candidates, total: -1 } },
+      }),
+    ).toThrow();
+    expect(() => analyticsReportSchema.parse({ ...parsed, unexpected: "field" })).toThrow();
+  });
+});
+
+describe("analytics report edge cases", () => {
+  it("handles an empty aggregate without division errors", () => {
+    const metrics = aggregateAnalytics(db, {}, { period: PERIOD, scopeKey: "org-empty" });
+    const report = buildAnalyticsReport({
+      metrics,
+      generatedAt: "2026-12-19T00:00:00.000Z",
+    });
+    expect(report.markdown).toContain("承認率（承認 / 承認+却下）: 0.0%");
+    expect(report.markdown).toContain("Skill 成功率（全体）: 0.0%");
+    expect(report.markdown).toContain("誤学習比率（誤学習/候補）: 0.0%");
+    expect(() => analyticsReportSchema.parse(JSON.parse(report.json))).not.toThrow();
+  });
+
+  it("normalizes offset and date-only timestamps to the schema's UTC form", () => {
+    const metrics = aggregateAnalytics(
+      db,
+      {},
+      {
+        period: { from: "2026-12-01", to: "2026-12-20T09:00:00+09:00" },
+        scopeKey: SCOPE_A,
+      },
+    );
+    const report = buildAnalyticsReport({
+      metrics,
+      generatedAt: "2026-12-19T09:00:00+09:00",
+    });
+    const parsed = analyticsReportSchema.parse(JSON.parse(report.json));
+    expect(parsed.period).toEqual({
+      from: "2026-12-01T00:00:00.000Z",
+      to: "2026-12-20T00:00:00.000Z",
+    });
+    expect(parsed.generatedAt).toBe("2026-12-19T00:00:00.000Z");
   });
 });
 
@@ -194,7 +254,39 @@ describe("analytics dashboard server", () => {
     const markdown = await fetch(`${server.url}api/report.md`, { headers: auth });
     expect(await markdown.text()).toBe("# report");
 
+    // Alternative token header and allowed loopback origin.
+    expect(
+      (await fetch(server.url, { headers: { "x-schnee-token": "tok", "x-schnee-csrf": "csrf" } }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await fetch(server.url, { headers: { ...auth, origin: "http://127.0.0.1:5173" } })).status,
+    ).toBe(200);
+    // Wrong CSRF value is refused.
+    expect(
+      (await fetch(server.url, { headers: { ...auth, "x-schnee-csrf": "wrong" } })).status,
+    ).toBe(403);
+
+    // HEAD has no body but the same headers.
+    const head = await fetch(server.url, { method: "HEAD", headers: auth });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect(head.headers.get("cache-control")).toBe("no-store");
+
+    // Refusals are uncacheable and non-sniffable too.
+    const unauthorized = await fetch(server.url);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("cache-control")).toBe("no-store");
+    expect(unauthorized.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(unauthorized.headers.get("www-authenticate")).toBe("Bearer");
+
+    // Only exact paths are served.
+    expect((await fetch(`${server.url}api/metrics?x=1`, { headers: auth })).status).toBe(404);
+    // fetch normalizes dot segments, so the double slash is the raw-path probe.
+    expect((await fetch(`${server.url}//api/metrics`, { headers: auth })).status).toBe(404);
+
     expect((await fetch(server.url, { method: "POST", headers: auth })).status).toBe(405);
+    expect((await fetch(server.url, { method: "OPTIONS", headers: auth })).status).toBe(405);
     expect(
       (await fetch(server.url, { headers: { ...auth, origin: "https://evil.example" } })).status,
     ).toBe(403);
