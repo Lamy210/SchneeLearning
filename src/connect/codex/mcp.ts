@@ -1,5 +1,15 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 
 /** Project MCP configuration read by Codex (docs/specifications/client-adapters.md §6.1). */
 export const CODEX_CONFIG_FILE = ".codex/config.toml";
@@ -84,15 +94,88 @@ function indexOutsideQuotes(line: string, needle: string): number {
   return -1;
 }
 
+/** Net bracket depth of a line, ignoring quoted strings. */
+function bracketDelta(line: string): number {
+  let depth = 0;
+  let quote: string | undefined;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "[" || char === "{") {
+      depth += 1;
+    } else if (char === "]" || char === "}") {
+      depth -= 1;
+    }
+  }
+  return depth;
+}
+
+/** Top-level keys of an inline table value: `{ schnee = {...}, other = 1 }`. */
+function inlineTableKeys(value: string): string[] {
+  const start = value.indexOf("{");
+  if (start < 0) return [];
+  let depth = 0;
+  let quote: string | undefined;
+  let end = -1;
+  for (let index = start; index < value.length; index += 1) {
+    const char = value[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = index;
+        break;
+      }
+    }
+  }
+  const inner = value.slice(start + 1, end < 0 ? undefined : end);
+
+  const entries: string[] = [];
+  let current = "";
+  depth = 0;
+  quote = undefined;
+  for (const char of inner) {
+    if (quote) {
+      current += char;
+      if (char === quote) quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "{" || char === "[") depth += 1;
+    else if (char === "}" || char === "]") depth -= 1;
+    if (char === "," && depth === 0) {
+      entries.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  entries.push(current);
+  return entries
+    .map((entry) => splitKeyPath(entry.split("=")[0] ?? "")[0] ?? "")
+    .filter((key) => key.length > 0);
+}
+
 /**
  * Every MCP server named anywhere in the file, whatever TOML spelling is
- * used: table headers (single, array, quoted, spaced) and dotted keys under
- * `[mcp_servers]` or at the top level.
+ * used: table headers (single, array, quoted, spaced), dotted keys, and inline
+ * tables under `[mcp_servers]` or at the top level.
  */
 export function serverTables(text: string): string[] {
   const found = new Set<string>();
   let table: string[] = [];
   let multiline: string | undefined;
+  let depth = 0;
   for (const rawLine of text.split(/\r?\n/)) {
     if (multiline) {
       if (rawLine.includes(multiline)) multiline = undefined;
@@ -100,6 +183,11 @@ export function serverTables(text: string): string[] {
     }
     const line = stripComment(rawLine).trim();
     if (line.length === 0) continue;
+    if (depth > 0) {
+      // Continuation of a multi-line array or inline table: never a header.
+      depth += bracketDelta(line);
+      continue;
+    }
     if (line.startsWith("[")) {
       const array = line.startsWith("[[");
       const close = line.lastIndexOf(array ? "]]" : "]");
@@ -113,9 +201,14 @@ export function serverTables(text: string): string[] {
     const keyPath = [...table, ...splitKeyPath(line.slice(0, equals))];
     if (keyPath[0] === "mcp_servers" && keyPath[1]) found.add(keyPath[1]);
     const value = line.slice(equals + 1);
+    // mcp_servers = { schnee = {...} } defines servers inside the value.
+    if (keyPath.length === 1 && keyPath[0] === "mcp_servers") {
+      for (const key of inlineTableKeys(value)) found.add(key);
+    }
     for (const delimiter of ['"""', "'''"]) {
       if ((value.split(delimiter).length - 1) % 2 === 1) multiline = delimiter;
     }
+    depth = Math.max(0, depth + bracketDelta(value));
   }
   return [...found].sort();
 }
@@ -196,17 +289,39 @@ export function applyCodexMcpRegistration(
   cwd: string,
   options: CodexMcpRegistrationOptions & { consent: boolean },
 ): CodexMcpApplyResult {
+  if (!options.consent) {
+    // No consent: report without reading or touching the file.
+    return {
+      written: false,
+      reason: "no-consent",
+      registration: {
+        path: join(cwd, CODEX_CONFIG_FILE),
+        action: "already-registered",
+        existingServers: [],
+      },
+    };
+  }
   const registration = previewCodexMcpRegistration(cwd, options);
-  if (!options.consent) return { written: false, reason: "no-consent", registration };
   if (registration.action === "already-registered" || registration.content === undefined) {
     return { written: false, reason: "already-registered", registration };
   }
+  const directory = dirname(registration.path);
   if (existsSync(registration.path) && lstatSync(registration.path).isSymbolicLink()) {
     return { written: false, reason: "symlink", registration };
   }
-  mkdirSync(dirname(registration.path), { recursive: true });
+  // A symlinked .codex directory would write into its target (e.g. ~/.codex).
+  if (existsSync(directory)) {
+    const expected = join(realpathSync(cwd), relative(resolve(cwd), directory));
+    if (realpathSync(directory) !== expected) {
+      return { written: false, reason: "symlink", registration };
+    }
+  }
+  // config.toml may hold MCP env secrets: never widen its permissions.
+  const mode = existsSync(registration.path) ? statSync(registration.path).mode & 0o777 : 0o600;
+  mkdirSync(directory, { recursive: true });
   const temporary = `${registration.path}.${process.pid}.tmp`;
-  writeFileSync(temporary, registration.content, "utf8");
+  writeFileSync(temporary, registration.content, { encoding: "utf8", mode });
+  chmodSync(temporary, mode);
   renameSync(temporary, registration.path);
   return { written: true, registration };
 }
