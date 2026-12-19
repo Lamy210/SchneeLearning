@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { LEARNING_CONDITIONS } from "../../src/eval/learning.js";
 import {
+  assertLearningTaskSplit,
+  checkLearningTaskSplit,
   learningTaskHash,
   parseLearningTaskDefinition,
   TASK_CONDITION_IDS,
@@ -135,5 +137,84 @@ describe("learning task definition", () => {
     expect(learningTaskHash(parseLearningTaskDefinition(task({ split: "test" })))).not.toBe(
       learningTaskHash(first),
     );
+  });
+});
+
+describe("learning task split and leakage", () => {
+  const dev = () => parseLearningTaskDefinition(task());
+  const test = (overrides: Record<string, unknown> = {}) =>
+    parseLearningTaskDefinition(
+      task({
+        id: "LB-TASK-0002",
+        split: "test",
+        objective: "Filter lessons by scope",
+        prompt: "Implement the missing scope filter",
+        ...overrides,
+      }),
+    );
+
+  it("accepts a separated dev/test suite", () => {
+    const report = checkLearningTaskSplit([dev(), test()]);
+    expect(report.dev).toHaveLength(1);
+    expect(report.test).toHaveLength(1);
+    expect(report.problems).toEqual([]);
+  });
+
+  it("flags duplicate ids and identical content across splits", () => {
+    expect(checkLearningTaskSplit([dev(), dev()]).problems).toContain(
+      "duplicate task id: LB-TASK-0001",
+    );
+    const identical = checkLearningTaskSplit([
+      dev(),
+      test({
+        objective: "Retrieval returns the relevant lesson",
+        prompt: "Fix the failing search test",
+      }),
+    ]);
+    expect(identical.problems.some((problem) => problem.startsWith("identical task content"))).toBe(
+      true,
+    );
+  });
+
+  it("flags near duplicates that only share a prompt or objective", () => {
+    const sharedPrompt = checkLearningTaskSplit([
+      dev(),
+      test({ prompt: "Fix the failing search test", objective: "Something else" }),
+    ]);
+    expect(sharedPrompt.problems).toContain(
+      "prompt shared across splits: LB-TASK-0001 (dev), LB-TASK-0002 (test)",
+    );
+    const sharedObjective = checkLearningTaskSplit([
+      dev(),
+      test({ prompt: "Something else", objective: "Retrieval returns the relevant lesson" }),
+    ]);
+    expect(sharedObjective.problems).toContain(
+      "objective shared across splits: LB-TASK-0001 (dev), LB-TASK-0002 (test)",
+    );
+  });
+
+  it("detects evaluation content in the training data", () => {
+    const report = checkLearningTaskSplit([dev(), test()], {
+      trainingData: [
+        "The session discussed LB-TASK-0002 and retried",
+        "Implement the missing scope filter",
+        "unrelated notes",
+      ],
+    });
+    expect(report.problems).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("training data #0 contains LB-TASK-0002"),
+        expect.stringContaining("training data #1 contains LB-TASK-0002"),
+      ]),
+    );
+    expect(report.problems.some((problem) => problem.includes("unrelated notes"))).toBe(false);
+  });
+
+  it("reports a missing test split and throws through the assertion", () => {
+    expect(checkLearningTaskSplit([dev()]).problems).toContain(
+      "no test tasks: the final split is empty",
+    );
+    expect(() => assertLearningTaskSplit([dev()])).toThrow(/no test tasks/);
+    expect(assertLearningTaskSplit([dev(), test()]).problems).toEqual([]);
   });
 });

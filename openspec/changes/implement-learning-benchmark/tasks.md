@@ -3,7 +3,7 @@
 - [x] 1.1 タスク定義（初期リポジトリSHA、目的、期待結果、採点基準）のスキーマを実装する（`src/eval/learning-task.ts`）。
 - [ ] 1.2 モデル・温度・シード・ツール設定を固定する実行環境を実装する。
 - [ ] 1.3 条件A〜G2の切替を実装する。
-- [ ] 1.4 dev/test分離とリーク検査を実装する。
+- [x] 1.4 dev/test分離とリーク検査を実装する（`checkLearningTaskSplit` / `assertLearningTaskSplit`）。
 
 ## 2. 指標
 
