@@ -232,16 +232,20 @@ describe("evaluation report", () => {
         wallMs: 12,
         cpuMs: 3.5,
         rssBytes: 2048,
+        peakRssBytes: 4096,
         heapUsedBytes: 1024,
         indexedMs: 2,
+        indexUpdate: { iterations: 100, addMs: 0.1, changeMs: 0.2, revokeMs: 0.05 },
         indexBytes: 4096,
-        contextTokens: 7,
+        contextTokens: { total: 7, p50: 3, p95: 7, truncatedCases: 0 },
       },
     });
     expect(report.resources).toEqual(expect.objectContaining({ indexedMs: 2, indexBytes: 4096 }));
-    expect(JSON.parse(json).resources.contextTokens).toBe(7);
+    expect(JSON.parse(json).resources.contextTokens.total).toBe(7);
     expect(markdown).toContain("## リソース");
-    expect(markdown).toContain("索引構築: 2ms");
+    expect(markdown).toContain("索引構築（一括）: 2ms");
+    expect(markdown).toContain("索引更新（1件平均、100回）");
+    expect(markdown).toContain("ピークRSS");
   });
 
   it("serializes failures with expected and actual results", () => {

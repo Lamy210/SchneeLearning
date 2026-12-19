@@ -1,6 +1,7 @@
 import { contentHash } from "../shared/hash.js";
 import type { EvalSuite } from "./dataset.js";
 import type { AggregateMetrics, CaseMetrics, CaseRun } from "./metrics.js";
+import type { IndexUpdateTiming } from "./resources.js";
 
 export interface EvaluationEnvironment {
   os: string;
@@ -24,13 +25,18 @@ export interface EvaluationFailure {
 
 /** Measured cost of the run (RB §6): recorded, never asserted as an SLO. */
 export interface EvaluationReportResources {
+  /** Whole run, including the bulk index build. */
   wallMs: number;
   cpuMs: number;
   rssBytes: number;
+  peakRssBytes: number;
   heapUsedBytes: number;
+  /** Bulk corpus indexing, reported separately from search latency. */
   indexedMs: number;
+  /** One add/change/revoke, averaged (RB §4.1 "Index Update Time"). */
+  indexUpdate: IndexUpdateTiming;
   indexBytes: number;
-  contextTokens: number;
+  contextTokens: { total: number; p50: number; p95: number; truncatedCases: number };
 }
 
 export interface EvaluationReport {
@@ -164,11 +170,12 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
       ? [
           "## リソース",
           "",
-          `- 索引構築: ${input.resources.indexedMs}ms（検索計測とは別）`,
-          `- 総実行時間: ${input.resources.wallMs}ms / CPU: ${input.resources.cpuMs.toFixed(1)}ms`,
-          `- RSS: ${(input.resources.rssBytes / 1024 ** 2).toFixed(1)}MB / ヒープ: ${(input.resources.heapUsedBytes / 1024 ** 2).toFixed(1)}MB`,
+          `- 索引構築（一括）: ${input.resources.indexedMs}ms`,
+          `- 索引更新（1件平均、${input.resources.indexUpdate.iterations}回）: add ${input.resources.indexUpdate.addMs.toFixed(2)}ms / change ${input.resources.indexUpdate.changeMs.toFixed(2)}ms / revoke ${input.resources.indexUpdate.revokeMs.toFixed(2)}ms`,
+          `- 総実行時間（索引構築を含む）: ${input.resources.wallMs}ms / CPU: ${input.resources.cpuMs.toFixed(1)}ms`,
+          `- RSS: ${(input.resources.rssBytes / 1024 ** 2).toFixed(1)}MB / ピークRSS: ${(input.resources.peakRssBytes / 1024 ** 2).toFixed(1)}MB / ヒープ: ${(input.resources.heapUsedBytes / 1024 ** 2).toFixed(1)}MB`,
           `- 索引容量: ${input.resources.indexBytes} bytes`,
-          `- コンテキストトークン: ${input.resources.contextTokens}`,
+          `- コンテキストトークン: ${input.resources.contextTokens.total}（p50 ${input.resources.contextTokens.p50} / p95 ${input.resources.contextTokens.p95}、予算超過 ${input.resources.contextTokens.truncatedCases}件）`,
           "",
         ]
       : []),

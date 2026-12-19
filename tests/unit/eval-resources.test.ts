@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { evaluateCase } from "../../src/eval/metrics.js";
 import {
+  contextTokenSummary,
   contextTokensOf,
   indexBytes,
+  measureIndexUpdates,
   measureResources,
   measureResourcesAsync,
 } from "../../src/eval/resources.js";
@@ -19,12 +21,14 @@ describe("resource measurement", () => {
       now: () => times.shift() as number,
       cpuUsage: () => cpus.shift() as { user: number; system: number },
       memory: () => ({ rss: 1024, heapUsed: 512 }),
+      peakRss: () => 8192,
     });
     expect(value).toBe("result");
     expect(resources).toEqual({
       wallMs: 15,
       cpuMs: expect.closeTo(0.4, 10),
       rssBytes: 1024,
+      peakRssBytes: 8192,
       heapUsedBytes: 512,
     });
   });
@@ -44,20 +48,27 @@ describe("resource measurement", () => {
         now: () => times.shift() as number,
         cpuUsage: () => cpus.shift() as { user: number; system: number },
         memory: () => ({ rss: 10, heapUsed: 5 }),
+        peakRss: () => 50,
       },
     );
     expect(value).toBe("done");
-    expect(resources).toMatchObject({ wallMs: 5, cpuMs: 2 });
+    expect(resources).toMatchObject({ wallMs: 5, cpuMs: 2, peakRssBytes: 50 });
   });
 
   it("clamps clock skew instead of reporting negative cost", () => {
     const times = [20, 10];
+    const cpus = [
+      { user: 30, system: 0 },
+      { user: 10, system: 0 },
+    ];
     const { resources } = measureResources(() => undefined, {
       now: () => times.shift() as number,
-      cpuUsage: () => ({ user: 10, system: 0 }),
+      cpuUsage: () => cpus.shift() as { user: number; system: number },
       memory: () => ({ rss: 1, heapUsed: 1 }),
+      peakRss: () => 1,
     });
     expect(resources.wallMs).toBe(0);
+    expect(resources.cpuMs).toBe(0);
   });
 
   it("reads the SQLite index size from pages", () => {
@@ -65,7 +76,11 @@ describe("resource measurement", () => {
     try {
       migrate(db);
       const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
-      expect(indexBytes(db)).toBeGreaterThanOrEqual(Number(pageSize));
+      const pageCount = (db.prepare("PRAGMA page_count").get() as { page_count: number })
+        .page_count;
+      // The schema takes many pages, not just one.
+      expect(Number(pageCount)).toBeGreaterThan(1);
+      expect(indexBytes(db)).toBe(Number(pageCount) * Number(pageSize));
     } finally {
       db.close();
     }
