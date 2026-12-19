@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { Command } from "commander";
+import {
+  runAdaptiveActivate,
+  runAdaptiveEvaluate,
+  runAdaptiveHistory,
+  runAdaptiveInit,
+  runAdaptivePropose,
+  runAdaptiveRollback,
+  runAdaptiveStatus,
+} from "./commands/adaptive.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
@@ -245,6 +254,120 @@ evalCommand.action(() => {
   });
   console.log(result.markdown);
   process.exitCode = result.ok ? 0 : 1;
+});
+
+const adaptiveCommand = program
+  .command("adaptive")
+  .description("versioned adaptive search settings with an evaluation gate (ADAPT-002/003)");
+
+const adaptiveInitCommand = adaptiveCommand
+  .command("init")
+  .description("create the versioned adaptive settings history")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveInitCommand.action(() => {
+  try {
+    runAdaptiveInit({ cwd: resolve(adaptiveInitCommand.opts<{ cwd: string }>().cwd) });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveHistoryCommand = adaptiveCommand
+  .command("history")
+  .description("list every version with its rationale")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveHistoryCommand.action(() => {
+  try {
+    runAdaptiveHistory({ cwd: resolve(adaptiveHistoryCommand.opts<{ cwd: string }>().cwd) });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveStatusCommand = adaptiveCommand
+  .command("status")
+  .description("show the effective adaptive configuration")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveStatusCommand.action(() => {
+  try {
+    runAdaptiveStatus({ cwd: resolve(adaptiveStatusCommand.opts<{ cwd: string }>().cwd) });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveProposeCommand = adaptiveCommand
+  .command("propose")
+  .description("add a candidate configuration (never active by itself)")
+  .requiredOption("--profiles <file>", "JSON object of query class → profile")
+  .requiredOption("--reason <text>", "why this candidate exists")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveProposeCommand.action(() => {
+  const options = adaptiveProposeCommand.opts<{ profiles: string; reason: string; cwd: string }>();
+  try {
+    runAdaptivePropose({
+      cwd: resolve(options.cwd),
+      profilesFile: resolve(options.profiles),
+      reason: options.reason,
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveActivateCommand = adaptiveCommand
+  .command("activate")
+  .description("run the RecallBench dev gate and activate only if it passes")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveActivateCommand.action(() => {
+  const options = adaptiveActivateCommand.opts<{ cwd: string }>();
+  try {
+    const result = runAdaptiveActivate({ cwd: resolve(options.cwd) });
+    if (!result.activated) process.exitCode = 1;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveRollbackCommand = adaptiveCommand
+  .command("rollback")
+  .argument("<version>", "version to restore")
+  .description("restore an earlier version as a new one, keeping the history")
+  .requiredOption("--reason <text>", "why the rollback happens")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveRollbackCommand.action(() => {
+  const options = adaptiveRollbackCommand.opts<{ reason: string; cwd: string }>();
+  const version = Number.parseInt(adaptiveRollbackCommand.args[0] ?? "", 10);
+  try {
+    if (!Number.isInteger(version)) throw new Error("version must be an integer");
+    runAdaptiveRollback({ cwd: resolve(options.cwd), version, reason: options.reason });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const adaptiveEvaluateCommand = adaptiveCommand
+  .command("evaluate")
+  .description("compare the fixed and adaptive configurations on RecallBench dev")
+  .option("--out <dir>", "write JSON and Markdown reports to this directory")
+  .option("--cwd <path>", "working directory", process.cwd());
+adaptiveEvaluateCommand.action(() => {
+  const options = adaptiveEvaluateCommand.opts<{ out?: string; cwd: string }>();
+  try {
+    runAdaptiveEvaluate({
+      cwd: resolve(options.cwd),
+      ...(options.out ? { outDir: resolve(options.out) } : {}),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 });
 
 const mcpCommand = program

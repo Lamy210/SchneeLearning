@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createLocalBackend } from "../../mcp/local-backend.js";
 import { createMcpServer, runStdioServer } from "../../mcp/server.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
+import { loadAdaptiveSettings } from "../../retrieval/adaptive-settings.js";
 import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
 import { SearchService } from "../../retrieval/service.js";
@@ -29,7 +30,15 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
   const db = openDatabase(databasePath);
   try {
     migrate(db);
-    const engine = new SearchEngine(db, config.retrieval.weights);
+    // Only an active configuration changes the plan; candidates fall back to
+    // the fixed baseline inside selectAdaptivePlan (ADAPT-004).
+    const adaptive = loadAdaptiveSettings(options.cwd);
+    const engine = new SearchEngine(
+      db,
+      config.retrieval.weights,
+      60,
+      adaptive ? { config: adaptive.current() } : undefined,
+    );
     const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
     const searchService = model
       ? new SearchService(engine, { model, ...configuredDenseOptions(config) })

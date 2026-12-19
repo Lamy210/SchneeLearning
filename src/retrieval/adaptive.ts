@@ -196,10 +196,17 @@ export interface AdaptiveChange {
   at: string;
 }
 
-interface StoredChange {
+/** One versioned configuration with the rationale that introduced it. */
+export interface StoredAdaptiveChange {
   config: AdaptiveConfig;
   reason: string;
   at: string;
+}
+
+/** Serializable history; the on-disk format is validated by the settings store. */
+export interface AdaptiveSettingsSnapshot {
+  schemaVersion: 1;
+  changes: StoredAdaptiveChange[];
 }
 
 /**
@@ -207,10 +214,37 @@ interface StoredChange {
  * (ADAPT-002). Every change is appended; nothing is rewritten.
  */
 export class AdaptiveSettingsStore {
-  private readonly changes: StoredChange[];
+  private readonly changes: StoredAdaptiveChange[];
 
   constructor(initial: AdaptiveConfig, at = "1970-01-01T00:00:00.000Z") {
     this.changes = [{ config: cloneConfig(initial), reason: "initial", at }];
+  }
+
+  /** Restores a persisted history; the snapshot is validated by the caller. */
+  static fromSnapshot(snapshot: AdaptiveSettingsSnapshot): AdaptiveSettingsStore {
+    const first = snapshot.changes[0];
+    if (!first) throw new Error("adaptive history must not be empty");
+    const store = new AdaptiveSettingsStore(first.config, first.at);
+    store.changes.length = 0;
+    for (const change of snapshot.changes) {
+      store.changes.push({
+        config: cloneConfig(change.config),
+        reason: change.reason,
+        at: change.at,
+      });
+    }
+    return store;
+  }
+
+  snapshot(): AdaptiveSettingsSnapshot {
+    return {
+      schemaVersion: 1,
+      changes: this.changes.map((change) => ({
+        config: cloneConfig(change.config),
+        reason: change.reason,
+        at: change.at,
+      })),
+    };
   }
 
   current(): AdaptiveConfig {
@@ -253,7 +287,15 @@ export class AdaptiveSettingsStore {
 
   /** Restores an earlier configuration as a new version; history is kept. */
   rollback(toVersion: number, reason: string, at: string): AdaptiveConfig | undefined {
-    const target = this.changes.find((change) => change.config.version === toVersion);
+    // The same version can appear twice (candidate, then active): take the latest.
+    let target: StoredAdaptiveChange | undefined;
+    for (let index = this.changes.length - 1; index >= 0; index -= 1) {
+      const change = this.changes[index];
+      if (change?.config.version === toVersion) {
+        target = change;
+        break;
+      }
+    }
     if (!target) return undefined;
     const next: AdaptiveConfig = {
       ...cloneConfig(target.config),

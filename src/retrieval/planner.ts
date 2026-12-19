@@ -1,6 +1,15 @@
 import { detectLanguage, normalizeForMatching, tokenizeWords } from "./text.js";
 
-export type QueryClass = "empty" | "identifier" | "error-code" | "path" | "natural" | "mixed";
+export const QUERY_CLASSES = [
+  "empty",
+  "identifier",
+  "error-code",
+  "path",
+  "natural",
+  "mixed",
+] as const;
+
+export type QueryClass = (typeof QUERY_CLASSES)[number];
 
 export interface QueryPlan {
   raw: string;
