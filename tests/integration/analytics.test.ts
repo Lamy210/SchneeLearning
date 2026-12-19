@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { aggregateAnalytics, type MetricsFilter } from "../../src/analytics/aggregate.js";
 import { buildAnalyticsReport } from "../../src/analytics/report.js";
+import { analyticsReportSchema } from "../../src/analytics/schema.js";
 import {
   type AnalyticsServer,
   assertLoopbackHost,
@@ -146,8 +147,32 @@ describe("analytics aggregation", () => {
     expect(report.markdown).toContain("# SchneeLearning 分析レポート");
     expect(report.markdown).toContain("期間: 2026-12-01");
     expect(report.markdown).toContain("ヒット率: 50.0%");
+    // Learning analysis: candidates and their outcome.
+    expect(report.markdown).toContain("## 学習分析");
+    expect(report.markdown).toContain("承認率（承認 / 承認+却下）: 50.0%");
+    expect(report.markdown).toContain("### リスク分布");
+    // Quality learning analysis: how good what was learned is.
+    expect(report.markdown).toContain("## 品質学習分析");
+    expect(report.markdown).toContain("Skill 成功率（全体）: 50.0%");
+    expect(report.markdown).toContain("成功率 50% 未満の Skill: なし");
+    expect(report.markdown).toContain("誤学習比率: 50.0%");
     // Raw event payloads are never carried into reports.
     expect(report.json).not.toContain("raw secret");
+    // The exported JSON matches the published schema exactly.
+    expect(analyticsReportSchema.parse(parsed)).toEqual(parsed);
+  });
+
+  it("refuses to export aggregates that do not match the schema", () => {
+    const metrics = aggregateAnalytics(db, domain, filter(SCOPE_A));
+    const report = buildAnalyticsReport({ metrics, generatedAt: "2026-12-19T00:00:00.000Z" });
+    const parsed = JSON.parse(report.json);
+    expect(() =>
+      analyticsReportSchema.parse({
+        ...parsed,
+        metrics: { ...parsed.metrics, candidates: { ...parsed.metrics.candidates, total: -1 } },
+      }),
+    ).toThrow();
+    expect(() => analyticsReportSchema.parse({ ...parsed, unexpected: "field" })).toThrow();
   });
 });
 

@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
+import { createAdaptorServer } from "@hono/node-server";
+import type { Context } from "hono";
+import { Hono } from "hono";
 
 /** Only loopback addresses may host the dashboard (AN-002). */
 export const LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"] as const;
@@ -46,9 +49,9 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * A read-only, loopback-only analytics dashboard (AN-002..004). It requires a
- * bearer token and a CSRF header on every request, never sets CORS headers and
- * only serves aggregate content.
+ * A read-only, loopback-only analytics dashboard (AN-002..004) on Hono. It
+ * requires a bearer token and a CSRF header on every request, never sets CORS
+ * headers and only serves aggregate content.
  */
 export async function startAnalyticsServer(
   options: AnalyticsServerOptions,
@@ -56,40 +59,27 @@ export async function startAnalyticsServer(
   const host = assertLoopbackHost(options.host ?? "127.0.0.1");
   const token = options.token ?? randomBytes(24).toString("hex");
   const csrfToken = options.csrfToken ?? randomBytes(24).toString("hex");
+  const app = new Hono();
 
-  const server: Server = createServer((request, response) => {
-    const send = (status: number, type: string, body: string): void => {
-      response.writeHead(status, {
-        "content-type": `${type}; charset=utf-8`,
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-        ...(status === 401 ? { "www-authenticate": "Bearer" } : {}),
-      });
-      response.end(request.method === "HEAD" ? "" : body);
-    };
-
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      send(
-        405,
-        "text/plain",
+  app.use("*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      return c.text(
         "読み取り専用です。承認・設定変更は schnee CLI の承認フローを使ってください。",
+        405,
       );
-      return;
     }
-
-    const authorization = request.headers.authorization ?? "";
+    const authorization = c.req.header("authorization") ?? "";
     const presented = authorization.startsWith("Bearer ")
       ? authorization.slice("Bearer ".length)
-      : (request.headers["x-schnee-token"] as string | undefined);
+      : c.req.header("x-schnee-token");
     if (presented !== token) {
-      send(401, "text/plain", "unauthorized");
-      return;
+      c.header("www-authenticate", "Bearer");
+      return c.text("unauthorized", 401);
     }
-    if (request.headers["x-schnee-csrf"] !== csrfToken) {
-      send(403, "text/plain", "missing or invalid CSRF header");
-      return;
+    if (c.req.header("x-schnee-csrf") !== csrfToken) {
+      return c.text("missing or invalid CSRF header", 403);
     }
-    const origin = request.headers.origin;
+    const origin = c.req.header("origin");
     if (origin !== undefined) {
       let originHost = "";
       try {
@@ -98,33 +88,43 @@ export async function startAnalyticsServer(
         originHost = "";
       }
       if (!(LOOPBACK_HOSTS as readonly string[]).includes(originHost)) {
-        send(403, "text/plain", "cross-origin requests are not allowed");
-        return;
+        return c.text("cross-origin requests are not allowed", 403);
       }
     }
-
-    const content = options.content();
-    const url = request.url ?? "/";
-    if (url === "/" || url === "/index.html") {
-      const html = content.html ?? `<pre>${escapeHtml(content.markdown)}</pre>`;
-      send(
-        200,
-        "text/html",
-        `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>SchneeLearning analytics</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head><body>${html}</body></html>`,
-      );
-      return;
-    }
-    if (url === "/api/metrics") {
-      send(200, "application/json", content.json);
-      return;
-    }
-    if (url === "/api/report.md") {
-      send(200, "text/markdown", content.markdown);
-      return;
-    }
-    send(404, "text/plain", "not found");
+    await next();
   });
 
+  // No CORS headers ever; responses are aggregate content only.
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+    c.header("x-content-type-options", "nosniff");
+    if (c.req.method === "HEAD") {
+      c.res = new Response(null, { status: c.res.status, headers: c.res.headers });
+    }
+  });
+
+  const page = (c: Context) => {
+    const content = options.content();
+    const html = content.html ?? `<pre>${escapeHtml(content.markdown)}</pre>`;
+    c.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
+    return c.html(
+      `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>SchneeLearning analytics</title></head><body>${html}</body></html>`,
+    );
+  };
+  app.get("/", page);
+  app.get("/index.html", page);
+  app.get("/api/metrics", (c) =>
+    c.body(options.content().json, 200, { "content-type": "application/json; charset=utf-8" }),
+  );
+  app.get("/api/report.md", (c) =>
+    c.body(options.content().markdown, 200, {
+      "content-type": "text/markdown; charset=utf-8",
+    }),
+  );
+  app.notFound((c) => c.text("not found", 404));
+
+  const server: Server = createAdaptorServer({ fetch: app.fetch }) as Server;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? 0, host, () => {

@@ -1,11 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { AnalyticsMetrics, Period } from "./schema.js";
 
-export interface Period {
-  /** Inclusive ISO timestamp. */
-  from: string;
-  /** Exclusive ISO timestamp. */
-  to: string;
-}
+export type { AnalyticsMetrics, Period, SkillMetrics } from "./schema.js";
 
 export interface MetricsFilter {
   period: Period;
@@ -52,33 +48,6 @@ export interface AnalyticsDomainInput {
   /** Mislearned samples are counted only; their content is never shown. */
   mislearned?: readonly { scopeKey: string; at: string; id: string }[];
   skillUses?: readonly SkillUseSample[];
-}
-
-export interface SkillMetrics {
-  skillId: string;
-  uses: number;
-  successes: number;
-  successRate: number;
-}
-
-export interface AnalyticsMetrics {
-  period: Period;
-  scopeKey: string;
-  events: { total: number; byType: Record<string, number> };
-  jobs: { total: number; byState: Record<string, number> };
-  documents: { total: number; byKind: Record<string, number>; byStatus: Record<string, number> };
-  candidates: { total: number; byStatus: Record<string, number>; byRisk: Record<string, number> };
-  search: {
-    runs: number;
-    hitRuns: number;
-    emptyRuns: number;
-    hitRate: number;
-    tokens: number;
-    costUsd: number;
-  };
-  recurrence: { total: number; byFingerprint: Record<string, number> };
-  mislearned: number;
-  skills: SkillMetrics[];
 }
 
 function inPeriod(at: string, period: Period): boolean {
