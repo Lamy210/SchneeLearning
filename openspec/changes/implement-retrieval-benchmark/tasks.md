@@ -35,5 +35,5 @@
 ## 6. 検証
 
 - [x] 6.1 P0-miniが5分以内に実行できる。
-- [ ] 6.2 統計ユーティリティ（対応ブートストラップ、効果量、Holm補正、検出力/MDE）を実装する。
+- [x] 6.2 統計ユーティリティ（対応ブートストラップ、効果量、Holm補正、検出力/MDE）を実装する（`src/eval/stats.ts`、Wilson区間含む）。
 - [x] 6.3 `openspec validate implement-retrieval-benchmark --strict`。
