@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { runDoctor } from "./commands/doctor.js";
+import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
@@ -227,6 +228,23 @@ memoryCommitCommand.action(() => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   }
+});
+
+const evalCommand = program
+  .command("eval")
+  .description("run the P0-mini RecallBench")
+  .option("--k <n>", "number of results to evaluate", "10")
+  .option("--out <dir>", "write JSON and Markdown reports to this directory")
+  .option("--cwd <path>", "working directory", process.cwd());
+evalCommand.action(() => {
+  const options = evalCommand.opts<{ k: string; out?: string; cwd: string }>();
+  const result = runEval({
+    cwd: resolve(options.cwd),
+    k: Number.parseInt(options.k, 10),
+    ...(options.out ? { outDir: resolve(options.out) } : {}),
+  });
+  console.log(result.markdown);
+  process.exitCode = result.ok ? 0 : 1;
 });
 
 const mcpCommand = program
