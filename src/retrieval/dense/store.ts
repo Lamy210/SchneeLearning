@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { chunkText, type EmbeddingModel, e5Input, l2Normalize } from "./model.js";
 
 export const DEFAULT_MAX_SCAN_BYTES = 8 * 1024 * 1024;
+/** Chunks embedded per model call while indexing. */
+export const EMBED_BATCH_SIZE = 16;
 
 export function vectorToBlob(vector: Float32Array): Uint8Array {
   return new Uint8Array(
@@ -36,10 +38,15 @@ export async function indexDocumentVectors(
     | undefined;
   if (!meta) throw new Error(`unknown document: ${document.id}`);
   const chunks = chunkText(document.text);
-  const vectors =
-    chunks.length === 0 ? [] : await model.embed(chunks.map((chunk) => e5Input("passage", chunk)));
+  const vectors: Float32Array[] = [];
+  // Bounded batches: a very long document never peaks at one huge inference.
+  for (let start = 0; start < chunks.length; start += EMBED_BATCH_SIZE) {
+    const batch = chunks.slice(start, start + EMBED_BATCH_SIZE);
+    vectors.push(...(await model.embed(batch.map((chunk) => e5Input("passage", chunk)))));
+  }
 
-  db.exec("BEGIN IMMEDIATE");
+  // Savepoint: nested-safe and atomic; failures keep the previous rows.
+  db.exec("SAVEPOINT dense_index");
   try {
     db.prepare("DELETE FROM doc_vectors WHERE id = ?").run(document.id);
     const insert = db.prepare(
@@ -128,13 +135,45 @@ export function scanDenseVectors(db: DatabaseSync, options: DenseScanOptions): D
   const query = l2Normalize(options.queryVector);
   const dimensions = query.length;
   const empty = { ids: [], scannedDocuments: 0, scannedChunks: 0, bytesRead: 0 };
-  if (dimensions === 0) return empty;
+  // An all-zero query has no direction; scoring it would rank every document.
+  if (dimensions === 0 || query.every((value) => value === 0)) return empty;
 
   const now = options.now ?? new Date().toISOString();
+  const limit = options.limit ?? 10;
+  const minSimilarity = options.minSimilarity ?? Number.NEGATIVE_INFINITY;
   const maxScanBytes = Math.max(4 * dimensions, options.maxScanBytes ?? DEFAULT_MAX_SCAN_BYTES);
-  // One row costs the vector plus the id and driver overhead.
-  const rowBytes = dimensions * 4 + 64;
+  // Page size is derived from the largest stored vector, so a page of rows
+  // never exceeds the configured bound, whatever dimensions were stored.
+  const largest = db
+    .prepare("SELECT COALESCE(MAX(LENGTH(vector)), 0) AS bytes FROM doc_vectors WHERE model_id = ?")
+    .get(options.modelId) as { bytes: number };
+  const rowBytes = Math.max(dimensions * 4, Number(largest.bytes)) + 64;
   const chunkRows = Math.max(1, Math.floor(maxScanBytes / rowBytes));
+
+  // Bounded top-k: memory stays O(limit + page), not O(documents).
+  const top: { id: string; score: number }[] = [];
+  const consider = (id: string, score: number): void => {
+    if (score < minSimilarity || limit === 0) return;
+    const worst = top[top.length - 1];
+    if (
+      top.length === limit &&
+      worst &&
+      (score < worst.score || (score === worst.score && id > worst.id))
+    ) {
+      return;
+    }
+    let low = 0;
+    let high = top.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const entry = top[mid] as { id: string; score: number };
+      const entryIsWorse = entry.score < score || (entry.score === score && entry.id > id);
+      if (entryIsWorse) high = mid;
+      else low = mid + 1;
+    }
+    top.splice(low, 0, { id, score });
+    if (top.length > limit) top.pop();
+  };
 
   const statement = db.prepare(
     `SELECT v.id AS id, v.vector AS vector FROM doc_vectors v JOIN doc_meta m ON m.id = v.id
@@ -144,34 +183,56 @@ export function scanDenseVectors(db: DatabaseSync, options: DenseScanOptions): D
      ORDER BY v.id, v.chunk LIMIT ? OFFSET ?`,
   );
 
-  const best = new Map<string, number>();
   let offset = 0;
   let scannedChunks = 0;
+  let scannedDocuments = 0;
   let bytesRead = 0;
-  for (;;) {
-    const rows = statement.all(options.modelId, now, options.scopeKey, chunkRows, offset) as {
-      id: string;
-      vector: Uint8Array;
-    }[];
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      const vector = vectorFromBlob(row.vector);
-      if (vector.length !== dimensions) continue; // model or dimension changed
-      let score = 0;
-      for (let i = 0; i < dimensions; i += 1) score += (query[i] ?? 0) * (vector[i] ?? 0);
-      best.set(row.id, Math.max(best.get(row.id) ?? Number.NEGATIVE_INFINITY, score));
+  let currentId: string | undefined;
+  let currentBest = Number.NEGATIVE_INFINITY;
+  const finalize = (): void => {
+    if (currentId !== undefined && currentBest > Number.NEGATIVE_INFINITY) {
+      scannedDocuments += 1;
+      consider(currentId, currentBest);
     }
-    scannedChunks += rows.length;
-    bytesRead += rows.reduce((sum, row) => sum + row.vector.byteLength, 0);
-    offset += rows.length;
-    if (rows.length < chunkRows) break;
+    currentId = undefined;
+    currentBest = Number.NEGATIVE_INFINITY;
+  };
+
+  // One read snapshot: a concurrent writer cannot shift the OFFSET pages.
+  db.exec("SAVEPOINT dense_scan");
+  try {
+    for (;;) {
+      const rows = statement.all(options.modelId, now, options.scopeKey, chunkRows, offset) as {
+        id: string;
+        vector: Uint8Array;
+      }[];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        if (row.id !== currentId) {
+          finalize();
+          currentId = row.id;
+        }
+        const vector = vectorFromBlob(row.vector);
+        if (vector.length !== dimensions) continue; // model or dimension changed
+        let score = 0;
+        for (let i = 0; i < dimensions; i += 1) score += (query[i] ?? 0) * (vector[i] ?? 0);
+        currentBest = Math.max(currentBest, score);
+      }
+      scannedChunks += rows.length;
+      bytesRead += rows.reduce((sum, row) => sum + row.vector.byteLength, 0);
+      offset += rows.length;
+      if (rows.length < chunkRows) break;
+    }
+    finalize();
+    db.exec("RELEASE dense_scan");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK TO dense_scan; RELEASE dense_scan");
+    } catch {
+      // preserve the original error
+    }
+    throw error;
   }
 
-  const minSimilarity = options.minSimilarity ?? Number.NEGATIVE_INFINITY;
-  const ids = [...best.entries()]
-    .filter(([, score]) => score >= minSimilarity)
-    .sort(([idA, a], [idB, b]) => b - a || (idA < idB ? -1 : 1))
-    .slice(0, options.limit ?? 10)
-    .map(([id]) => id);
-  return { ids, scannedDocuments: best.size, scannedChunks, bytesRead };
+  return { ids: top.map((entry) => entry.id), scannedDocuments, scannedChunks, bytesRead };
 }

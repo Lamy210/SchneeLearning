@@ -23,7 +23,8 @@ export class SearchService {
     let queryVector: Float32Array | undefined;
     try {
       const [vector] = await this.dense.model.embed([e5Input("query", raw)]);
-      if (vector && vector.length > 0) queryVector = l2Normalize(vector);
+      // An all-zero embedding has no direction and would rank every document.
+      if (vector && vector.some((value) => value !== 0)) queryVector = l2Normalize(vector);
     } catch {
       queryVector = undefined;
     }

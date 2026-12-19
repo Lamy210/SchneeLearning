@@ -36,6 +36,7 @@ export * from "./quality/diagnostic.js";
 export * from "./quality/learned-rules.js";
 export * from "./quality/rules.js";
 export * from "./retrieval/adaptive.js";
+export * from "./retrieval/dense/config.js";
 export * from "./retrieval/dense/model.js";
 export * from "./retrieval/dense/store.js";
 export * from "./retrieval/engine.js";

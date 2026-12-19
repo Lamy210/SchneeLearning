@@ -41,9 +41,16 @@ export const E5_MAX_TOKENS = 512;
 
 const CJK = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/u;
 
-/** Conservative token cost: one per CJK character, a quarter per other character. */
+/**
+ * Conservative token cost: one per CJK character, a quarter per ASCII letter
+ * or space, half per digit/punctuation and one per anything else (emoji and
+ * symbols tokenize badly). Over-estimating only makes chunks smaller.
+ */
 function tokenCost(char: string): number {
-  return CJK.test(char) ? 1 : 0.25;
+  if (CJK.test(char)) return 1;
+  if (/[A-Za-z\s]/.test(char)) return 0.25;
+  if (/[0-9\p{P}]/u.test(char)) return 0.5;
+  return 1;
 }
 
 /** Conservative token estimate used for chunking, never for truncation. */

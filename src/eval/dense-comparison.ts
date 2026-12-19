@@ -23,6 +23,10 @@ export interface DenseComparison {
     precisionAtK: number;
     p95LatencyMs: number;
   };
+  /** Per-category metric differences (DENSE-008). */
+  categoryDelta: Partial<
+    Record<EvalCategory, { cases: number; recallAtK: number; mrr: number; ndcgAtK: number }>
+  >;
   /** Cost side of the decision (DENSE-008). */
   memory: { rssBeforeBytes: number; rssAfterBytes: number; indexBytes: number };
   /** Cases whose query embedding failed; they ran without the dense arm. */
@@ -120,6 +124,23 @@ export async function compareDenseArms(options: {
     }),
   );
 
+  const categoryDelta: DenseComparison["categoryDelta"] = {};
+  const categories = new Set([
+    ...Object.keys(baseline.byCategory),
+    ...Object.keys(dense.byCategory),
+  ]) as Set<EvalCategory>;
+  for (const category of categories) {
+    const before = baseline.byCategory[category];
+    const after = dense.byCategory[category];
+    if (!before || !after) continue;
+    categoryDelta[category] = {
+      cases: after.cases,
+      recallAtK: after.recallAtK - before.recallAtK,
+      mrr: after.mrr - before.mrr,
+      ndcgAtK: after.ndcgAtK - before.ndcgAtK,
+    };
+  }
+
   const rssAfterBytes = rss();
   return {
     baseline,
@@ -131,6 +152,7 @@ export async function compareDenseArms(options: {
       precisionAtK: dense.aggregate.mean.precisionAtK - baseline.aggregate.mean.precisionAtK,
       p95LatencyMs: dense.p95LatencyMs - baseline.p95LatencyMs,
     },
+    categoryDelta,
     memory: {
       rssBeforeBytes,
       rssAfterBytes,

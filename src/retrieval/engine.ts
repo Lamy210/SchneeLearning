@@ -359,7 +359,10 @@ export class SearchEngine {
       }
     }
 
-    const fused = reciprocalRankFusion(arms, effectiveWeights, this.k);
+    // The adaptive plan tunes the lexical arms; an explicitly supplied dense
+    // query always runs and keeps its configured baseline weight.
+    const fusionWeights = { ...effectiveWeights, dense: this.weights.dense ?? 1 };
+    const fused = reciprocalRankFusion(arms, fusionWeights, this.k);
     for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
     const ordered = [...fused.entries()]
       .sort(([idA, scoreA], [idB, scoreB]) => {

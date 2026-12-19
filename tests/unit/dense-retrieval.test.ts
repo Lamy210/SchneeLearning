@@ -162,6 +162,24 @@ describe("vector storage", () => {
     db.close();
   });
 
+  it("embeds long documents in bounded batches", async () => {
+    const db = database();
+    const engine = new SearchEngine(db);
+    engine.upsertDocument({ id: "d1", kind: "lesson", scopeKey: SCOPE, title: "t", text: "x" });
+    const batches: number[] = [];
+    const model: EmbeddingModel = {
+      id: "fake-e5",
+      async embed(texts) {
+        batches.push(texts.length);
+        return texts.map(() => new Float32Array([1, 0]));
+      },
+    };
+    await indexDocumentVectors(db, model, { id: "d1", text: "あ".repeat(513 * 40) });
+    expect(batches.reduce((sum, size) => sum + size, 0)).toBeGreaterThan(16);
+    expect(Math.max(...batches)).toBeLessThanOrEqual(16);
+    db.close();
+  });
+
   it("invalidates on content change and on model change", async () => {
     const db = database();
     const engine = new SearchEngine(db);
@@ -231,6 +249,16 @@ describe("exact cosine scan", () => {
     expect(result.scannedDocuments).toBe(7);
     expect(result.ids).toHaveLength(7);
     expect(result.ids[0]).toBe("d000");
+
+    // The bounded top-k keeps the best entries in the same order.
+    const top3 = scanDenseVectors(db, {
+      modelId: "fake-e5",
+      scopeKey: SCOPE,
+      queryVector: new Float32Array([1, 0]),
+      limit: 3,
+      maxScanBytes: 144,
+    });
+    expect(top3.ids).toEqual(["d000", "d001", "d002"]);
     db.close();
   });
 
@@ -278,6 +306,7 @@ describe("exact cosine scan", () => {
     };
     add("ok", {});
     add("revoked", { status: "revoked" });
+    add("superseded", { status: "superseded" });
     add("expired", { expiresAt: "2000-01-01T00:00:00.000Z" });
     add("other-scope", { scopeKey: "org-b__repo-b" });
     add("other-model", {});
@@ -291,6 +320,20 @@ describe("exact cosine scan", () => {
       limit: 50,
     });
     expect(scan.ids).toEqual(["ok"]);
+    db.close();
+  });
+
+  it("returns nothing for an all-zero query vector", () => {
+    const db = database();
+    seed(db, 3);
+    const scan = scanDenseVectors(db, {
+      modelId: "fake-e5",
+      scopeKey: SCOPE,
+      queryVector: new Float32Array([0, 0]),
+      now: NOW,
+    });
+    expect(scan.ids).toEqual([]);
+    expect(scan.scannedChunks).toBe(0);
     db.close();
   });
 
@@ -354,14 +397,22 @@ describe("engine dense arm", () => {
 
   it("reports the dense arm as degraded when it fails", () => {
     const db = database();
-    db.exec("DROP TABLE doc_vectors");
     const engine = new SearchEngine(db);
-    const response = engine.search("anything", {
+    engine.upsertDocument({
+      id: "d1",
+      kind: "lesson",
+      scopeKey: SCOPE,
+      title: "cache",
+      text: "cache invalidation",
+    });
+    db.exec("DROP TABLE doc_vectors");
+    const response = engine.search("cache", {
       scopeKey: SCOPE,
       dense: { modelId: "fake-e5", queryVector: new Float32Array([1]) },
     });
     expect(response.plan.degraded).toContain("dense");
-    expect(response.hits).toEqual([]);
+    // Error isolation: the lexical arms still answer.
+    expect(response.hits.map((hit) => hit.documentId)).toContain("d1");
     db.close();
   });
 });
@@ -403,6 +454,19 @@ describe("search service", () => {
       id: "fake-e5",
       async embed() {
         throw new EmbeddingUnavailableError("load-failed", "boom");
+      },
+    };
+    const service = new SearchService(seededEngine(), { model });
+    const response = await service.search("キャッシュ", { scopeKey: SCOPE });
+    expect(response.plan.degraded).toContain("dense");
+    expect(response.hits.map((hit) => hit.documentId)).toContain("d1");
+  });
+
+  it("treats an all-zero embedding as unavailable", async () => {
+    const model: EmbeddingModel = {
+      id: "fake-e5",
+      async embed(texts) {
+        return texts.map(() => new Float32Array([0, 0, 0, 0, 0]));
       },
     };
     const service = new SearchService(seededEngine(), { model });
@@ -557,6 +621,9 @@ describe("dense vs lexical evaluation", () => {
       result.baseline.aggregate.mean.recallAtK,
     );
     expect(result.delta.recallAtK).toBeGreaterThan(0);
+    expect(result.categoryDelta["ja-en"]).toEqual(
+      expect.objectContaining({ cases: 1, recallAtK: expect.any(Number) }),
+    );
     expect(typeof result.delta.p95LatencyMs).toBe("number");
     expect(result.memory.rssBeforeBytes).toBeGreaterThan(0);
     expect(result.memory.rssAfterBytes).toBeGreaterThan(0);
