@@ -1,4 +1,4 @@
-import { cosine, textFeatures } from "../retrieval/feature-hash.js";
+import { cosine, idfWeights, textFeatures, weightedNormalized } from "../retrieval/feature-hash.js";
 import { normalizeForMatching, segmentJapanese, tokenizeWords } from "../retrieval/text.js";
 import { scopeKeyOf } from "../shared/config.js";
 import type { CorpusDocument, EvalCase } from "./dataset.js";
@@ -26,7 +26,13 @@ export interface BaselineDocument {
 export interface BaselineOptions {
   k?: number;
   /** The full pipeline as a black box; required for B9. */
-  schnee?: (query: string) => string[];
+  schnee?: (query: string) => string[] | SchneeBaselineResult;
+}
+
+/** What the real pipeline returns; `noAnswer` is its own decision, not a guess. */
+export interface SchneeBaselineResult {
+  ids: string[];
+  noAnswer: boolean;
 }
 
 function tokens(text: string): string[] {
@@ -40,14 +46,27 @@ function documentText(document: BaselineDocument): string {
   return `${document.title}\n${document.text}`;
 }
 
+/** B1 as documented: whitespace split, every token must match (AND). */
 function keywordScores(query: string, documents: readonly BaselineDocument[]): Map<string, number> {
-  const queryTokens = [...new Set(tokens(query))];
+  const queryTokens = [
+    ...new Set(
+      query
+        .trim()
+        .split(/\s+/u)
+        .filter((token) => token.length > 0)
+        .map((token) => token.toLowerCase()),
+    ),
+  ];
   const scores = new Map<string, number>();
+  if (queryTokens.length === 0) return scores;
   for (const document of documents) {
     const haystack = normalizeForMatching(documentText(document));
-    let score = 0;
-    for (const token of queryTokens) if (haystack.includes(token)) score += 1;
-    if (score > 0) scores.set(document.id, score);
+    if (!queryTokens.every((token) => haystack.includes(token))) continue;
+    const occurrences = queryTokens.reduce(
+      (total, token) => total + haystack.split(token).length - 1,
+      0,
+    );
+    scores.set(document.id, occurrences);
   }
   return scores;
 }
@@ -106,16 +125,19 @@ function trigramScores(query: string, documents: readonly BaselineDocument[]): M
   return scores;
 }
 
+/** B4 = the search engine's feature representation: IDF, log1p, L2, cosine. */
 function featureScores(query: string, documents: readonly BaselineDocument[]): Map<string, number> {
-  const queryVector = textFeatures(query);
+  const documentVectors = documents.map((document) => textFeatures(documentText(document)));
+  const idf = idfWeights(documentVectors);
+  const queryVector = weightedNormalized(textFeatures(query), idf);
   const scores = new Map<string, number>();
-  for (const document of documents) {
+  documents.forEach((document, index) => {
     const score = cosine(
-      Float32Array.from(queryVector),
-      Float32Array.from(textFeatures(documentText(document))),
+      queryVector,
+      weightedNormalized(documentVectors[index] as Float64Array, idf),
     );
     if (score > 0) scores.set(document.id, score);
-  }
+  });
   return scores;
 }
 
@@ -130,8 +152,17 @@ export function rankBaseline(
   documents: readonly BaselineDocument[],
   options: BaselineOptions = {},
 ): string[] {
+  const seen = new Set<string>();
+  for (const document of documents) {
+    if (seen.has(document.id)) throw new Error(`duplicate document id: ${document.id}`);
+    seen.add(document.id);
+  }
   if (baseline === "B0") return [];
-  if (baseline === "B9") return (options.schnee?.(query) ?? []).slice(0, options.k ?? 10);
+  if (baseline === "B9") {
+    const result = options.schnee?.(query) ?? [];
+    const ids = Array.isArray(result) ? result : result.ids;
+    return ids.slice(0, options.k ?? 10);
+  }
   const scores =
     baseline === "B1"
       ? keywordScores(query, documents)
@@ -151,7 +182,7 @@ export interface BaselineSuiteOptions {
   corpus: readonly CorpusDocument[];
   k?: number;
   /** Required to evaluate B9; the engine is driven through its public search. */
-  schnee?: (query: string, scopeKey: string) => string[];
+  schnee?: (query: string, scopeKey: string, k: number) => SchneeBaselineResult;
   baselines?: readonly BaselineId[];
 }
 
@@ -180,9 +211,10 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
           title: document.title,
           text: document.text,
         }));
+      const schnee = baseline === "B9" ? options.schnee?.(item.query, scopeKey, k) : undefined;
       const ranked =
         baseline === "B9"
-          ? (options.schnee?.(item.query, scopeKey) ?? [])
+          ? (schnee?.ids ?? [])
           : rankBaseline(baseline, item.query, documents, { k });
       const byId = new Map(options.corpus.map((document) => [document.docId, document]));
       return {
@@ -204,7 +236,9 @@ export function runBaselineSuite(options: BaselineSuiteOptions): BaselineSuiteRe
             duplicateOf: document?.duplicateOf ?? null,
           };
         }),
-        noAnswer: ranked.length === 0,
+        // B9 reports the pipeline's own decision; baselines can only infer it.
+        noAnswer:
+          baseline === "B9" ? (schnee?.noAnswer ?? ranked.length === 0) : ranked.length === 0,
         appliedSkills: [],
       };
     });
