@@ -7,6 +7,7 @@ export * from "./connect/conformance/fixtures.js";
 export * from "./connect/conformance/kit.js";
 export * from "./connect/contract/types.js";
 export * from "./connect/opencode/adapter.js";
+export * from "./connect/paperclip/adapter.js";
 export * from "./connect/shared/common-event.js";
 export * from "./connect/shared/hook.js";
 export * from "./connect/shared/scrub.js";
