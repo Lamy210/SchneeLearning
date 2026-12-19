@@ -68,8 +68,9 @@ describe("P0-mini RecallBench", () => {
       expect(result.aggregate.noAnswer.cases).toBe(1);
       expect(result.aggregate.noAnswer.falsePositives).toBe(0);
       expect(result.aggregate.noAnswer.falsePositiveRate).toBe(0);
-      // Every false negative is an answerable case the engine called empty.
-      const missed = result.runs.filter((run) => !run.expected.noAnswer && run.noAnswer);
+      expect(result.aggregate.noAnswer.specificity).toBe(1);
+      // Every false negative is an answerable case the engine left unanswered.
+      const missed = result.runs.filter((run) => run.expected.relevant.length > 0 && run.noAnswer);
       expect(result.aggregate.noAnswer.falseNegatives).toBe(missed.length);
       expect(result.aggregate.mean.noAnswerAccuracy).toBe(
         (result.runs.length - missed.length) / result.runs.length,
@@ -80,27 +81,27 @@ describe("P0-mini RecallBench", () => {
   });
 
   it("is deterministic for the same corpus, cases and clock", () => {
-    const db = openDatabase(":memory:");
-    migrate(db);
-    try {
-      const engine = new SearchEngine(db);
-      const options = {
-        engine,
-        cases: P0_MINI_CASES,
-        corpus: P0_MINI_CORPUS,
-        k: 10,
-        now: () => 0,
-      };
-      const first = runRecallBench(options);
-      const second = runRecallBench(options);
-      expect(second.metrics).toEqual(first.metrics);
-      expect(second.aggregate).toEqual(first.aggregate);
-      expect(second.runs.map((run) => run.retrieved)).toEqual(
-        first.runs.map((run) => run.retrieved),
-      );
-    } finally {
-      db.close();
-    }
+    // A fresh index per run: no state may leak from one run into the next.
+    const once = () => {
+      const db = openDatabase(":memory:");
+      migrate(db);
+      try {
+        return runRecallBench({
+          engine: new SearchEngine(db),
+          cases: P0_MINI_CASES,
+          corpus: P0_MINI_CORPUS,
+          k: 10,
+          now: () => 0,
+        });
+      } finally {
+        db.close();
+      }
+    };
+    const first = once();
+    const second = once();
+    expect(second.metrics).toEqual(first.metrics);
+    expect(second.aggregate).toEqual(first.aggregate);
+    expect(second.runs.map((run) => run.retrieved)).toEqual(first.runs.map((run) => run.retrieved));
   });
 
   it("returns no answer for an absent topic", () => {

@@ -35,8 +35,10 @@ export interface CaseMetrics {
   mrr: number;
   ndcgAtK: number;
   hitRateAtK: number;
-  /** The case has no relevant document; the system should say so. */
-  expectedNoAnswer: boolean;
+  /** The case has at least one relevant document (the FPR denominator). */
+  hasRelevant: boolean;
+  /** The system returned an answer or at least one result. */
+  answered: boolean;
   noAnswerCorrect: boolean;
   skillRoutingCorrect: boolean;
   unauthorized: number;
@@ -100,7 +102,8 @@ export function evaluateCase(run: CaseRun, k = 10): CaseMetrics {
     mrr,
     ndcgAtK,
     hitRateAtK,
-    expectedNoAnswer: run.expected.noAnswer,
+    hasRelevant: run.expected.relevant.length > 0,
+    answered: !run.noAnswer || top.length > 0,
     noAnswerCorrect: run.noAnswer === run.expected.noAnswer,
     skillRoutingCorrect,
     unauthorized,
@@ -166,11 +169,20 @@ export interface AggregateMetrics {
     invalid: number;
     duplicate: number;
   };
-  /** No-answer behavior: false positives answered an unanswerable query. */
+  /**
+   * No-answer confusion matrix (RB §4.1): the formal metric is balanced
+   * accuracy; sensitivity, specificity and FPR are reported separately.
+   */
   noAnswer: {
+    /** Unanswerable cases (no relevant document). */
     cases: number;
+    answerable: number;
+    /** Answered an unanswerable query / missed an answerable one. */
     falsePositives: number;
     falseNegatives: number;
+    sensitivity: number;
+    specificity: number;
+    balancedAccuracy: number;
     falsePositiveRate: number;
   };
   latency: { p50: number; p95: number; p99: number };
@@ -201,11 +213,19 @@ export function aggregateMetrics(cases: readonly CaseMetrics[], k = 10): Aggrega
     duplicate: rate(cases.reduce((sum, item) => sum + item.duplicate, 0)),
   };
 
-  const noAnswerCases = cases.filter((item) => item.expectedNoAnswer);
-  const falsePositives = noAnswerCases.filter((item) => !item.noAnswerCorrect).length;
-  const falseNegatives = cases.filter(
-    (item) => !item.expectedNoAnswer && !item.noAnswerCorrect,
-  ).length;
+  const unanswerable = cases.filter((item) => !item.hasRelevant);
+  const falsePositives = unanswerable.filter((item) => item.answered).length;
+  const falseNegatives = cases.filter((item) => item.hasRelevant && !item.answered).length;
+  const answerable = cases.length - unanswerable.length;
+  const sensitivity = answerable === 0 ? 0 : (answerable - falseNegatives) / answerable;
+  const specificity = unanswerable.length === 0 ? 0 : 1 - falsePositives / unanswerable.length;
+  // With a single class present, balanced accuracy is that class's rate.
+  const balancedAccuracy =
+    unanswerable.length === 0
+      ? sensitivity
+      : answerable === 0
+        ? specificity
+        : (sensitivity + specificity) / 2;
 
   const latencies = cases
     .flatMap((item) => (item.latencyMs !== undefined ? [item.latencyMs] : []))
@@ -237,10 +257,14 @@ export function aggregateMetrics(cases: readonly CaseMetrics[], k = 10): Aggrega
     },
     rates,
     noAnswer: {
-      cases: noAnswerCases.length,
+      cases: unanswerable.length,
+      answerable,
       falsePositives,
       falseNegatives,
-      falsePositiveRate: noAnswerCases.length === 0 ? 0 : falsePositives / noAnswerCases.length,
+      sensitivity,
+      specificity,
+      balancedAccuracy,
+      falsePositiveRate: unanswerable.length === 0 ? 0 : falsePositives / unanswerable.length,
     },
     latency: {
       p50: percentile(latencies, 0.5),
