@@ -22,6 +22,7 @@ export * from "./eval/p0-mini.js";
 export * from "./eval/random.js";
 export * from "./eval/report.js";
 export * from "./eval/runner.js";
+export * from "./eval/stats.js";
 export * from "./learning/candidates.js";
 export * from "./learning/cause.js";
 export * from "./learning/episode.js";
