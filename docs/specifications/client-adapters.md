@@ -10,7 +10,7 @@
 
 ## 1. 目的
 
-Claude CodeとOpenCodeをP0から同等のファーストクラスクライアントとして接続する。クライアント固有のアダプターと共通学習コアを分離し、片方の変更が他方やコアを壊さない構造にする。
+Claude CodeとOpenCodeをP0から同等のファーストクラスクライアントとして接続する。Codex と Paperclip は同じ共通契約で接続する（P1）。クライアント固有のアダプターと共通学習コアを分離し、片方の変更が他方やコアを壊さない構造にする。
 
 ## 2. 共通契約
 
@@ -18,7 +18,7 @@ TypeScriptインターフェース（実装は `src/connect/contract/`）。す�
 
 ```ts
 interface ClientAdapter {
-  readonly id: ClientId;                    // "claude-code" | "opencode"
+  readonly id: ClientId;                    // "claude-code" | "opencode" | "codex" | "paperclip"
   readonly version: string;
   capabilities(): Promise<CapabilitySet>;   // CapabilityDiscovery
   events: EventCollector;
@@ -168,13 +168,41 @@ interface ModelProvider {
 - PluginはOpenCodeプロセス内で動くため、重い処理を置かない。SQLite書込は短く、失敗は握りつぶさずログに残す。
 - `tool.execute.before` で例外を投げるとブロックになるため、Schneeの学習処理はブロックを起こさない経路のみを使う（収集はafter/event）。
 
-## 6. Skill連携
+## 6. Codex アダプター
+
+### 6.1 利用する公式機能（確認済み 2026-12-19）
+
+- **Hooks**（`.codex/hooks.json` または `config.toml` の `[[hooks.*]]`）: Claude Code と同形のペイロード（`hook_event_name`, `session_id`, `tool_name`, `tool_input`）で `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SessionEnd`, `PreCompact`, `PostCompact` 等。プロジェクトフックは信頼済みプロジェクトで `/hooks` レビュー後に有効になる（Codex CLI 0.114.0 以降）。
+- **Skills**: `.agents/skills/`（プロジェクト）、`~/.codex/skills/`（個人）。
+- **MCP**: `.codex/config.toml` での MCP サーバー登録。
+- **AGENTS.md**: 指示文の読み込み（学習データの正本としては使わない）。
+- 認証情報（`~/.codex/auth.json` 等）は読取・保存・転送しない（CLNT-004, CLNT-CX-036）。
+
+### 6.2 マッピング
+
+| Schneeイベント | Codex | 備考 |
+| --- | --- | --- |
+| `session.started` | `SessionStart` | source |
+| `prompt.submitted` | `UserPromptSubmit` | |
+| `tool.completed` | `PostToolUse` | 成功 |
+| `tool.failed` | `PostToolUseFailure` | 失敗 |
+| `agent.response` | `Stop` | 応答完了 |
+| `session.checkpoint` | `PreCompact` / `PostCompact` | 圧縮前後はジョブで表現 |
+| `session.ended` | `SessionEnd` | reason |
+
+### 6.3 制約
+
+- フックのない旧バージョンでは `notify`（`agent-turn-complete`）のみで縮退し、警告を `schnee doctor` に集約する。
+- セッション履歴の内部形式は非公開・変更されうる。公式の export 手段がないため取込は「未対応」と報告する。
+- フックは短命に保ち、イベントとジョブの登録のみ行う（CLNT-002）。
+
+## 7. Skill連携
 
 - 共通 `SkillAdapter` が `Active` のみを配布する。既定は管理型MCPロードで、互換モード（ネイティブSkillsディレクトリ）は明示設定時のみ。実行可能Skillは実行直前に再検証する。
 - エクスポート先は設定で明示。未承認候補を置かない（SKILL-040）。
 - クライアント標準のSkillsディレクトリを乗っ取らない。既存ファイルはバックアップとマニフェストで管理し、無断上書きしない。
 
-## 7. モデル利用（ModelProvider）
+## 8. モデル利用（ModelProvider）
 
 | ID | 要件 |
 | --- | --- |
@@ -187,23 +215,23 @@ interface ModelProvider {
 
 MCP sampling のClaude Code/OpenCodeにおける対応有無は**実装時に確認**する（未確認事項）。
 
-## 8. 互換性マトリクス（初期）
+## 9. 互換性マトリクス（初期）
 
-| 機能 | Claude Code | OpenCode | 必須度 |
-| --- | --- | --- | --- |
-| イベント収集（プロンプト/ツール/停止） | ○ hooks | ○ plugin hooks | P0 |
-| セッション開始・終了 | ○ | ○（一部イベント差異） | P0 |
-| コンパクション検知 | ○ Pre/PostCompact | ○ compactingイベント | P0 |
-| 文脈注入 | ○ UserPromptSubmit | ○ chat.message / context hook | P0 |
-| Skillエクスポート | ○（.claude/skills） | ○（.opencode/skills） | P0 |
-| MCP検索 | ○ | ○ | P0 |
-| サブエージェント | ○ | 要確認 | P1 |
-| モデル提供 | MCP sampling 要確認 | sampling 要確認 | P1 |
-| セッション履歴の直接取込 | 要確認 | 要確認 | P1 |
+| 機能 | Claude Code | OpenCode | Codex | 必須度 |
+| --- | --- | --- | --- | --- |
+| イベント収集（プロンプト/ツール/停止） | ○ hooks | ○ plugin hooks | ○ hooks | P0 |
+| セッション開始・終了 | ○ | ○（一部イベント差異） | ○ | P0 |
+| コンパクション検知 | ○ Pre/PostCompact | ○ compactingイベント | ○ Pre/PostCompact | P0 |
+| 文脈注入 | ○ UserPromptSubmit | ○ chat.message / context hook | ○ UserPromptSubmit | P0 |
+| Skillエクスポート | ○（.claude/skills） | ○（.opencode/skills） | ○（.agents/skills） | P0 |
+| MCP検索 | ○ | ○ | ○ | P0 |
+| サブエージェント | ○ | 要確認 | 要確認 | P1 |
+| モデル提供 | MCP sampling 要確認 | sampling 要確認 | 要確認 | P1 |
+| セッション履歴の直接取込 | 要確認 | 要確認 | 未対応 | P1 |
 
 凡例: ○=文書化された機能で設計可能、要確認=公式仕様を実装時に確認。
 
-## 9. 統合テスト
+## 10. 統合テスト
 
 - 両クライアントのフックを模擬するテストハーネス（実クライアントなしでイベント列を再生）。
 - 実クライアントを使うスモークテストは、バージョンを固定し、ネットワーク不要で実行する。
@@ -211,7 +239,7 @@ MCP sampling のClaude Code/OpenCodeにおける対応有無は**実装時に確
 - フックのタイムアウト・失敗・部分イベントを注入し、縮退を確認する。
 - クライアント更新時の互換性チェックを `schnee doctor --clients` で実行できる。
 
-## 10. 受入条件
+## 11. 受入条件
 
 | ID | 条件 |
 | --- | --- |
@@ -222,7 +250,7 @@ MCP sampling のClaude Code/OpenCodeにおける対応有無は**実装時に確
 | CLNT-AC-05 | 未知バージョンで警告し、基本機能が動作する。 |
 | CLNT-AC-06 | 未承認Skillがクライアントの自動ロードパスに書き出されない。 |
 
-## 11. 未決事項
+## 12. 未決事項
 
 - MCP sampling の両クライアントでの対応状況。
 - OpenCode のセッション終了・履歴保存形式。

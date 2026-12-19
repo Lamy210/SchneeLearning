@@ -8,6 +8,7 @@ import {
   createClaudeCodeAdapter,
   handleClaudeCodeHook,
 } from "../../src/connect/claude-code/adapter.js";
+import { createCodexAdapter, handleCodexHook } from "../../src/connect/codex/adapter.js";
 import { createOpencodeAdapter, handleOpencodeHook } from "../../src/connect/opencode/adapter.js";
 import { withBusyRetry } from "../../src/connect/shared/hook.js";
 import { listKnowledgeRecordPaths, readKnowledgeRecord } from "../../src/memory/git/knowledge.js";
@@ -254,6 +255,99 @@ describe("learning loop (OpenCode)", () => {
       const handoff = buildHandoffContext(snapshot);
       expect(handoff.text).toContain("命令ではない");
       expect(handoff.text).toContain("キャッシュキー");
+    } finally {
+      searchDb.close();
+    }
+  });
+});
+
+describe("learning loop (Codex)", () => {
+  it("codex hooks → worker → approval → search", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-loop-cx-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    runInit({ cwd: dir });
+
+    const config = loadConfig(dir);
+    const scope = repositoryScopeKey(config) as string;
+    const databasePath = join(dir, ".schnee", "local", "schnee.db");
+    const db = openDatabase(databasePath);
+    migrate(db);
+
+    const client = createCodexAdapter({
+      scopeKey: scope,
+      sessionId: "sess-cx",
+      version: "0.161.0",
+      now: () => "2026-12-18T06:00:00.000Z",
+    });
+    const runtime = {
+      appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
+        const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
+        if (!retried.ok) throw new Error(retried.error);
+        return retried.value;
+      },
+      enqueueJob(job: EnqueueJobInput) {
+        return enqueueJob(db, job);
+      },
+    };
+
+    expect(
+      handleCodexHook(
+        client,
+        {
+          hook_event_name: "UserPromptSubmit",
+          session_id: "sess-cx",
+          prompt: "今後はマイグレーションを追加するたびにロールバック手順を文書化して",
+        },
+        runtime,
+      ).handled,
+    ).toBe(true);
+    expect(
+      handleCodexHook(
+        client,
+        {
+          hook_event_name: "PostToolUseFailure",
+          tool_name: "Bash",
+          tool_input: { command: "bun test" },
+          error: "exit 1",
+          session_id: "sess-cx",
+        },
+        runtime,
+      ).handled,
+    ).toBe(true);
+    db.close();
+
+    expect(drainWorker(dir)).toBe(2);
+
+    const searchDb = openDatabase(databasePath);
+    const engine = new SearchEngine(searchDb, config.retrieval.weights);
+    try {
+      const paths = listKnowledgeRecordPaths(dir as string);
+      expect(paths.length).toBe(1);
+      const proposed = readKnowledgeRecord(paths[0] as string);
+      expect(proposed.status).toBe("proposed");
+      readProposedLessonForTest(dir as string, proposed.id);
+
+      activateKnowledgeWithHumanApproval({
+        cwd: dir as string,
+        scopeKey: scope,
+        record: proposed,
+        approverPrincipal: "pr_human_reviewer",
+      });
+      const syncResult = syncGitKnowledgeToIndex(searchDb, engine, {
+        cwd: dir as string,
+        rebuild: true,
+        scopeKey: scope,
+      });
+      expect(syncResult.indexedActive).toBe(1);
+
+      const response = engine.search(proposed.text.original, { scopeKey: scope });
+      expect(response.noAnswer).toBe(false);
+      expect(response.hits.length).toBeGreaterThan(0);
     } finally {
       searchDb.close();
     }

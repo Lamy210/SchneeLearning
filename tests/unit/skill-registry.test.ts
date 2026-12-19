@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -234,5 +234,63 @@ describe("skill export", () => {
         expect.stringContaining("not in the manifest"),
       ]),
     );
+  });
+
+  it("restricts the export to requested ids and keeps the manifest consistent", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([
+      { record: record(), approval: approval() },
+      {
+        record: record({ id: "sk_2", lineageId: "lin_2" }),
+        approval: approval({ subjectId: "sk_2" }),
+      },
+    ]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+      onlyIds: ["sk_2"],
+    });
+    expect(outcome.written).toEqual(["sk_2"]);
+    expect(outcome.entries.map((entry) => entry.id)).toEqual(["sk_2"]);
+    expect(existsSync(join(target, "sk_1"))).toBe(false);
+    expect(verifySkillExport(target)).toEqual(expect.objectContaining({ ok: true }));
+  });
+
+  it("previews with dryRun without touching the filesystem", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    const preview = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+      dryRun: true,
+    });
+    expect(preview.written).toEqual(["sk_1"]);
+    expect(existsSync(target)).toBe(false);
+
+    exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+    });
+    const removalPreview = exportActiveSkills({
+      registry: registryWith([{ record: record({ status: "revoked" }), approval: approval() }]),
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      now: NOW,
+      dryRun: true,
+    });
+    expect(removalPreview.removed).toEqual(["sk_1"]);
+    expect(existsSync(join(target, "sk_1", SKILL_ENTRY_FILE))).toBe(true);
   });
 });

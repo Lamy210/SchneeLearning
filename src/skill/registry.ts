@@ -157,6 +157,10 @@ export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions,
   targetDir: string;
   /** Renders the SKILL.md body; defaults to a manifest summary. */
   renderSkill?: (record: SkillVersionRecord) => string;
+  /** Compute the outcome without writing, removing or updating the manifest. */
+  dryRun?: boolean;
+  /** Restrict the export to these skill ids; stale cleanup still applies. */
+  onlyIds?: readonly string[];
 }
 
 export interface ExportOutcome {
@@ -198,13 +202,20 @@ function defaultRender(record: SkillVersionRecord): string {
 export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOutcome {
   const now = options.now ?? new Date().toISOString();
   const previous = readManifest(options.targetDir);
-  const { exportable, skipped } = selectExportableSkills({
+  const selection = selectExportableSkills({
     entries: options.registry.list(options.scopeKey),
     scopeKey: options.scopeKey,
     isAuthorized: options.isAuthorized,
     now,
   });
-  mkdirSync(options.targetDir, { recursive: true, mode: 0o700 });
+  const onlyIds = options.onlyIds ? new Set(options.onlyIds) : undefined;
+  const exportable = onlyIds
+    ? selection.exportable.filter((entry) => onlyIds.has(entry.record.id))
+    : selection.exportable;
+  const skipped = onlyIds
+    ? selection.skipped.filter((entry) => onlyIds.has(entry.id))
+    : selection.skipped;
+  if (!options.dryRun) mkdirSync(options.targetDir, { recursive: true, mode: 0o700 });
 
   const render = options.renderSkill ?? defaultRender;
   const entries: SkillExportEntry[] = [];
@@ -226,8 +237,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
         continue;
       }
     }
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeFileSync(path, body, { mode: 0o600 });
+    if (!options.dryRun) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      writeFileSync(path, body, { mode: 0o600 });
+    }
     written.push(record.id);
     entries.push({
       id: record.id,
@@ -250,21 +263,25 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
       skipped.push({ id: stale.id, reason: "stale file was modified; left in place" });
       continue;
     }
-    rmSync(path);
-    rmSync(directory, { recursive: true, force: true });
+    if (!options.dryRun) {
+      rmSync(path);
+      rmSync(directory, { recursive: true, force: true });
+    }
     removed.push(stale.id);
   }
 
-  const manifest: SkillExportManifest = {
-    schemaVersion: 1,
-    scopeKey: options.scopeKey,
-    generatedAt: now,
-    entries,
-  };
   const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
-  const temporary = `${manifestPath}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, manifestPath);
+  if (!options.dryRun) {
+    const manifest: SkillExportManifest = {
+      schemaVersion: 1,
+      scopeKey: options.scopeKey,
+      generatedAt: now,
+      entries,
+    };
+    const temporary = `${manifestPath}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temporary, manifestPath);
+  }
 
   return { written, removed, skipped, manifestPath, entries };
 }

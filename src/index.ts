@@ -1,4 +1,5 @@
 export * from "./connect/claude-code/adapter.js";
+export * from "./connect/codex/adapter.js";
 export * from "./connect/conformance/fixtures.js";
 export * from "./connect/conformance/kit.js";
 export * from "./connect/contract/types.js";
