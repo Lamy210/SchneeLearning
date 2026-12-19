@@ -46,7 +46,7 @@ export function activateKnowledgeWithHumanApproval(input: {
     rationale: "integration test human approval",
     evidence: [],
     createdAt: now,
-    expiresAt: "2027-12-18T12:00:00.000Z",
+    expiresAt: "2099-01-01T00:00:00.000Z",
     scopeKey: input.scopeKey,
     ...(input.record.risk === "R2"
       ? { humanProofRef: "hap_00000000000000000000000001" as const }

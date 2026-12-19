@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { runInit } from "../../src/cli/commands/init.js";
 import {
@@ -19,8 +20,14 @@ import { type EnqueueJobInput, enqueueJob } from "../../src/memory/local/jobs.js
 import { SearchEngine } from "../../src/retrieval/engine.js";
 import { loadConfig } from "../../src/shared/config.js";
 import { repositoryScopeKey } from "../../src/shared/scope.js";
+import { compileInputFromKnowledge, compileSkill } from "../../src/skill/evolution.js";
 import type { ApprovalBinding, SkillVersionRecord } from "../../src/skill/record.js";
-import { SKILL_ENTRY_FILE, SkillRegistry, verifySkillExport } from "../../src/skill/registry.js";
+import {
+  SKILL_ENTRY_FILE,
+  SKILL_MANIFEST_FILE,
+  SkillRegistry,
+  verifySkillExport,
+} from "../../src/skill/registry.js";
 import { runWorkerOnce } from "../../src/worker/runner.js";
 import { activateKnowledgeWithHumanApproval } from "../helpers/approve-knowledge-fixture.js";
 
@@ -111,124 +118,186 @@ function approval(overrides: Partial<ApprovalBinding> = {}): ApprovalBinding {
 }
 
 describe("Codex fixture E2E (CLNT-CX-037)", () => {
-  it("replays fixture hooks → events → candidate → approval → search", () => {
+  it("replays fixture hooks → events → candidate → approval → search → skill export", async () => {
     dir = setupRepo("schnee-codex-fixture-");
     const cwd = dir;
     const config = loadConfig(cwd);
     const scope = repositoryScopeKey(config) as string;
     const databasePath = join(cwd, ".schnee", "local", "schnee.db");
-    const db = openDatabase(databasePath);
-    migrate(db);
 
+    // 1. Fixture replay through the real hook handler into the local event store.
     const warnings: string[] = [];
-    const client = createCodexAdapter({
-      scopeKey: scope,
-      sessionId: FIXTURE.sessionId,
-      version: FIXTURE.version,
-      now: () => NOW,
-    });
-    const runtime = {
-      appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
-        const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
-        if (!retried.ok) throw new Error(retried.error);
-        return retried.value;
-      },
-      enqueueJob(job: EnqueueJobInput) {
-        return enqueueJob(db, job);
-      },
-      warn(message: string) {
-        warnings.push(message);
-      },
-    };
+    const db = openDatabase(databasePath);
+    try {
+      migrate(db);
+      const client = createCodexAdapter({
+        scopeKey: scope,
+        sessionId: FIXTURE.sessionId,
+        version: FIXTURE.version,
+        now: () => NOW,
+      });
+      const runtime = {
+        appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
+          const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
+          if (!retried.ok) throw new Error(retried.error);
+          return retried.value;
+        },
+        enqueueJob(job: EnqueueJobInput) {
+          return enqueueJob(db, job);
+        },
+        warn(message: string) {
+          warnings.push(message);
+        },
+      };
 
-    for (const hook of FIXTURE.hooks) {
-      const outcome = handleCodexHook(client, hook, runtime);
-      expect(outcome.handled, String(hook.hook_event_name)).toBe(true);
-      expect(outcome.error).toBeUndefined();
+      for (const hook of FIXTURE.hooks) {
+        const outcome = handleCodexHook(client, hook, runtime);
+        expect(outcome.handled, String(hook.hook_event_name)).toBe(true);
+        expect(outcome.error).toBeUndefined();
+      }
+      for (const hook of FIXTURE.unknownHooks) {
+        // Ignored and recorded, never thrown (CLNT-CX-032).
+        expect(handleCodexHook(client, hook, runtime).handled).toBe(false);
+      }
+      expect(warnings).toEqual([expect.stringContaining("SomethingNew")]);
+
+      const stored = (db.prepare("SELECT type FROM events").all() as { type: string }[]).map(
+        (row) => row.type,
+      );
+      expect(stored.sort()).toEqual([...FIXTURE.expectedEvents].sort());
+
+      // Compaction is a job, not an event, and carries its phase.
+      const checkpoints = db
+        .prepare("SELECT payload FROM jobs WHERE type = 'session.checkpoint'")
+        .all() as { payload: string }[];
+      expect(checkpoints).toHaveLength(FIXTURE.expectedCheckpointJobs);
+      expect(JSON.parse(checkpoints[0]?.payload ?? "{}")).toEqual({
+        phase: "pre",
+        sessionId: FIXTURE.sessionId,
+      });
+    } finally {
+      db.close();
     }
-    for (const hook of FIXTURE.unknownHooks) {
-      // Ignored and recorded, never thrown (CLNT-CX-032).
-      expect(handleCodexHook(client, hook, runtime).handled).toBe(false);
-    }
-    expect(warnings).toEqual([expect.stringContaining("SomethingNew")]);
 
-    const stored = (db.prepare("SELECT type FROM events").all() as { type: string }[]).map(
-      (row) => row.type,
-    );
-    expect(stored.sort()).toEqual([...FIXTURE.expectedEvents].sort());
-    db.close();
-
-    // One learning job per event plus the compaction checkpoint.
+    // 2. Worker: one learning job per event plus the checkpoint.
     expect(drainWorker(cwd)).toBe(FIXTURE.expectedEvents.length + FIXTURE.expectedCheckpointJobs);
 
-    const searchDb = openDatabase(databasePath);
-    const engine = new SearchEngine(searchDb, config.retrieval.weights);
+    // 3. Candidate → approval → search.
+    let searchDb: DatabaseSync | undefined;
     try {
+      searchDb = openDatabase(databasePath);
+      const engine = new SearchEngine(searchDb, config.retrieval.weights);
       const paths = listKnowledgeRecordPaths(cwd);
-      expect(paths.length).toBe(1);
+      expect(paths).toHaveLength(1);
       const proposed = readKnowledgeRecord(paths[0] as string);
       expect(proposed.status).toBe("proposed");
+      // The candidate derives from the fixture prompt, not from some other event.
+      expect(proposed.text.original).toContain("フィクスチャ");
       readProposedLessonForTest(cwd, proposed.id);
 
-      activateKnowledgeWithHumanApproval({
+      // Proposed knowledge is never searchable, even after indexing.
+      const beforeSync = syncGitKnowledgeToIndex(searchDb, engine, {
+        cwd,
+        rebuild: true,
+        scopeKey: scope,
+      });
+      expect(beforeSync.indexedActive).toBe(0);
+      expect(engine.search("フィクスチャ", { scopeKey: scope }).noAnswer).toBe(true);
+
+      const approved = activateKnowledgeWithHumanApproval({
         cwd,
         scopeKey: scope,
         record: proposed,
         approverPrincipal: "pr_human_reviewer",
       });
-      const syncResult = syncGitKnowledgeToIndex(searchDb, engine, {
+      const afterSync = syncGitKnowledgeToIndex(searchDb, engine, {
         cwd,
         rebuild: true,
         scopeKey: scope,
       });
-      expect(syncResult.indexedActive).toBe(1);
-
-      const response = engine.search(proposed.text.original, { scopeKey: scope });
+      expect(afterSync.indexedActive).toBe(1);
+      const response = engine.search(approved.text.original, { scopeKey: scope });
       expect(response.noAnswer).toBe(false);
-      expect(response.hits.map((hit) => hit.documentId)).toContain(proposed.id);
+      expect(response.hits.map((hit) => hit.documentId)).toContain(approved.id);
+
+      // 4. Skill export from the approved knowledge, not from a hand-built body.
+      const compiled = await compileSkill([compileInputFromKnowledge(approved)], {
+        name: "fixture-skill",
+        lineageId: "lin_fixture",
+        scopeKey: scope,
+      });
+      const registry = new SkillRegistry();
+      registry.register(
+        record({
+          id: "sk_compiled",
+          lineageId: compiled.lineageId,
+          name: compiled.name,
+          contentHash: compiled.contentHash,
+          manifestDigest: compiled.manifestDigest,
+          scopeKey: scope,
+          appliesWhen: [...compiled.appliesWhen],
+        }),
+        approval({
+          approvalId: "ap_compiled",
+          subjectId: "sk_compiled",
+          contentHash: compiled.contentHash,
+          manifestDigest: compiled.manifestDigest,
+        }),
+      );
+      registry.register(
+        record({ id: "sk_expired", lineageId: "lin_expired" }),
+        approval({ subjectId: "sk_expired", expiresAt: "2020-01-01T00:00:00.000Z" }),
+      );
+      registry.register(
+        record({ id: "sk_unauthorized", lineageId: "lin_unauthorized" }),
+        approval({ subjectId: "sk_unauthorized" }),
+      );
+
+      const skills = createCodexSkillAdapter({
+        registry,
+        scopeKey: scope,
+        isAuthorized: (item) => item.id !== "sk_unauthorized",
+        now: NOW,
+      });
+      const adapter = createCodexAdapter({
+        scopeKey: scope,
+        version: FIXTURE.version,
+        now: () => NOW,
+        skills,
+      });
+      const listed = await adapter.skills.listAvailable(scope);
+      expect(listed.map((skill) => skill.id)).toEqual(["sk_compiled"]);
+
+      const target = join(cwd, ".agents", "skills");
+      const exported = await adapter.skills.exportSkills(listed, { directory: target });
+      expect(exported.written).toEqual(["sk_compiled"]);
+      // The exported manifest entry is bound to the skill compiled from the
+      // approved knowledge, so the whole chain is traceable.
+      const manifest = JSON.parse(readFileSync(join(target, SKILL_MANIFEST_FILE), "utf8")) as {
+        entries: Record<string, unknown>[];
+      };
+      expect(manifest.entries).toEqual([
+        expect.objectContaining({
+          id: "sk_compiled",
+          contentHash: compiled.contentHash,
+          manifestDigest: compiled.manifestDigest,
+        }),
+      ]);
+      expect(compiled.provenance.knowledgeIds).toEqual([approved.id]);
+      expect(compiled.body).toContain(approved.id);
+      expect(verifySkillExport(target)).toEqual(expect.objectContaining({ ok: true }));
+
+      // A hand-written skill in the load path is never touched.
+      const foreign = join(target, "manual-skill", SKILL_ENTRY_FILE);
+      mkdirSync(join(target, "manual-skill"), { recursive: true });
+      writeFileSync(foreign, "manual skill");
+      await adapter.skills.exportSkills(listed, { directory: target });
+      expect(readFileSync(foreign, "utf8")).toBe("manual skill");
+      expect(verifySkillExport(target).violations).toEqual([
+        expect.stringContaining("manual-skill"),
+      ]);
     } finally {
-      searchDb.close();
+      searchDb?.close();
     }
-  });
-
-  it("exports fixture skills to the Codex load path without overwriting foreign files", async () => {
-    dir = mkdtempSync(join(tmpdir(), "schnee-codex-skills-e2e-"));
-    const target = join(dir, ".agents", "skills");
-    const registry = new SkillRegistry();
-    registry.register(record(), approval());
-    registry.register(
-      record({ id: "sk_pending", lineageId: "lin_2", status: "pending_approval" }),
-      approval({ subjectId: "sk_pending" }),
-    );
-    const skills = createCodexSkillAdapter({
-      registry,
-      scopeKey: "org-a__repo-a",
-      isAuthorized: () => true,
-      now: NOW,
-    });
-    const adapter = createCodexAdapter({
-      scopeKey: "org-a__repo-a",
-      version: FIXTURE.version,
-      now: () => NOW,
-      skills,
-    });
-
-    // Only Active, approved skills are listed (CLNT-CX-033).
-    const listed = await adapter.skills.listAvailable("org-a__repo-a");
-    expect(listed.map((skill) => skill.id)).toEqual(["sk_1"]);
-
-    const first = await adapter.skills.exportSkills(listed, { directory: target });
-    expect(first.written).toEqual(["sk_1"]);
-    expect(verifySkillExport(target)).toEqual(expect.objectContaining({ ok: true }));
-
-    // A hand-written skill in the load path is never touched.
-    const foreign = join(target, "manual-skill", SKILL_ENTRY_FILE);
-    mkdirSync(join(target, "manual-skill"), { recursive: true });
-    writeFileSync(foreign, "manual skill");
-    const second = await adapter.skills.exportSkills(listed, { directory: target });
-    expect(second.written).toEqual(["sk_1"]);
-    expect(readFileSync(foreign, "utf8")).toBe("manual skill");
-    // Verification reports it instead of silently trusting the directory.
-    expect(verifySkillExport(target).violations).toEqual([expect.stringContaining("manual-skill")]);
   });
 });

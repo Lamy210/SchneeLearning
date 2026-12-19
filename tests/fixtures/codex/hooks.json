@@ -2,46 +2,61 @@
   "client": "codex",
   "version": "0.161.0",
   "sessionId": "sess-fixture",
+  "cwd": "/work/project",
   "hooks": [
     {
       "hook_event_name": "SessionStart",
       "session_id": "sess-fixture",
+      "cwd": "/work/project",
       "source": "startup"
     },
     {
       "hook_event_name": "UserPromptSubmit",
       "session_id": "sess-fixture",
+      "cwd": "/work/project",
       "prompt": "今後はフィクスチャを追加するたびに期待イベントも更新して"
     },
     {
       "hook_event_name": "PostToolUse",
       "session_id": "sess-fixture",
+      "cwd": "/work/project",
       "tool_name": "Bash",
-      "tool_input": {
-        "command": "bun test"
-      }
+      "tool_use_id": "call_1",
+      "tool_input": { "command": "bun test" },
+      "tool_response": { "exit_code": 0 }
     },
     {
       "hook_event_name": "PostToolUseFailure",
       "session_id": "sess-fixture",
+      "cwd": "/work/project",
       "tool_name": "Bash",
-      "tool_input": {
-        "command": "bun run check"
-      },
+      "tool_use_id": "call_2",
+      "tool_input": { "command": "bun run check" },
       "error": "exit 1"
     },
     {
       "hook_event_name": "Stop",
-      "session_id": "sess-fixture"
+      "session_id": "sess-fixture",
+      "cwd": "/work/project"
     },
     {
       "hook_event_name": "PreCompact",
-      "session_id": "sess-fixture"
+      "session_id": "sess-fixture",
+      "cwd": "/work/project",
+      "trigger": "manual"
     },
     {
       "hook_event_name": "SessionEnd",
       "session_id": "sess-fixture",
+      "cwd": "/work/project",
       "reason": "exit"
+    }
+  ],
+  "unknownHooks": [
+    {
+      "hook_event_name": "SomethingNew",
+      "session_id": "sess-fixture",
+      "cwd": "/work/project"
     }
   ],
   "expectedEvents": [
@@ -52,11 +67,5 @@
     "agent.response",
     "session.ended"
   ],
-  "expectedCheckpointJobs": 1,
-  "unknownHooks": [
-    {
-      "hook_event_name": "SomethingNew",
-      "session_id": "sess-fixture"
-    }
-  ]
+  "expectedCheckpointJobs": 1
 }
