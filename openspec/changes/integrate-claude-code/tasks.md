@@ -7,7 +7,7 @@
 ## 2. Hookマッピング
 
 - [x] 2.1 SessionStart/UserPromptSubmit/PostToolUse/PostToolUseFailure/Stop/PreCompact/PostCompact/SessionEnd/SubagentStop のマッピングを実装する。
-- [ ] 2.2 フィクスチャ入力からのイベント生成ゴールデンテストを追加する。
+- [x] 2.2 フィクスチャ入力からのイベント生成ゴールデンテストを追加する（`tests/fixtures/claude-code/hooks.json`）。
 - [x] 2.3 未知イベントの無視と警告を実装する。
 
 ## 3. Plugin構成

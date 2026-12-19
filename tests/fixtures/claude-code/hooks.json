@@ -1,0 +1,98 @@
+{
+  "sessionId": "sess-fixture",
+  "hooks": [
+    {
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "sess-fixture",
+        "source": "startup"
+      },
+      "expected": {
+        "type": "session.started",
+        "payload": {
+          "source": "startup"
+        },
+        "trust": "T2"
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "sess-fixture",
+        "prompt": "フィクスチャを追加したら期待値も更新して"
+      },
+      "expected": {
+        "type": "prompt.submitted",
+        "payload": {
+          "text": "フィクスチャを追加したら期待値も更新して"
+        }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "PostToolUse",
+        "session_id": "sess-fixture",
+        "tool_name": "Edit",
+        "tool_input": {
+          "file_path": "src/a.ts"
+        }
+      },
+      "expected": {
+        "type": "tool.completed",
+        "payload": {
+          "tool": "edit",
+          "files": ["src/a.ts"]
+        }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "PostToolUseFailure",
+        "session_id": "sess-fixture",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "bun test"
+        },
+        "error": "exit 1"
+      },
+      "expected": {
+        "type": "tool.failed",
+        "payload": {
+          "tool": "bash",
+          "command": "bun test",
+          "error": "exit 1"
+        }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "Stop",
+        "session_id": "sess-fixture"
+      },
+      "expected": {
+        "type": "agent.response",
+        "payload": {}
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "SessionEnd",
+        "session_id": "sess-fixture",
+        "reason": "exit"
+      },
+      "expected": {
+        "type": "session.ended",
+        "payload": {
+          "reason": "exit"
+        }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "SomethingNew",
+        "session_id": "sess-fixture"
+      },
+      "expected": null
+    }
+  ]
+}
