@@ -1,14 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
   type AdaptiveConfig,
   type AdaptiveSettingsSnapshot,
   AdaptiveSettingsStore,
+  type ClassProfile,
 } from "./adaptive.js";
 import { QUERY_CLASSES } from "./planner.js";
 
-const classProfileSchema = z.object({
+export const classProfileSchema = z.object({
   weights: z.record(z.string(), z.number()).optional(),
   enabledArms: z.array(z.string()).optional(),
   maxCandidates: z.number().int().positive().optional(),
@@ -34,6 +35,11 @@ const snapshotSchema = z.object({
     )
     .min(1),
 });
+
+/** Validates one profile; unknown keys and bad values are rejected. */
+export function parseClassProfile(raw: unknown): ClassProfile {
+  return classProfileSchema.parse(raw) as ClassProfile;
+}
 
 /** Local state, never knowledge: adaptive settings live next to the database. */
 export function adaptiveSettingsPath(cwd: string): string {
@@ -65,6 +71,22 @@ export function loadAdaptiveSettings(cwd: string): AdaptiveSettingsStore | undef
   return AdaptiveSettingsStore.fromSnapshot(snapshot);
 }
 
+/**
+ * Loads the history without failing the caller: a corrupt or foreign file
+ * falls back to the fixed baseline and reports why (ADAPT-004).
+ */
+export function loadAdaptiveSettingsSafe(cwd: string): {
+  store?: AdaptiveSettingsStore;
+  error?: string;
+} {
+  try {
+    const store = loadAdaptiveSettings(cwd);
+    return store ? { store } : {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /** Creates the default store on first use. */
 export function loadOrCreateAdaptiveSettings(cwd: string): AdaptiveSettingsStore {
   return loadAdaptiveSettings(cwd) ?? new AdaptiveSettingsStore(initialAdaptiveConfig());
@@ -72,8 +94,12 @@ export function loadOrCreateAdaptiveSettings(cwd: string): AdaptiveSettingsStore
 
 export function saveAdaptiveSettings(cwd: string, store: AdaptiveSettingsStore): string {
   const path = adaptiveSettingsPath(cwd);
+  // Validate exactly what a later load will parse, so a bad write can never
+  // brick the only copy of the history.
+  const snapshot: AdaptiveSettingsSnapshot = parseAdaptiveSnapshot(store.snapshot());
   mkdirSync(dirname(path), { recursive: true });
-  const snapshot: AdaptiveSettingsSnapshot = store.snapshot();
-  writeFileSync(path, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+  renameSync(temporary, path);
   return path;
 }

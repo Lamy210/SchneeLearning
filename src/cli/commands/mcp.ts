@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createLocalBackend } from "../../mcp/local-backend.js";
 import { createMcpServer, runStdioServer } from "../../mcp/server.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
-import { loadAdaptiveSettings } from "../../retrieval/adaptive-settings.js";
+import { loadAdaptiveSettingsSafe } from "../../retrieval/adaptive-settings.js";
 import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
 import { SearchService } from "../../retrieval/service.js";
@@ -31,13 +31,17 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
   try {
     migrate(db);
     // Only an active configuration changes the plan; candidates fall back to
-    // the fixed baseline inside selectAdaptivePlan (ADAPT-004).
-    const adaptive = loadAdaptiveSettings(options.cwd);
+    // the fixed baseline inside selectAdaptivePlan (ADAPT-004). A corrupt
+    // settings file is reported on stderr and never takes search down.
+    const adaptive = loadAdaptiveSettingsSafe(options.cwd);
+    if (adaptive.error !== undefined) {
+      console.error(`adaptive settings ignored (${adaptive.error}); using the fixed baseline`);
+    }
     const engine = new SearchEngine(
       db,
       config.retrieval.weights,
       60,
-      adaptive ? { config: adaptive.current() } : undefined,
+      adaptive.store ? { config: adaptive.store.current() } : undefined,
     );
     const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
     const searchService = model

@@ -342,9 +342,10 @@ const adaptiveRollbackCommand = adaptiveCommand
   .option("--cwd <path>", "working directory", process.cwd());
 adaptiveRollbackCommand.action(() => {
   const options = adaptiveRollbackCommand.opts<{ reason: string; cwd: string }>();
-  const version = Number.parseInt(adaptiveRollbackCommand.args[0] ?? "", 10);
+  const rawVersion = adaptiveRollbackCommand.args[0] ?? "";
+  const version = /^\d+$/.test(rawVersion) ? Number(rawVersion) : Number.NaN;
   try {
-    if (!Number.isInteger(version)) throw new Error("version must be an integer");
+    if (!Number.isInteger(version)) throw new Error(`invalid version: ${rawVersion}`);
     runAdaptiveRollback({ cwd: resolve(options.cwd), version, reason: options.reason });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

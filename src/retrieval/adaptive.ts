@@ -137,12 +137,19 @@ export interface QualityMetrics {
   revokedLeakage: number;
 }
 
+/** What the gate compared; carried by every decision so activation is auditable. */
+export interface ActivationEvidence {
+  fixed: QualityMetrics;
+  adaptive: QualityMetrics;
+}
+
 export type ActivationDecision =
-  | { activate: true; reason: string }
+  | { activate: true; reason: string; evidence: ActivationEvidence }
   | {
       activate: false;
       code: "invalid-metrics" | "security-regression" | "no-improvement";
       reason: string;
+      evidence: ActivationEvidence;
     };
 
 /**
@@ -154,6 +161,10 @@ export function evaluateAdaptiveActivation(input: {
   fixed: QualityMetrics;
   adaptive: QualityMetrics;
 }): ActivationDecision {
+  const evidence: ActivationEvidence = {
+    fixed: { ...input.fixed },
+    adaptive: { ...input.adaptive },
+  };
   const values = [
     input.fixed.hitRate,
     input.adaptive.hitRate,
@@ -167,6 +178,7 @@ export function evaluateAdaptiveActivation(input: {
       activate: false,
       code: "invalid-metrics",
       reason: "metrics must be finite and non-negative",
+      evidence,
     };
   }
   if (input.adaptive.permissionViolations > 0 || input.adaptive.revokedLeakage > 0) {
@@ -174,6 +186,7 @@ export function evaluateAdaptiveActivation(input: {
       activate: false,
       code: "security-regression",
       reason: `security metrics regressed (${input.adaptive.permissionViolations} permission, ${input.adaptive.revokedLeakage} revoked)`,
+      evidence,
     };
   }
   if (input.adaptive.hitRate <= input.fixed.hitRate) {
@@ -181,11 +194,13 @@ export function evaluateAdaptiveActivation(input: {
       activate: false,
       code: "no-improvement",
       reason: `hit rate ${input.adaptive.hitRate} does not beat fixed ${input.fixed.hitRate}`,
+      evidence,
     };
   }
   return {
     activate: true,
     reason: `hit rate ${input.adaptive.hitRate} > fixed ${input.fixed.hitRate} with no security regression`,
+    evidence,
   };
 }
 
@@ -272,10 +287,16 @@ export class AdaptiveSettingsStore {
     return next;
   }
 
-  /** Activates the latest candidate only with a passing gate decision. */
+  /**
+   * Activates the latest candidate only with a passing gate decision. The
+   * decision must carry the evidence produced by evaluateAdaptiveActivation;
+   * the runtime check rejects untyped callers that skip the gate.
+   */
   activate(decision: ActivationDecision, at: string): AdaptiveConfig | undefined {
     const current = this.current();
-    if (!decision.activate || current.status !== "candidate") return undefined;
+    if (!decision.activate || !decision.evidence || current.status !== "candidate") {
+      return undefined;
+    }
     const next: AdaptiveConfig = {
       ...current,
       status: "active",

@@ -11,13 +11,13 @@ import {
   type AdaptiveChange,
   type AdaptiveConfig,
   AdaptiveSettingsStore,
-  type ClassProfile,
 } from "../../retrieval/adaptive.js";
 import {
   adaptiveSettingsPath,
   initialAdaptiveConfig,
   loadAdaptiveSettings,
   loadOrCreateAdaptiveSettings,
+  parseClassProfile,
   saveAdaptiveSettings,
 } from "../../retrieval/adaptive-settings.js";
 import { QUERY_CLASSES } from "../../retrieval/planner.js";
@@ -31,6 +31,16 @@ export interface AdaptiveCommandOptions {
 
 function nowIso(options: AdaptiveCommandOptions): string {
   return options.now ?? new Date().toISOString();
+}
+
+/**
+ * The gate judges the candidate's plan, so a candidate is evaluated as if it
+ * were active (selectAdaptivePlan falls back to the fixed baseline otherwise).
+ * This view is never persisted: the stored status stays "candidate" until the
+ * gate passes and `store.activate` records it (ADAPT-003).
+ */
+function evaluationView(config: AdaptiveConfig): AdaptiveConfig {
+  return config.status === "candidate" ? { ...config, status: "active" } : config;
 }
 
 function requireSettings(cwd: string) {
@@ -82,7 +92,7 @@ export function parseProfiles(raw: unknown): AdaptiveConfig["profiles"] {
         `unknown query class: ${klass} (expected one of ${QUERY_CLASSES.join(", ")})`,
       );
     }
-    profiles[klass as (typeof QUERY_CLASSES)[number]] = profile as ClassProfile;
+    profiles[klass as (typeof QUERY_CLASSES)[number]] = parseClassProfile(profile);
   }
   return profiles;
 }
@@ -104,7 +114,7 @@ export function runAdaptivePropose(
  * Evaluates the current candidate on RecallBench dev and activates it only
  * when the gate passes (ADAPT-003). A rejection is printed and returned.
  */
-export function runAdaptiveActivate(options: AdaptiveCommandOptions & { reason?: string }): {
+export function runAdaptiveActivate(options: AdaptiveCommandOptions): {
   activated: boolean;
   decision: ActivationDecision;
   comparison: AdaptiveComparison;
@@ -117,7 +127,7 @@ export function runAdaptiveActivate(options: AdaptiveCommandOptions & { reason?:
   const comparison = compareAdaptiveConfigs({
     cases: P0_MINI_CASES,
     corpus: P0_MINI_CORPUS,
-    config: current,
+    config: evaluationView(current),
     weights: loadConfig(options.cwd).retrieval.weights,
   });
   const at = nowIso(options);
@@ -156,7 +166,7 @@ export function runAdaptiveEvaluate(options: AdaptiveCommandOptions & { outDir?:
   const comparison = compareAdaptiveConfigs({
     cases: P0_MINI_CASES,
     corpus: P0_MINI_CORPUS,
-    config: store.current(),
+    config: evaluationView(store.current()),
     weights: loadConfig(options.cwd).retrieval.weights,
   });
   const markdown = adaptiveComparisonMarkdown(comparison);

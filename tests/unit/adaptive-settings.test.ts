@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,10 +14,15 @@ import {
 } from "../../src/cli/commands/adaptive.js";
 import { compareAdaptiveConfigs } from "../../src/eval/adaptive-comparison.js";
 import { P0_MINI_CASES, P0_MINI_CORPUS } from "../../src/eval/p0-mini.js";
-import { type AdaptiveConfig, AdaptiveSettingsStore } from "../../src/retrieval/adaptive.js";
+import {
+  type AdaptiveConfig,
+  AdaptiveSettingsStore,
+  evaluateAdaptiveActivation,
+} from "../../src/retrieval/adaptive.js";
 import {
   adaptiveSettingsPath,
   loadAdaptiveSettings,
+  loadAdaptiveSettingsSafe,
   parseAdaptiveSnapshot,
   saveAdaptiveSettings,
 } from "../../src/retrieval/adaptive-settings.js";
@@ -53,16 +58,37 @@ describe("adaptive settings persistence", () => {
 
   it("returns undefined when no settings exist", () => {
     expect(loadAdaptiveSettings(dir)).toBeUndefined();
+    expect(loadAdaptiveSettingsSafe(dir)).toEqual({});
+  });
+
+  it("reports a corrupt file instead of taking the caller down", () => {
+    mkdirSync(join(dir, ".schnee", "local"), { recursive: true });
+    writeFileSync(adaptiveSettingsPath(dir), "{ not json");
+    expect(() => loadAdaptiveSettings(dir)).toThrow();
+    const safe = loadAdaptiveSettingsSafe(dir);
+    expect(safe.store).toBeUndefined();
+    expect(safe.error).toBeTruthy();
   });
 
   it("rejects unknown query classes and malformed snapshots", () => {
-    saveAdaptiveSettings(
-      dir,
-      new AdaptiveSettingsStore(
-        config({ profiles: { bogus: { weights: { bm25: 1 } } } as AdaptiveConfig["profiles"] }),
+    // The writer validates too: an invalid history can never reach disk.
+    expect(() =>
+      saveAdaptiveSettings(
+        dir,
+        new AdaptiveSettingsStore(
+          config({ profiles: { bogus: { weights: { bm25: 1 } } } as AdaptiveConfig["profiles"] }),
+        ),
       ),
-    );
+    ).toThrow(/unknown query class.*bogus/);
+    expect(loadAdaptiveSettings(dir)).toBeUndefined();
+
+    // And the reader rejects a file written by something else.
+    mkdirSync(join(dir, ".schnee", "local"), { recursive: true });
+    const snapshot = new AdaptiveSettingsStore(config()).snapshot();
+    (snapshot.changes[0]?.config.profiles as Record<string, unknown>).bogus = {};
+    writeFileSync(adaptiveSettingsPath(dir), JSON.stringify(snapshot));
     expect(() => loadAdaptiveSettings(dir)).toThrow(/unknown query class.*bogus/);
+
     expect(() => parseAdaptiveSnapshot({ schemaVersion: 1, changes: [] })).toThrow();
     expect(() => parseAdaptiveSnapshot({ schemaVersion: 2, changes: [{}] })).toThrow();
   });
@@ -70,7 +96,13 @@ describe("adaptive settings persistence", () => {
   it("restores the latest entry of a version that appears twice", () => {
     const store = new AdaptiveSettingsStore(config(), AT);
     store.propose({ natural: { weights: { trigram: 1.5 } } }, "tune", AT);
-    store.activate({ activate: true, reason: "gain" }, AT);
+    store.activate(
+      evaluateAdaptiveActivation({
+        fixed: { hitRate: 0.5, permissionViolations: 0, revokedLeakage: 0 },
+        adaptive: { hitRate: 0.8, permissionViolations: 0, revokedLeakage: 0 },
+      }),
+      AT,
+    );
     // v2 exists as candidate and as active: rollback must restore the active one.
     const restored = store.rollback(2, "regression", AT);
     expect(restored?.status).toBe("active");
@@ -111,6 +143,13 @@ describe("adaptive CLI commands", () => {
     expect(loadAdaptiveSettings(dir)?.current().version).toBe(2);
   });
 
+  it("rejects malformed profile values before persisting", () => {
+    expect(() => parseProfiles({ natural: 5 })).toThrow();
+    expect(() => parseProfiles({ natural: { maxCandidates: -1 } })).toThrow();
+    expect(() => parseProfiles({ natural: { weights: { bm25: "high" } } })).toThrow();
+    expect(loadAdaptiveSettings(dir)).toBeUndefined();
+  });
+
   it("rejects unknown query classes when proposing", () => {
     writeFileSync(profilesFile, JSON.stringify({ nonsense: { weights: { bm25: 1 } } }));
     expect(() => runAdaptivePropose({ cwd: dir, profilesFile, reason: "x", now: AT })).toThrow(
@@ -128,6 +167,26 @@ describe("adaptive CLI commands", () => {
     expect(result.activated).toBe(false);
     expect(result.decision).toEqual(expect.objectContaining({ activate: false }));
     // Nothing is activated and the candidate stays current.
+    expect(loadAdaptiveSettings(dir)?.current().status).toBe("candidate");
+  });
+
+  it("refuses activation when nothing is a candidate", () => {
+    runAdaptiveInit({ cwd: dir, now: AT });
+    expect(() => runAdaptiveActivate({ cwd: dir, now: AT })).toThrow(/nothing to activate/);
+  });
+
+  it("evaluates a candidate as if active, so the gate judges its plan", () => {
+    runAdaptiveInit({ cwd: dir, now: AT });
+    // Trigram-only natural queries measurably hurt P0-mini; a baseline-vs-
+    // baseline comparison could never show a nonzero delta.
+    writeFileSync(profilesFile, JSON.stringify({ natural: { enabledArms: ["trigram"] } }));
+    runAdaptivePropose({ cwd: dir, profilesFile, reason: "restrict natural to trigram", now: AT });
+    const result = runAdaptiveEvaluate({ cwd: dir, now: AT });
+    expect(result.comparison.adaptive.aggregate.mean.hitRateAtK).not.toBe(
+      result.comparison.fixed.aggregate.mean.hitRateAtK,
+    );
+    expect(result.comparison.decision.activate).toBe(false);
+    // Evaluating never changes the stored status.
     expect(loadAdaptiveSettings(dir)?.current().status).toBe("candidate");
   });
 
