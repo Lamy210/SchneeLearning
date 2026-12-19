@@ -179,18 +179,22 @@ describe("learning task split and leakage", () => {
   it("flags near duplicates that only share a prompt or objective", () => {
     const sharedPrompt = checkLearningTaskSplit([
       dev(),
-      test({ prompt: "Fix the failing search test", objective: "Something else" }),
+      test({ prompt: "Fix the failing search test!", objective: "Something else" }),
     ]);
-    expect(sharedPrompt.problems).toContain(
-      "prompt shared across splits: LB-TASK-0001 (dev), LB-TASK-0002 (test)",
-    );
+    expect(sharedPrompt.problems).toContain("prompt shared by tasks: LB-TASK-0001, LB-TASK-0002");
     const sharedObjective = checkLearningTaskSplit([
       dev(),
       test({ prompt: "Something else", objective: "Retrieval returns the relevant lesson" }),
     ]);
     expect(sharedObjective.problems).toContain(
-      "objective shared across splits: LB-TASK-0001 (dev), LB-TASK-0002 (test)",
+      "objective shared by tasks: LB-TASK-0001, LB-TASK-0002",
     );
+    // Within one split, too.
+    const sameSplit = checkLearningTaskSplit([
+      dev(),
+      parseLearningTaskDefinition(task({ id: "LB-TASK-0003" })),
+    ]);
+    expect(sameSplit.problems).toContain("prompt shared by tasks: LB-TASK-0001, LB-TASK-0003");
   });
 
   it("detects evaluation content in the training data", () => {
@@ -216,5 +220,56 @@ describe("learning task split and leakage", () => {
     );
     expect(() => assertLearningTaskSplit([dev()])).toThrow(/no test tasks/);
     expect(assertLearningTaskSplit([dev(), test()]).problems).toEqual([]);
+  });
+
+  it("matches ids on word boundaries and ignores needles that are too short", () => {
+    expect(
+      checkLearningTaskSplit([dev(), test()], { trainingData: ["LB-TASK-00010 was fixed"] })
+        .problems,
+    ).toEqual([]);
+    const short = parseLearningTaskDefinition(task({ id: "LB-TASK-0003", prompt: "x" }));
+    expect(
+      checkLearningTaskSplit([short, test()], { trainingData: ["nothing to see here"] }).problems,
+    ).toEqual([]);
+  });
+
+  it("scans the expected result and grading criteria for leaks", () => {
+    const result = checkLearningTaskSplit([dev(), test()], {
+      trainingData: ["All tests pass"],
+    });
+    expect(result.problems.some((problem) => problem.includes("(expected result)"))).toBe(true);
+    const grading = checkLearningTaskSplit([dev(), test()], {
+      trainingData: ["the fix is minimal and idiomatic"],
+    });
+    expect(grading.problems.some((problem) => problem.includes("(grading quality)"))).toBe(true);
+  });
+
+  it("treats order-only differences as identical content", () => {
+    const first = parseLearningTaskDefinition(
+      task({ id: "LB-TASK-0001", expected: { result: "r", tests: ["bun test", "bun run check"] } }),
+    );
+    const second = parseLearningTaskDefinition(
+      task({
+        id: "LB-TASK-0002",
+        split: "test",
+        expected: { result: "r", tests: ["bun run check", "bun test"] },
+      }),
+    );
+    expect(
+      checkLearningTaskSplit([first, second]).problems.some((problem) =>
+        problem.startsWith("identical task content"),
+      ),
+    ).toBe(true);
+  });
+
+  it("handles empty inputs and per-task checks", () => {
+    expect(checkLearningTaskSplit([]).problems).toEqual([
+      "no test tasks: the final split is empty",
+    ]);
+    expect(checkLearningTaskSplit([], { requireBothSplits: false }).problems).toEqual([]);
+    expect(checkLearningTaskSplit([dev()], { requireBothSplits: false }).problems).toEqual([]);
+    expect(checkLearningTaskSplit([dev(), test()], { trainingData: ["", "   "] }).problems).toEqual(
+      [],
+    );
   });
 });

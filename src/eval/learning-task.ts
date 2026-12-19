@@ -116,7 +116,15 @@ export function parseLearningTaskDefinition(raw: unknown): LearningTaskDefinitio
 }
 
 function normalized(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export interface LearningTaskSplitReport {
@@ -127,9 +135,17 @@ export interface LearningTaskSplitReport {
 }
 
 export interface LearningTaskLeakageOptions {
-  /** Text the learner will see (sessions, documents, corrections). */
+  /**
+   * Text the learner will see (sessions, documents, corrections). Structured
+   * sources should be serialized (e.g. JSON) so every field is scanned.
+   */
   trainingData?: readonly string[];
+  /** Default true: a final evaluation needs both splits; a per-task check can disable it. */
+  requireBothSplits?: boolean;
 }
+
+/** Shorter evaluation strings are not matched: they would hit almost any text. */
+const MIN_LEAK_NEEDLE = 4;
 
 /**
  * Checks LB-105 before an evaluation: dev and test are separate, a task is
@@ -144,7 +160,9 @@ export function checkLearningTaskSplit(
   const problems = new Set<string>();
   const dev = tasks.filter((task) => task.split === "dev");
   const test = tasks.filter((task) => task.split === "test");
-  if (test.length === 0) problems.add("no test tasks: the final split is empty");
+  if ((options.requireBothSplits ?? true) && test.length === 0) {
+    problems.add("no test tasks: the final split is empty");
+  }
 
   const ids = new Set<string>();
   for (const task of tasks) {
@@ -153,10 +171,24 @@ export function checkLearningTaskSplit(
   }
 
   // Identical content under different ids is a leak, wherever it appears.
-  // Id and split are identity metadata, not content.
+  // Id and split are identity metadata; order-insensitive fields are sorted.
   const contentKey = (task: LearningTaskDefinition): string => {
     const { id: _id, split: _split, ...content } = task;
-    return sha256(canonicalJson(content));
+    const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+    return sha256(
+      canonicalJson({
+        ...content,
+        expected: {
+          ...content.expected,
+          tests: [...content.expected.tests].sort(),
+          forbiddenChanges: [...content.expected.forbiddenChanges].sort(),
+        },
+        grading: {
+          automatic: [...content.grading.automatic].sort(byId),
+          human: [...content.grading.human].sort(byId),
+        },
+      }),
+    );
   };
   const byContent = new Map<string, string[]>();
   for (const task of tasks) {
@@ -164,30 +196,66 @@ export function checkLearningTaskSplit(
     byContent.set(key, [...(byContent.get(key) ?? []), task.id]);
   }
   for (const [key, taskIds] of byContent) {
-    if (taskIds.length > 1) {
+    if (new Set(taskIds).size > 1) {
       problems.add(`identical task content (${key.slice(0, 12)}): ${taskIds.join(", ")}`);
     }
   }
 
-  // Near duplicates: the same prompt or objective in both splits.
-  const testPrompts = new Map(test.map((task) => [normalized(task.prompt), task.id]));
-  const testObjectives = new Map(test.map((task) => [normalized(task.objective), task.id]));
-  for (const task of dev) {
-    const prompt = testPrompts.get(normalized(task.prompt));
-    if (prompt) problems.add(`prompt shared across splits: ${task.id} (dev), ${prompt} (test)`);
-    const objective = testObjectives.get(normalized(task.objective));
-    if (objective) {
-      problems.add(`objective shared across splits: ${task.id} (dev), ${objective} (test)`);
+  // Near duplicates: the same prompt or objective under different ids,
+  // including punctuation- or case-only variants and tasks in the same split.
+  for (const field of ["prompt", "objective"] as const) {
+    const groups = new Map<string, string[]>();
+    for (const task of tasks) {
+      const key = normalized(task[field]);
+      if (key === "") continue;
+      groups.set(key, [...(groups.get(key) ?? []), task.id]);
+    }
+    for (const taskIds of groups.values()) {
+      const unique = [...new Set(taskIds)];
+      if (unique.length > 1) problems.add(`${field} shared by tasks: ${unique.join(", ")}`);
     }
   }
 
-  const training = (options.trainingData ?? []).map(normalized);
+  // Training-data contamination: ids match on word boundaries, text on
+  // normalized substrings, across every field that describes the evaluation.
   for (const task of tasks) {
-    const needles = [task.id, task.prompt, task.objective].map(normalized);
-    training.forEach((entry, index) => {
+    const needles: { kind: string; value: string; id?: boolean }[] = [
+      { kind: "id", value: task.id, id: true },
+      { kind: "prompt", value: task.prompt },
+      { kind: "objective", value: task.objective },
+      { kind: "expected result", value: task.expected.result },
+      { kind: "repo url", value: task.repo.url },
+      { kind: "initial sha", value: task.repo.initialSha },
+      ...task.grading.automatic.map((criterion) => ({
+        kind: `grading ${criterion.id}`,
+        value: criterion.criteria,
+      })),
+      ...task.grading.human.map((criterion) => ({
+        kind: `grading ${criterion.id}`,
+        value: criterion.criteria,
+      })),
+    ];
+    (options.trainingData ?? []).forEach((entry, index) => {
+      const lower = entry.toLowerCase();
+      const normalizedEntry = normalized(entry);
       for (const needle of needles) {
-        if (entry.includes(needle)) {
-          problems.add(`training data #${index} contains ${task.id}: "${needle.slice(0, 60)}"`);
+        if (needle.id) {
+          const pattern = new RegExp(
+            `(^|[^a-z0-9-])${escapeRegExp(needle.value.toLowerCase())}(?![a-z0-9-])`,
+          );
+          if (pattern.test(lower)) {
+            problems.add(
+              `training data #${index} contains ${task.id} (${needle.kind}): "${needle.value}"`,
+            );
+          }
+          continue;
+        }
+        const value = normalized(needle.value);
+        if (value.length < MIN_LEAK_NEEDLE) continue;
+        if (normalizedEntry.includes(value)) {
+          problems.add(
+            `training data #${index} contains ${task.id} (${needle.kind}): "${value.slice(0, 60)}"`,
+          );
         }
       }
     });
