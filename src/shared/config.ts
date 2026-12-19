@@ -50,6 +50,22 @@ export const configSchema = z.object({
       limit: z.number().int().min(1).max(100).default(10),
       budgetTokens: z.number().int().positive().default(2000),
       weights: weightsSchema,
+      embeddings: z
+        .object({
+          /** The dense arm is off unless explicitly enabled (DENSE-001). */
+          enabled: z.boolean().default(false),
+          model: z.string().min(1).default("Xenova/multilingual-e5-small"),
+          /** Defaults to <cwd>/.schnee/local/models (DENSE-007). */
+          cacheDir: z.string().min(1).optional(),
+          offline: z.boolean().default(false),
+          minSimilarity: z.number().min(-1).max(1).optional(),
+          maxScanBytes: z
+            .number()
+            .int()
+            .positive()
+            .default(8 * 1024 * 1024),
+        })
+        .prefault({}),
     })
     .prefault({}),
   learning: z

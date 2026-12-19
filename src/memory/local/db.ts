@@ -70,6 +70,20 @@ CREATE TABLE doc_features (id TEXT PRIMARY KEY, vector BLOB NOT NULL, idf_versio
 CREATE TABLE feature_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `,
   },
+  {
+    id: "0003_dense_vectors",
+    sql: `
+CREATE TABLE doc_vectors (
+  id TEXT NOT NULL,
+  chunk INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  content_hash TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  PRIMARY KEY (id, chunk)
+);
+CREATE INDEX doc_vectors_model ON doc_vectors (model_id);
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {

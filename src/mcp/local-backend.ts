@@ -1,10 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SearchEngine } from "../retrieval/engine.js";
+import type { SearchService } from "../retrieval/service.js";
 import type { McpBackend, McpKnowledge, McpSearchHit } from "./server.js";
 
 export interface LocalBackendOptions {
   db: DatabaseSync;
   engine: SearchEngine;
+  /** When present, queries may use the dense arm (with lexical fallback). */
+  searchService?: SearchService;
   /** Resolved from the Principal's grants by the caller, never from tool args. */
   scopeKey: string;
   now?: () => string;
@@ -19,7 +22,9 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
   const now = options.now ?? (() => new Date().toISOString());
   return {
     async search({ query, limit }) {
-      const response = options.engine.search(query, { scopeKey: options.scopeKey, limit });
+      const response = options.searchService
+        ? await options.searchService.search(query, { scopeKey: options.scopeKey, limit })
+        : options.engine.search(query, { scopeKey: options.scopeKey, limit });
       const hits: McpSearchHit[] = response.hits.map((hit) => ({
         documentId: hit.documentId,
         title: hit.snippet,

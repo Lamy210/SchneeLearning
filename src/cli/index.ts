@@ -143,10 +143,10 @@ const syncCommand = program
   .description("reconcile Git knowledge records into the local search index")
   .option("--rebuild", "rebuild feature vectors after sync", false)
   .option("--cwd <path>", "working directory", process.cwd());
-syncCommand.action(() => {
+syncCommand.action(async () => {
   const options = syncCommand.opts<{ rebuild: boolean; cwd: string }>();
   try {
-    runSync({ cwd: resolve(options.cwd), rebuild: options.rebuild === true });
+    await runSync({ cwd: resolve(options.cwd), rebuild: options.rebuild === true });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { createLocalBackend } from "../../mcp/local-backend.js";
 import { createMcpServer, runStdioServer } from "../../mcp/server.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
+import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
+import { SearchService } from "../../retrieval/service.js";
 import { loadConfig } from "../../shared/config.js";
 
 export interface McpCommandOptions {
@@ -28,9 +30,14 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
   try {
     migrate(db);
     const engine = new SearchEngine(db, config.retrieval.weights);
+    const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
+    const searchService = model
+      ? new SearchService(engine, { model, ...configuredDenseOptions(config) })
+      : undefined;
     const backend = createLocalBackend({
       db,
       engine,
+      ...(searchService ? { searchService } : {}),
       scopeKey: `${config.organizationId}__${config.repositoryId}`,
     });
     const server = createMcpServer({

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { contentHash, sha256 } from "../shared/hash.js";
 import { type AdaptiveBounds, type AdaptiveConfig, selectAdaptivePlan } from "./adaptive.js";
+import { denseIndexBytes, scanDenseVectors } from "./dense/store.js";
 import {
   cosine,
   float64FromBlob,
@@ -26,6 +27,7 @@ export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
   bm25: 1.0,
   trigram: 0.8,
   feature: 0.6,
+  dense: 1.0,
 };
 
 export interface SearchDocumentInput {
@@ -62,11 +64,22 @@ export interface SearchResponse {
   truncated: boolean;
 }
 
+export interface DenseSearchInput {
+  /** Vectors of another model are never mixed in. */
+  modelId: string;
+  /** Query embedding, already E5-prefixed and L2-normalized by the caller. */
+  queryVector: Float32Array;
+  minSimilarity?: number;
+  maxScanBytes?: number;
+}
+
 export interface SearchOptions {
   /** Resolved from the Principal's grants by the caller; never optional. */
   scopeKey: string;
   limit?: number;
   budgetTokens?: number;
+  /** Enables the dense arm for this query (DENSE-001). Omitted when unavailable. */
+  dense?: DenseSearchInput;
 }
 
 const FEATURE_MIN_SIMILARITY = 0.08;
@@ -93,6 +106,7 @@ export class SearchEngine {
   upsertDocument(input: SearchDocumentInput): void {
     const status = input.status ?? "active";
     const body = [input.title, input.text, ...(input.tags ?? [])].join("\n");
+    const hash = contentHash(input);
     this.db
       .prepare(
         `INSERT INTO doc_meta (id, kind, scope_key, status, revoked, expires_at, content_hash, title, language)
@@ -108,10 +122,14 @@ export class SearchEngine {
         status,
         status === "revoked" ? 1 : 0,
         normalizeExpiry(input.expiresAt),
-        contentHash(input),
+        hash,
         input.title,
         detectLanguage(body),
       );
+    // Content changed: the old vectors are unusable and are recomputed later (DENSE-003).
+    this.db
+      .prepare("DELETE FROM doc_vectors WHERE id = ? AND content_hash != ?")
+      .run(input.id, hash);
 
     this.removeIndexRows(input.id);
     const segmented = [
@@ -146,7 +164,13 @@ export class SearchEngine {
 
   removeDocument(id: string): void {
     this.removeIndexRows(id);
+    this.db.prepare("DELETE FROM doc_vectors WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM doc_meta WHERE id = ?").run(id);
+  }
+
+  /** Bytes occupied by stored vectors, for evaluation reports (DENSE-008). */
+  denseIndexBytes(): number {
+    return denseIndexBytes(this.db);
   }
 
   /** Recomputes corpus IDF and dense vectors. Required after corpus changes. */
@@ -313,7 +337,32 @@ export class SearchEngine {
       degraded.push("feature");
     }
 
-    const fused = reciprocalRankFusion(arms, effectiveWeights, this.k);
+    if (options.dense) {
+      try {
+        const scanned = scanDenseVectors(this.db, {
+          modelId: options.dense.modelId,
+          scopeKey: options.scopeKey,
+          queryVector: options.dense.queryVector,
+          now,
+          limit: candidates,
+          ...(options.dense.minSimilarity !== undefined
+            ? { minSimilarity: options.dense.minSimilarity }
+            : {}),
+          ...(options.dense.maxScanBytes !== undefined
+            ? { maxScanBytes: options.dense.maxScanBytes }
+            : {}),
+        });
+        arms.push({ arm: "dense", ids: scanned.ids });
+      } catch {
+        // Not installed, failed or out of memory: the other arms continue (DENSE-001).
+        degraded.push("dense");
+      }
+    }
+
+    // The adaptive plan tunes the lexical arms; an explicitly supplied dense
+    // query always runs and keeps its configured baseline weight.
+    const fusionWeights = { ...effectiveWeights, dense: this.weights.dense ?? 1 };
+    const fused = reciprocalRankFusion(arms, fusionWeights, this.k);
     for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
     const ordered = [...fused.entries()]
       .sort(([idA, scoreA], [idB, scoreB]) => {
