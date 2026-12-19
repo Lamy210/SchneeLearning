@@ -1,3 +1,4 @@
+import { estimateTokens } from "../retrieval/dense/model.js";
 import type { SearchEngine, SearchOptions } from "../retrieval/engine.js";
 import { scopeKeyOf } from "../shared/config.js";
 import type { CorpusDocument, EvalCase } from "./dataset.js";
@@ -23,6 +24,8 @@ export interface RecallBenchResult {
   runs: CaseRun[];
   metrics: CaseMetrics[];
   aggregate: AggregateMetrics;
+  /** Time spent indexing the corpus, reported separately (RB §6). */
+  indexedMs: number;
 }
 
 /** Indexes corpus documents; validity becomes the search status. */
@@ -43,7 +46,9 @@ export function indexCorpus(engine: SearchEngine, corpus: readonly CorpusDocumen
 export function runRecallBench(options: RecallBenchOptions): RecallBenchResult {
   const k = options.k ?? 10;
   const now = options.now ?? (() => Date.now());
+  const indexStarted = now();
   indexCorpus(options.engine, options.corpus);
+  const indexedMs = Math.max(0, now() - indexStarted);
   const corpus = new Map(options.corpus.map((document) => [document.docId, document]));
 
   const runs: CaseRun[] = options.cases.map((item) => {
@@ -76,9 +81,11 @@ export function runRecallBench(options: RecallBenchOptions): RecallBenchResult {
       noAnswer: response.noAnswer,
       appliedSkills: [],
       latencyMs,
+      // What the model would actually receive, estimated from the snippets.
+      contextTokens: response.hits.reduce((total, hit) => total + estimateTokens(hit.snippet), 0),
     };
   });
 
   const metrics = runs.map((run) => evaluateCase(run, k));
-  return { runs, metrics, aggregate: aggregateMetrics(metrics, k) };
+  return { runs, metrics, aggregate: aggregateMetrics(metrics, k), indexedMs };
 }

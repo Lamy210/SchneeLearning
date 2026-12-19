@@ -22,6 +22,17 @@ export interface EvaluationFailure {
   reason: string;
 }
 
+/** Measured cost of the run (RB §6): recorded, never asserted as an SLO. */
+export interface EvaluationReportResources {
+  wallMs: number;
+  cpuMs: number;
+  rssBytes: number;
+  heapUsedBytes: number;
+  indexedMs: number;
+  indexBytes: number;
+  contextTokens: number;
+}
+
 export interface EvaluationReport {
   schemaVersion: 1;
   suite: EvalSuite;
@@ -34,6 +45,7 @@ export interface EvaluationReport {
   aggregate: AggregateMetrics;
   cases: CaseMetrics[];
   failures: EvaluationFailure[];
+  resources?: EvaluationReportResources;
 }
 
 export interface EvaluationReportInput {
@@ -44,6 +56,7 @@ export interface EvaluationReportInput {
   aggregate: AggregateMetrics;
   cases: readonly CaseMetrics[];
   runs: readonly CaseRun[];
+  resources?: EvaluationReportResources;
   generatedAt?: string;
 }
 
@@ -98,6 +111,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
     configHash: input.configHash,
     aggregate: input.aggregate,
     cases: [...input.cases],
+    ...(input.resources ? { resources: input.resources } : {}),
     failures,
   };
 
@@ -146,6 +160,18 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
     "",
     `- p50: ${latency.p50}ms / p95: ${latency.p95}ms / p99: ${latency.p99}ms`,
     "",
+    ...(input.resources
+      ? [
+          "## リソース",
+          "",
+          `- 索引構築: ${input.resources.indexedMs}ms（検索計測とは別）`,
+          `- 総実行時間: ${input.resources.wallMs}ms / CPU: ${input.resources.cpuMs.toFixed(1)}ms`,
+          `- RSS: ${(input.resources.rssBytes / 1024 ** 2).toFixed(1)}MB / ヒープ: ${(input.resources.heapUsedBytes / 1024 ** 2).toFixed(1)}MB`,
+          `- 索引容量: ${input.resources.indexBytes} bytes`,
+          `- コンテキストトークン: ${input.resources.contextTokens}`,
+          "",
+        ]
+      : []),
     "## 失敗ケース",
     "",
     failures.length === 0

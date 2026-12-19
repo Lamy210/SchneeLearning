@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { AggregateMetrics } from "../../eval/metrics.js";
 import { P0_MINI_CASES, P0_MINI_CORPUS } from "../../eval/p0-mini.js";
 import { buildEvaluationReport, datasetHashOf } from "../../eval/report.js";
+import { contextTokensOf, indexBytes, measureResources } from "../../eval/resources.js";
 import { runRecallBench } from "../../eval/runner.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
 import { SearchEngine } from "../../retrieval/engine.js";
@@ -32,12 +33,15 @@ export function runEval(options: EvalOptions): EvalResult {
     migrate(db);
     const engine = new SearchEngine(db);
     const k = options.k ?? 10;
-    const result = runRecallBench({
-      engine,
-      cases: P0_MINI_CASES,
-      corpus: P0_MINI_CORPUS,
-      k,
-    });
+    const measured = measureResources(() =>
+      runRecallBench({
+        engine,
+        cases: P0_MINI_CASES,
+        corpus: P0_MINI_CORPUS,
+        k,
+      }),
+    );
+    const result = measured.value;
     const sqliteRow = db.prepare("SELECT sqlite_version() AS v").get() as { v: string };
     const { json, markdown } = buildEvaluationReport({
       suite: "p0-mini",
@@ -56,6 +60,12 @@ export function runEval(options: EvalOptions): EvalResult {
       aggregate: result.aggregate,
       cases: result.metrics,
       runs: result.runs,
+      resources: {
+        ...measured.resources,
+        indexedMs: result.indexedMs,
+        indexBytes: indexBytes(db),
+        contextTokens: contextTokensOf(result.metrics),
+      },
       ...(options.now ? { generatedAt: options.now } : {}),
     });
 

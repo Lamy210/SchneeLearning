@@ -11,7 +11,7 @@
 - [x] 2.2 No-answer Accuracy、False Positive Rate を実装する（偽陽性・偽陰性を集計しレポートに出力）。
 - [x] 2.3 Skill Routing Accuracy、Duplicate Retrieval Rate を実装する。
 - [x] 2.4 Unauthorized Retrieval Rate、Revoked Knowledge Retrieval Rate、Invalid Knowledge Retrieval Rate（superseded/expired/quarantined）を実装し、0以外は不合格とする。
-- [ ] 2.5 レイテンシ分位点、メモリ、CPU、索引容量、更新時間、コンテキストトークンを記録する。
+- [x] 2.5 レイテンシ分位点、メモリ、CPU、索引容量、更新時間、コンテキストトークンを記録する（`src/eval/resources.ts`、レポートのリソース節）。
 
 ## 3. ランナー
 
