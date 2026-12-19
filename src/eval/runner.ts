@@ -1,4 +1,4 @@
-import type { SearchEngine } from "../retrieval/engine.js";
+import type { SearchEngine, SearchOptions } from "../retrieval/engine.js";
 import { scopeKeyOf } from "../shared/config.js";
 import type { CorpusDocument, EvalCase } from "./dataset.js";
 import {
@@ -15,6 +15,8 @@ export interface RecallBenchOptions {
   corpus: readonly CorpusDocument[];
   k?: number;
   now?: () => number;
+  /** Extra per-case search options, e.g. a precomputed dense query vector. */
+  searchOptions?: (item: EvalCase) => Partial<SearchOptions> | undefined;
 }
 
 export interface RecallBenchResult {
@@ -49,6 +51,7 @@ export function runRecallBench(options: RecallBenchOptions): RecallBenchResult {
     const response = options.engine.search(item.query, {
       scopeKey: scopeKeyOf(item.scope),
       limit: k,
+      ...(options.searchOptions?.(item) ?? {}),
     });
     const latencyMs = Math.max(0, now() - started);
     return {
