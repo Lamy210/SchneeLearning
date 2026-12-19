@@ -174,7 +174,7 @@ interface ModelProvider {
 
 - **Hooks**（`.codex/hooks.json` または `config.toml` の `[[hooks.*]]`）: Claude Code と同形のペイロード（`hook_event_name`, `session_id`, `tool_name`, `tool_input`）で `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SessionEnd`, `PreCompact`, `PostCompact` 等。プロジェクトフックは信頼済みプロジェクトで `/hooks` レビュー後に有効になる（Codex CLI 0.114.0 以降）。
 - **Skills**: `.agents/skills/`（プロジェクト）、`~/.codex/skills/`（個人）。
-- **MCP**: `.codex/config.toml` での MCP サーバー登録。
+- **MCP**: `.codex/config.toml` での MCP サーバー登録。`schnee connect codex-mcp` が `[mcp_servers.schnee]`（`command = "schnee"`, `args = ["mcp"]`）をプレビューし、`--write` で追記する。既存の `mcp_servers.*` と既存の `schnee` エントリは上書きせず、クライアント設定の変更はプレビューと明示的な同意を必須とする。
 - **AGENTS.md**: 指示文の読み込み（学習データの正本としては使わない）。
 - 認証情報（`~/.codex/auth.json` 等）は読取・保存・転送しない（CLNT-004, CLNT-CX-036）。
 

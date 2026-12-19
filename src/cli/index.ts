@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { Command } from "commander";
+import { applyCodexMcpRegistration, previewCodexMcpRegistration } from "../connect/codex/mcp.js";
 import {
   runAdaptiveActivate,
   runAdaptiveEvaluate,
@@ -365,6 +366,47 @@ adaptiveEvaluateCommand.action(() => {
       cwd: resolve(options.cwd),
       ...(options.out ? { outDir: resolve(options.out) } : {}),
     });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const connectCommand = program
+  .command("connect")
+  .description("register SchneeLearning with client integrations");
+
+const codexMcpCommand = connectCommand
+  .command("codex-mcp")
+  .description(`register the MCP server in ${".codex/config.toml"} (CLNT-CX-034)`)
+  .option("--write", "write the registration instead of only previewing it", false)
+  .option("--command <exe>", "executable Codex should start", "schnee")
+  .option("--cwd <path>", "working directory", process.cwd());
+codexMcpCommand.action(() => {
+  const options = codexMcpCommand.opts<{ write: boolean; command: string; cwd: string }>();
+  try {
+    const registration = previewCodexMcpRegistration(resolve(options.cwd), {
+      command: options.command,
+    });
+    console.log(`config: ${registration.path}`);
+    console.log(`action: ${registration.action}`);
+    if (registration.existingServers.length > 0) {
+      console.log(`existing servers (untouched): ${registration.existingServers.join(", ")}`);
+    }
+    if (registration.content !== undefined) {
+      console.log("");
+      console.log(registration.content.trimEnd());
+    }
+    if (options.write) {
+      const result = applyCodexMcpRegistration(resolve(options.cwd), {
+        command: options.command,
+        consent: true,
+      });
+      console.log(result.written ? "written" : `not written: ${result.reason}`);
+    } else if (registration.content !== undefined) {
+      console.log("");
+      console.log("preview only; re-run with --write to apply");
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
