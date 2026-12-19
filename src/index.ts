@@ -29,6 +29,7 @@ export * from "./memory/local/jobs.js";
 export * from "./memory/local/retention.js";
 export * from "./quality/diagnostic.js";
 export * from "./quality/rules.js";
+export * from "./retrieval/adaptive.js";
 export * from "./retrieval/engine.js";
 export * from "./retrieval/feature-hash.js";
 export * from "./retrieval/fuse.js";
