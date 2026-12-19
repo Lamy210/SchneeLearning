@@ -10,7 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 
 /**
  * Shared, conservative JSON merge for client MCP configuration. Every client
@@ -19,6 +19,9 @@ import { dirname } from "node:path";
  * keys, refuse shapes that cannot be merged, preview without writing, write
  * atomically only with consent.
  */
+/** The one server name every client registers. */
+export const SCHNEE_MCP_SERVER_NAME = "schnee";
+
 export interface JsonMcpRegistrationOptions {
   /** Absolute path of the JSON config file. */
   path: string;
@@ -82,7 +85,7 @@ export function previewJsonMcpRegistration(
   const { path, serversKey, serverName, entry } = options;
   if (options.jsoncPath && existsSync(options.jsoncPath) && !existsSync(path)) {
     throw new Error(
-      `${options.jsoncPath} is not modified automatically (comments cannot be preserved); add the ${serverName} entry by hand or create ${path}`,
+      `${basename(options.jsoncPath)} is not modified automatically (comments cannot be preserved); add { "${serversKey}": { "${serverName}": ${JSON.stringify(entry)} } } by hand or create ${basename(path)}`,
     );
   }
 
@@ -168,16 +171,21 @@ export function applyJsonMcpRegistration(
   const mode = current !== undefined ? statSync(registration.path).mode & 0o777 : 0o600;
   mkdirSync(dirname(registration.path), { recursive: true });
   const temporary = `${registration.path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  let created = false;
   try {
     // "wx" never follows a pre-planted symlink or overwrites an existing temp file.
     writeFileSync(temporary, registration.content, { encoding: "utf8", mode, flag: "wx" });
+    created = true;
     chmodSync(temporary, mode);
     renameSync(temporary, registration.path);
+    created = false; // renamed: nothing left to clean up
   } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      // already renamed or never created
+    if (created) {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // the rename may have won a race; keep the original error
+      }
     }
     throw error;
   }

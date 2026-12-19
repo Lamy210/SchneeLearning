@@ -5,12 +5,13 @@ import {
   type JsonMcpRegistration,
   type JsonMcpRegistrationOptions,
   previewJsonMcpRegistration,
+  SCHNEE_MCP_SERVER_NAME,
 } from "../shared/mcp-json.js";
 
 /** Project configuration read by OpenCode (docs/specifications/client-adapters.md §5.1). */
 export const OPENCODE_CONFIG_FILE = "opencode.json";
 export const OPENCODE_JSONC_FILE = "opencode.jsonc";
-export const SCHNEE_MCP_SERVER = "schnee";
+export const SCHNEE_MCP_SERVER = SCHNEE_MCP_SERVER_NAME;
 
 export interface OpencodeMcpRegistrationOptions {
   /** Executable OpenCode starts; the installed CLI by default. */

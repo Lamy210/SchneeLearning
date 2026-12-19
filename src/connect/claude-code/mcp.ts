@@ -5,11 +5,12 @@ import {
   type JsonMcpRegistration,
   type JsonMcpRegistrationOptions,
   previewJsonMcpRegistration,
+  SCHNEE_MCP_SERVER_NAME,
 } from "../shared/mcp-json.js";
 
 /** Project MCP configuration read by Claude Code (docs/specifications/client-adapters.md §4.1). */
 export const CLAUDE_MCP_CONFIG_FILE = ".mcp.json";
-export const SCHNEE_MCP_SERVER = "schnee";
+export const SCHNEE_MCP_SERVER = SCHNEE_MCP_SERVER_NAME;
 
 export interface ClaudeCodeMcpRegistrationOptions {
   /** Executable Claude Code starts; the installed CLI by default. */

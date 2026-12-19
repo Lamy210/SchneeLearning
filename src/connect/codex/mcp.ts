@@ -10,10 +10,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { SCHNEE_MCP_SERVER_NAME } from "../shared/mcp-json.js";
 
 /** Project MCP configuration read by Codex (docs/specifications/client-adapters.md §6.1). */
 export const CODEX_CONFIG_FILE = ".codex/config.toml";
-export const SCHNEE_MCP_SERVER = "schnee";
+export const SCHNEE_MCP_SERVER = SCHNEE_MCP_SERVER_NAME;
 
 export interface CodexMcpRegistrationOptions {
   /** Executable Codex starts; the installed CLI by default. */
