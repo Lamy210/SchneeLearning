@@ -3,6 +3,11 @@ import { resolve } from "node:path";
 import { Command } from "commander";
 import { applyCodexMcpRegistration, previewCodexMcpRegistration } from "../connect/codex/mcp.js";
 import {
+  applyOpencodeMcpRegistration,
+  OPENCODE_CONFIG_FILE,
+  previewOpencodeMcpRegistration,
+} from "../connect/opencode/mcp.js";
+import {
   runAdaptiveActivate,
   runAdaptiveEvaluate,
   runAdaptiveHistory,
@@ -494,6 +499,43 @@ dashboardCommand.action(async () => {
       process.once("SIGTERM", () => resolve());
     });
     await server.close();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const opencodeMcpCommand = connectCommand
+  .command("opencode-mcp")
+  .description(`register the MCP server in ${OPENCODE_CONFIG_FILE}`)
+  .option("--write", "write the registration instead of only previewing it", false)
+  .option("--command <exe>", "executable OpenCode should start", "schnee")
+  .option("--cwd <path>", "working directory", process.cwd());
+opencodeMcpCommand.action(() => {
+  const options = opencodeMcpCommand.opts<{ write: boolean; command: string; cwd: string }>();
+  try {
+    const registration = previewOpencodeMcpRegistration(resolve(options.cwd), {
+      command: options.command,
+    });
+    console.log(`config: ${registration.path}`);
+    console.log(`action: ${registration.action}`);
+    if (registration.existingServers.length > 0) {
+      console.log(`existing servers (untouched): ${registration.existingServers.join(", ")}`);
+    }
+    if (registration.content !== undefined) {
+      console.log("");
+      console.log(registration.content.trimEnd());
+    }
+    if (options.write) {
+      const result = applyOpencodeMcpRegistration(resolve(options.cwd), {
+        command: options.command,
+        consent: true,
+      });
+      console.log(result.written ? "written" : `not written: ${result.reason}`);
+    } else if (registration.content !== undefined) {
+      console.log("");
+      console.log("preview only; re-run with --write to apply");
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

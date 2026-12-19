@@ -143,7 +143,7 @@ interface ModelProvider {
 - **Plugin hooks**（V1）: `event`, `chat.message`, `chat.params`, `chat.headers`, `permission.ask`, `command.execute.before`, `tool.execute.before`, `tool.execute.after`, `shell.env`, `experimental.chat.messages.transform`, `experimental.session.compacting` 等（バージョンにより差異）。
 - **Events**: `session.created`, `session.idle`, `session.compacted`, `session.error`, `file.edited`, `permission.asked` 等。
 - **Skills**: `.opencode/skills/<id>/SKILL.md`、互換パス `.claude/skills`, `.agents/skills`、`skills` 設定配列、HTTPカタログ。
-- **MCP**: MCPサーバー接続。
+- **MCP**: MCPサーバー接続。`schnee connect opencode-mcp` が `opencode.json` の `mcp.schnee`（`type: "local"`, `command: ["schnee", "mcp"]`, `enabled: true`）をプレビューし、`--write` で追記する。既存の `mcp.*`・`permission` 等の設定と既存の `schnee` エントリは上書きせず、`opencode.jsonc` はコメントを保持できないため自動変更しない。クライアント設定の変更はプレビューと明示的な同意を必須とする。
 - **Permissions**: `skill` アクションによる許可・拒否。
 
 ### 5.2 マッピング
