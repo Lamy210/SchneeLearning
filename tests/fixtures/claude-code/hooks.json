@@ -1,0 +1,110 @@
+{
+  "sessionId": "sess-fixture",
+  "hooks": [
+    {
+      "input": {
+        "hook_event_name": "SessionStart",
+        "session_id": "sess-fixture",
+        "source": "startup"
+      },
+      "expected": {
+        "type": "session.started",
+        "trust": "T2",
+        "payload": { "source": "startup" }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "sess-fixture",
+        "prompt": "フィクスチャを追加したら期待値も更新して"
+      },
+      "expected": {
+        "type": "prompt.submitted",
+        "trust": "T1",
+        "payload": { "text": "フィクスチャを追加したら期待値も更新して" }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "sess-other",
+        "prompt": "別セッションのプロンプト"
+      },
+      "expected": {
+        "type": "prompt.submitted",
+        "trust": "T1",
+        "sessionId": "sess-other",
+        "payload": { "text": "別セッションのプロンプト" }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "PostToolUse",
+        "session_id": "sess-fixture",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01",
+        "tool_input": { "file_path": "src/a.ts" },
+        "tool_response": { "ok": true }
+      },
+      "expected": {
+        "type": "tool.completed",
+        "trust": "T1",
+        "externalId": "toolu_01",
+        "payload": { "tool": "edit", "files": ["src/a.ts"] }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "PostToolUseFailure",
+        "session_id": "sess-fixture",
+        "tool_name": "Bash",
+        "tool_input": { "command": "bun test" },
+        "error": "exit 1"
+      },
+      "expected": {
+        "type": "tool.failed",
+        "trust": "T1",
+        "payload": { "tool": "bash", "command": "bun test", "error": "exit 1" }
+      }
+    },
+    {
+      "input": { "hook_event_name": "Stop", "session_id": "sess-fixture" },
+      "expected": { "type": "agent.response", "trust": "T2", "payload": {} }
+    },
+    {
+      "input": {
+        "hook_event_name": "SubagentStop",
+        "session_id": "sess-fixture",
+        "agent_type": "explore"
+      },
+      "expected": {
+        "type": "subagent.result",
+        "trust": "T2",
+        "payload": { "agentType": "explore" }
+      }
+    },
+    {
+      "input": {
+        "hook_event_name": "SessionEnd",
+        "session_id": "sess-fixture",
+        "reason": "exit"
+      },
+      "expected": { "type": "session.ended", "trust": "T2", "payload": { "reason": "exit" } }
+    },
+    {
+      "input": { "hook_event_name": "PreToolUse", "session_id": "sess-fixture" },
+      "expected": null
+    }
+  ],
+  "checkpoints": [
+    {
+      "input": { "hook_event_name": "PreCompact", "session_id": "sess-fixture" },
+      "phase": "pre"
+    },
+    {
+      "input": { "hook_event_name": "PostCompact", "session_id": "sess-fixture" },
+      "phase": "post"
+    }
+  ]
+}
