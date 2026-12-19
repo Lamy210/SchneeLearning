@@ -398,7 +398,10 @@ codexMcpCommand.action(() => {
       console.log(registration.content.trimEnd());
     }
     if (options.write) {
-      const result = applyCodexMcpRegistration(registration, { consent: true });
+      const result = applyCodexMcpRegistration(resolve(options.cwd), {
+        command: options.command,
+        consent: true,
+      });
       console.log(result.written ? "written" : `not written: ${result.reason}`);
     } else if (registration.content !== undefined) {
       console.log("");

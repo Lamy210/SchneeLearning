@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Project MCP configuration read by Codex (docs/specifications/client-adapters.md §6.1). */
@@ -14,16 +14,110 @@ export interface CodexMcpRegistrationOptions {
 export interface CodexMcpRegistration {
   path: string;
   action: "create" | "append" | "already-registered";
-  /** Other `[mcp_servers.*]` tables already present; never touched. */
+  /** Other `[mcp_servers.*]` entries already present; never touched. */
   existingServers: string[];
   /** What would be (or was) written; undefined when nothing changes. */
   content?: string;
 }
 
-function serverTables(text: string): string[] {
-  return [...text.matchAll(/^\s*\[mcp_servers\.("?)([A-Za-z0-9_-]+)\1\]\s*$/gm)].map(
-    (match) => match[2] as string,
-  );
+/** Removes a trailing comment while respecting quoted strings. */
+function stripComment(line: string): string {
+  let quote: string | undefined;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "#") {
+      return line.slice(0, index);
+    }
+  }
+  return line;
+}
+
+/** Splits a (possibly quoted) dotted key path: `mcp_servers."a.b"` → [mcp_servers, a.b]. */
+function splitKeyPath(raw: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: string | undefined;
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index] as string;
+    if (quote) {
+      if (char === "\\" && quote === '"') {
+        current += raw[index + 1] ?? "";
+        index += 1;
+      } else if (char === quote) {
+        quote = undefined;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ".") {
+      tokens.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  tokens.push(current.trim());
+  return tokens.filter((token) => token.length > 0);
+}
+
+function indexOutsideQuotes(line: string, needle: string): number {
+  let quote: string | undefined;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === needle) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Every MCP server named anywhere in the file, whatever TOML spelling is
+ * used: table headers (single, array, quoted, spaced) and dotted keys under
+ * `[mcp_servers]` or at the top level.
+ */
+export function serverTables(text: string): string[] {
+  const found = new Set<string>();
+  let table: string[] = [];
+  let multiline: string | undefined;
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (multiline) {
+      if (rawLine.includes(multiline)) multiline = undefined;
+      continue;
+    }
+    const line = stripComment(rawLine).trim();
+    if (line.length === 0) continue;
+    if (line.startsWith("[")) {
+      const array = line.startsWith("[[");
+      const close = line.lastIndexOf(array ? "]]" : "]");
+      const inner = array ? line.slice(2, close) : line.slice(1, close);
+      table = splitKeyPath(inner);
+      if (table[0] === "mcp_servers" && table[1]) found.add(table[1]);
+      continue;
+    }
+    const equals = indexOutsideQuotes(line, "=");
+    if (equals < 0) continue;
+    const keyPath = [...table, ...splitKeyPath(line.slice(0, equals))];
+    if (keyPath[0] === "mcp_servers" && keyPath[1]) found.add(keyPath[1]);
+    const value = line.slice(equals + 1);
+    for (const delimiter of ['"""', "'''"]) {
+      if ((value.split(delimiter).length - 1) % 2 === 1) multiline = delimiter;
+    }
+  }
+  return [...found].sort();
 }
 
 /**
@@ -32,15 +126,13 @@ function serverTables(text: string): string[] {
  */
 function appendBlocker(text: string): string | undefined {
   for (const delimiter of ['"""', "'''"]) {
-    const count = text.split(delimiter).length - 1;
-    if (count % 2 !== 0) return "file ends inside a multi-line string";
+    if ((text.split(delimiter).length - 1) % 2 !== 0) {
+      return "file ends inside a multi-line string";
+    }
   }
   let depth = 0;
   for (const line of text.split("\n")) {
-    const code = line
-      .replace(/#.*$/, "")
-      .replace(/"(?:[^"\\]|\\.)*"/g, "")
-      .replace(/'[^']*'/g, "");
+    const code = stripComment(line.replace(/"(?:[^"\\]|\\.)*"/g, "").replace(/'[^']*'/g, ""));
     for (const char of code) {
       if (char === "[" || char === "{") depth += 1;
       else if (char === "]" || char === "}") depth -= 1;
@@ -52,8 +144,8 @@ function appendBlocker(text: string): string | undefined {
 /**
  * Previews the MCP server registration without touching the file
  * (CLNT-CX-034). Existing configuration is preserved byte for byte, an
- * existing `schnee` entry is never overwritten, and the file is created only
- * when absent.
+ * existing `schnee` entry in any spelling is never overwritten, and the file
+ * is created only when absent.
  */
 export function previewCodexMcpRegistration(
   cwd: string,
@@ -89,19 +181,32 @@ export function previewCodexMcpRegistration(
   };
 }
 
+export interface CodexMcpApplyResult {
+  written: boolean;
+  reason?: "no-consent" | "already-registered" | "symlink";
+  registration: CodexMcpRegistration;
+}
+
 /**
- * Writes the previewed registration only with explicit consent; client
- * configuration is never changed silently.
+ * Re-previews and then writes with explicit consent: client configuration is
+ * never changed silently, and a change made after the preview is never
+ * overwritten. The write is atomic and refuses to replace a symlink.
  */
 export function applyCodexMcpRegistration(
-  registration: CodexMcpRegistration,
-  options: { consent: boolean },
-): { written: boolean; reason?: "no-consent" | "already-registered" } {
-  if (!options.consent) return { written: false, reason: "no-consent" };
+  cwd: string,
+  options: CodexMcpRegistrationOptions & { consent: boolean },
+): CodexMcpApplyResult {
+  const registration = previewCodexMcpRegistration(cwd, options);
+  if (!options.consent) return { written: false, reason: "no-consent", registration };
   if (registration.action === "already-registered" || registration.content === undefined) {
-    return { written: false, reason: "already-registered" };
+    return { written: false, reason: "already-registered", registration };
+  }
+  if (existsSync(registration.path) && lstatSync(registration.path).isSymbolicLink()) {
+    return { written: false, reason: "symlink", registration };
   }
   mkdirSync(dirname(registration.path), { recursive: true });
-  writeFileSync(registration.path, registration.content, "utf8");
-  return { written: true };
+  const temporary = `${registration.path}.${process.pid}.tmp`;
+  writeFileSync(temporary, registration.content, "utf8");
+  renameSync(temporary, registration.path);
+  return { written: true, registration };
 }
