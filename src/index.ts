@@ -3,15 +3,39 @@ export * from "./analytics/report.js";
 export * from "./analytics/schema.js";
 export * from "./analytics/server.js";
 export * from "./connect/claude-code/adapter.js";
+export {
+  applyClaudeCodeMcpRegistration,
+  CLAUDE_MCP_CONFIG_FILE,
+  type ClaudeCodeMcpApplyResult,
+  type ClaudeCodeMcpRegistration,
+  type ClaudeCodeMcpRegistrationOptions,
+  previewClaudeCodeMcpRegistration,
+} from "./connect/claude-code/mcp.js";
 export * from "./connect/codex/adapter.js";
 export * from "./connect/codex/mcp.js";
 export * from "./connect/conformance/fixtures.js";
 export * from "./connect/conformance/kit.js";
 export * from "./connect/contract/types.js";
 export * from "./connect/opencode/adapter.js";
+export {
+  applyOpencodeMcpRegistration,
+  OPENCODE_CONFIG_FILE,
+  OPENCODE_JSONC_FILE,
+  type OpencodeMcpApplyResult,
+  type OpencodeMcpRegistration,
+  type OpencodeMcpRegistrationOptions,
+  previewOpencodeMcpRegistration,
+} from "./connect/opencode/mcp.js";
 export * from "./connect/paperclip/adapter.js";
 export * from "./connect/shared/common-event.js";
 export * from "./connect/shared/hook.js";
+export {
+  applyJsonMcpRegistration,
+  type JsonMcpApplyResult,
+  type JsonMcpRegistration,
+  type JsonMcpRegistrationOptions,
+  previewJsonMcpRegistration,
+} from "./connect/shared/mcp-json.js";
 export * from "./eval/adaptive-comparison.js";
 export * from "./eval/baselines.js";
 export * from "./eval/dataset.js";
