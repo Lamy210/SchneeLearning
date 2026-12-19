@@ -96,6 +96,7 @@ CREATE TABLE shared_records (
 CREATE TABLE shared_held (
   identity TEXT PRIMARY KEY,
   record TEXT NOT NULL,
+  attribution TEXT NOT NULL,
   reason TEXT NOT NULL,
   held_at TEXT NOT NULL
 );
@@ -103,7 +104,9 @@ CREATE TABLE shared_outbox (
   identity TEXT PRIMARY KEY,
   record TEXT NOT NULL,
   attribution TEXT NOT NULL,
-  queued_at TEXT NOT NULL
+  state TEXT NOT NULL DEFAULT 'queued',
+  queued_at TEXT NOT NULL,
+  sent_at TEXT
 );
 `,
   },

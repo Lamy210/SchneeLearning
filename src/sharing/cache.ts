@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ShareAttribution, SharedRecord } from "./records.js";
+import {
+  evaluateShareScopeKey,
+  type ShareAttribution,
+  type SharedRecord,
+  type ShareScopePolicy,
+} from "./records.js";
 import {
   type ApplyResult,
   applySyncBatch,
@@ -10,6 +15,19 @@ import {
   type SyncRecord,
   type SyncState,
 } from "./sync.js";
+
+/** How long acknowledged outbox rows are kept for idempotent re-staging. */
+export const SENT_OUTBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface CacheApplyResult extends ApplyResult {
+  /** Records refused by the share scope policy (SHR-003). */
+  refused: { key: string; reason: string }[];
+}
+
+export interface StageResult {
+  queued: boolean;
+  reason?: "already-queued" | "already-sent" | "scope-refused";
+}
 
 function envelope(records: readonly SyncRecord[], at: string): SyncEnvelope {
   return {
@@ -25,11 +43,16 @@ function envelope(records: readonly SyncRecord[], at: string): SyncEnvelope {
  * Durable local mirror of shared knowledge (SQLite). The Git records are the
  * canonical copy; this cache survives process restarts, keeps both sides of
  * unresolved conflicts for review and persists the offline outbox.
+ *
+ * The scope policy is applied on every write: personal scopes require explicit
+ * consent and session scopes are never shared (SHR-003). Reads still need
+ * validity filtering by the caller (`searchable` does it for search).
  */
 export class SharedKnowledgeCache {
   constructor(
     private readonly db: DatabaseSync,
     private readonly now: () => string = () => new Date().toISOString(),
+    private readonly policy: ShareScopePolicy = {},
   ) {}
 
   private loadState(): SyncState {
@@ -49,7 +72,10 @@ export class SharedKnowledgeCache {
     return state;
   }
 
-  /** Replaces the mirror with the post-application state in one savepoint. */
+  /**
+   * Replaces the mirror with the post-application state. The caller holds the
+   * write transaction, so this never runs against a stale snapshot.
+   */
   private saveState(
     state: SyncState,
     attributed: readonly SharedRecord[],
@@ -62,52 +88,104 @@ export class SharedKnowledgeCache {
         entry.attribution,
       ]),
     );
-    const knownAttribution = new Map(
+    const knownRecords = new Map(
       (
-        this.db.prepare("SELECT id, attribution FROM shared_records").all() as {
+        this.db.prepare("SELECT id, record, attribution FROM shared_records").all() as {
           id: string;
+          record: string;
           attribution: string;
         }[]
-      ).map((row) => [row.id, JSON.parse(row.attribution) as ShareAttribution]),
+      ).map((row) => [
+        row.id,
+        {
+          contentHash: (JSON.parse(row.record) as SyncRecord).contentHash,
+          attribution: JSON.parse(row.attribution) as ShareAttribution,
+        },
+      ]),
     );
-    const knownHeldReason = new Map(
+    const knownHeld = new Map(
       (
-        this.db.prepare("SELECT identity, reason FROM shared_held").all() as {
+        this.db.prepare("SELECT identity, attribution, reason FROM shared_held").all() as {
           identity: string;
+          attribution: string;
           reason: string;
         }[]
-      ).map((row) => [row.identity, row.reason]),
+      ).map((row) => [
+        row.identity,
+        { attribution: JSON.parse(row.attribution) as ShareAttribution, reason: row.reason },
+      ]),
     );
     const conflictReason = new Map(
       conflicts.filter((entry) => entry.held).map((entry) => [entry.key, entry.reason]),
     );
 
-    this.db.exec("SAVEPOINT shared_cache");
+    this.db.exec("DELETE FROM shared_records; DELETE FROM shared_held");
+    const insertRecord = this.db.prepare(
+      "INSERT INTO shared_records (id, record, attribution, synced_at) VALUES (?, ?, ?, ?)",
+    );
+    for (const [id, record] of state.records) {
+      const known = knownRecords.get(id);
+      // Same content: the original producer keeps the attribution, whoever
+      // re-sent it. New content: the producer of that version is recorded.
+      const attribution =
+        known && known.contentHash === record.contentHash
+          ? known.attribution
+          : (incoming.get(`${id}:${record.contentHash}`) ??
+            known?.attribution ?? { client: "unknown", at });
+      insertRecord.run(id, JSON.stringify(record), JSON.stringify(attribution), at);
+    }
+    const insertHeld = this.db.prepare(
+      "INSERT INTO shared_held (identity, record, attribution, reason, held_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const [identity, record] of state.held) {
+      const known = knownHeld.get(identity);
+      const attribution = incoming.get(`${record.id}:${record.contentHash}`) ??
+        known?.attribution ??
+        knownRecords.get(record.id)?.attribution ?? { client: "unknown", at };
+      insertHeld.run(
+        identity,
+        JSON.stringify(record),
+        JSON.stringify(attribution),
+        conflictReason.get(record.id) ?? known?.reason ?? "held",
+        at,
+      );
+    }
+  }
+
+  /**
+   * Applies received records idempotently through the canonical resolver
+   * (SHR-004). Load, apply and save share one immediate transaction, so a
+   * concurrent writer in another process cannot be overwritten.
+   */
+  receive(
+    records: readonly SharedRecord[],
+    options: ResolveConflictOptions = {},
+  ): CacheApplyResult {
+    const refused: CacheApplyResult["refused"] = [];
+    const accepted: SharedRecord[] = [];
+    for (const shared of records) {
+      const scope = evaluateShareScopeKey(shared.record.scopeKey, this.policy);
+      if (scope.ok) accepted.push(shared);
+      else refused.push({ key: shared.record.id, reason: `scope-refused: ${scope.reason}` });
+    }
+
+    this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.exec("DELETE FROM shared_records; DELETE FROM shared_held");
-      const insertRecord = this.db.prepare(
-        "INSERT INTO shared_records (id, record, attribution, synced_at) VALUES (?, ?, ?, ?)",
+      const state = this.loadState();
+      const result = applySyncBatch(
+        state,
+        envelope(
+          accepted.map((shared) => shared.record),
+          this.now(),
+        ),
+        options,
       );
-      for (const [id, record] of state.records) {
-        const attribution = incoming.get(`${id}:${record.contentHash}`) ??
-          knownAttribution.get(id) ?? { client: "unknown", at };
-        insertRecord.run(id, JSON.stringify(record), JSON.stringify(attribution), at);
-      }
-      const insertHeld = this.db.prepare(
-        "INSERT INTO shared_held (identity, record, reason, held_at) VALUES (?, ?, ?, ?)",
-      );
-      for (const [identity, record] of state.held) {
-        insertHeld.run(
-          identity,
-          JSON.stringify(record),
-          conflictReason.get(record.id) ?? knownHeldReason.get(identity) ?? "held",
-          at,
-        );
-      }
-      this.db.exec("RELEASE shared_cache");
+      this.saveState(state, accepted, result.conflicts);
+      this.db.exec("COMMIT");
+      return { ...result, refused };
     } catch (error) {
       try {
-        this.db.exec("ROLLBACK TO shared_cache; RELEASE shared_cache");
+        this.db.exec("ROLLBACK");
       } catch {
         // preserve the original error
       }
@@ -115,31 +193,19 @@ export class SharedKnowledgeCache {
     }
   }
 
-  /** Applies received records idempotently through the canonical resolver (SHR-004). */
-  receive(records: readonly SharedRecord[], options: ResolveConflictOptions = {}): ApplyResult {
-    const state = this.loadState();
-    const result = applySyncBatch(
-      state,
-      envelope(
-        records.map((shared) => shared.record),
-        this.now(),
-      ),
-      options,
-    );
-    this.saveState(state, records, result.conflicts);
-    return result;
-  }
-
   /** Offline change: queued durably, not applied locally yet (SHR-005). */
-  stage(shared: SharedRecord): { queued: boolean; reason?: "already-queued" } {
+  stage(shared: SharedRecord): StageResult {
+    const scope = evaluateShareScopeKey(shared.record.scopeKey, this.policy);
+    if (!scope.ok) return { queued: false, reason: "scope-refused" };
     const identity = recordIdentity(shared.record);
-    const exists = this.db
-      .prepare("SELECT 1 AS present FROM shared_outbox WHERE identity = ?")
-      .get(identity);
-    if (exists) return { queued: false, reason: "already-queued" };
+    const row = this.db
+      .prepare("SELECT state FROM shared_outbox WHERE identity = ?")
+      .get(identity) as { state: string } | undefined;
+    if (row)
+      return { queued: false, reason: row.state === "sent" ? "already-sent" : "already-queued" };
     this.db
       .prepare(
-        "INSERT INTO shared_outbox (identity, record, attribution, queued_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO shared_outbox (identity, record, attribution, state, queued_at) VALUES (?, ?, ?, 'queued', ?)",
       )
       .run(identity, JSON.stringify(shared.record), JSON.stringify(shared.attribution), this.now());
     return { queued: true };
@@ -147,10 +213,11 @@ export class SharedKnowledgeCache {
 
   pending(): SharedRecord[] {
     return (
-      this.db.prepare("SELECT record, attribution FROM shared_outbox ORDER BY identity").all() as {
-        record: string;
-        attribution: string;
-      }[]
+      this.db
+        .prepare(
+          "SELECT record, attribution FROM shared_outbox WHERE state = 'queued' ORDER BY identity",
+        )
+        .all() as { record: string; attribution: string }[]
     ).map((row) => ({
       schemaVersion: 1,
       record: JSON.parse(row.record) as SyncRecord,
@@ -158,26 +225,22 @@ export class SharedKnowledgeCache {
     }));
   }
 
-  /** Empties acknowledged records; unacknowledged ones stay queued (SHR-005). */
+  /** Acknowledges sent records; unacknowledged ones stay queued (SHR-005). */
   markSent(records: readonly SharedRecord[]): void {
-    const remove = this.db.prepare("DELETE FROM shared_outbox WHERE identity = ?");
-    this.db.exec("SAVEPOINT shared_outbox");
-    try {
-      for (const shared of records) remove.run(recordIdentity(shared.record));
-      this.db.exec("RELEASE shared_outbox");
-    } catch (error) {
-      try {
-        this.db.exec("ROLLBACK TO shared_outbox; RELEASE shared_outbox");
-      } catch {
-        // preserve the original error
-      }
-      throw error;
-    }
+    const at = this.now();
+    const update = this.db.prepare(
+      "UPDATE shared_outbox SET state = 'sent', sent_at = ? WHERE identity = ? AND state = 'queued'",
+    );
+    for (const shared of records) update.run(at, recordIdentity(shared.record));
+    // Acknowledged rows are only kept for idempotent re-staging.
+    const cutoff = new Date(Date.parse(at) - SENT_OUTBOX_RETENTION_MS).toISOString();
+    this.db.prepare("DELETE FROM shared_outbox WHERE state = 'sent' AND sent_at < ?").run(cutoff);
   }
 
   /** Drops records the receiver refused; they are reported, not retried forever. */
   discard(records: readonly SharedRecord[]): void {
-    this.markSent(records);
+    const remove = this.db.prepare("DELETE FROM shared_outbox WHERE identity = ?");
+    for (const shared of records) remove.run(recordIdentity(shared.record));
   }
 
   records(): SyncRecord[] {
@@ -189,13 +252,16 @@ export class SharedKnowledgeCache {
   }
 
   /** Conflicts that could not be resolved; both sides stay here for review. */
-  held(): { record: SyncRecord; reason: string }[] {
+  held(): { record: SyncRecord; reason: string; attribution: ShareAttribution }[] {
     return (
-      this.db.prepare("SELECT record, reason FROM shared_held ORDER BY identity").all() as {
-        record: string;
-        reason: string;
-      }[]
-    ).map((row) => ({ record: JSON.parse(row.record) as SyncRecord, reason: row.reason }));
+      this.db
+        .prepare("SELECT record, reason, attribution FROM shared_held ORDER BY identity")
+        .all() as { record: string; reason: string; attribution: string }[]
+    ).map((row) => ({
+      record: JSON.parse(row.record) as SyncRecord,
+      reason: row.reason,
+      attribution: JSON.parse(row.attribution) as ShareAttribution,
+    }));
   }
 
   attribution(id: string): ShareAttribution | undefined {
@@ -205,8 +271,21 @@ export class SharedKnowledgeCache {
     return row ? (JSON.parse(row.attribution) as ShareAttribution) : undefined;
   }
 
-  /** Search-time permission enforcement: only readable scopes are returned (SHR-003). */
+  /** Scope permission only (SHR-003); validity is checked by `searchable`. */
   visible(allowedScopeKeys: readonly string[]): SyncRecord[] {
     return this.records().filter((record) => allowedScopeKeys.includes(record.scopeKey));
+  }
+
+  /**
+   * Records a search may use: readable scope, active status and not expired.
+   * Revoked or superseded knowledge is never returned.
+   */
+  searchable(allowedScopeKeys: readonly string[], now = this.now()): SyncRecord[] {
+    const nowMs = Date.parse(now);
+    return this.visible(allowedScopeKeys).filter((record) => {
+      if (record.status !== "active") return false;
+      const expiresAt = (record.payload as { expiresAt?: unknown } | null)?.expiresAt;
+      return !(typeof expiresAt === "string" && Date.parse(expiresAt) <= nowMs);
+    });
   }
 }

@@ -14,6 +14,7 @@ import { syncRecordFromKnowledge } from "../../src/sharing/sync.js";
 
 const NOW = "2026-12-19T00:00:00.000Z";
 const SCOPE = "org-a__repo-a";
+const FOREIGN = "org-b__repo-b";
 
 function knowledge(overrides: Partial<KnowledgeRecord> = {}): KnowledgeRecord {
   const parsed = knowledgeRecordSchema.parse({
@@ -43,6 +44,14 @@ function knowledge(overrides: Partial<KnowledgeRecord> = {}): KnowledgeRecord {
     ...overrides,
   });
   return { ...parsed, contentHash: knowledgeRecordContentHash(parsed) };
+}
+
+function shared(record: KnowledgeRecord, client = "claude-code"): SharedRecord {
+  return {
+    schemaVersion: 1,
+    record: syncRecordFromKnowledge(record),
+    attribution: { client, at: NOW },
+  };
 }
 
 describe("shared cache ↔ Git canonical sync", () => {
@@ -81,7 +90,10 @@ describe("shared cache ↔ Git canonical sync", () => {
 
     const db = database();
     const cache = new SharedKnowledgeCache(db, () => NOW);
-    const result = syncSharedKnowledgeFromGit(cache, dir, { client: "opencode" });
+    const result = syncSharedKnowledgeFromGit(cache, dir, {
+      client: "opencode",
+      policy: { allowedScopeKeys: [SCOPE, FOREIGN] },
+    });
     expect(result.scanned).toBe(2);
     expect(result.imported).toBe(2);
     expect(result.errors).toEqual([]);
@@ -97,11 +109,14 @@ describe("shared cache ↔ Git canonical sync", () => {
     expect(cache.visible([SCOPE]).map((record) => record.id)).toEqual([produced.id]);
 
     // Re-running is idempotent.
-    const again = syncSharedKnowledgeFromGit(cache, dir, { client: "opencode" });
+    const again = syncSharedKnowledgeFromGit(cache, dir, {
+      client: "opencode",
+      policy: { allowedScopeKeys: [SCOPE, FOREIGN] },
+    });
     expect(again.imported).toBe(0);
     expect(again.duplicates).toBe(2);
 
-    // An explicit share policy refuses foreign scopes at import time.
+    // Sharing is opt-in: a scope outside the policy is never mirrored.
     const policyDb = database();
     const policyCache = new SharedKnowledgeCache(policyDb, () => NOW);
     const refused = syncSharedKnowledgeFromGit(policyCache, dir, {
@@ -123,58 +138,97 @@ describe("shared cache ↔ Git canonical sync", () => {
     const claude = new SharedKnowledgeCache(claudeDb, () => NOW);
 
     const record = knowledge({ generatedBy: { principalId: "agent-oc", clientId: "opencode" } });
-    const shared: SharedRecord = {
+    const sharedRecord: SharedRecord = {
       schemaVersion: 1,
       record: syncRecordFromKnowledge(record),
-      attribution: { client: "opencode", at: NOW, agentId: "agent-oc" },
+      attribution: { client: "opencode", at: NOW, sessionId: "ses_oc", agentId: "agent-oc" },
     };
-    expect(opencode.stage(shared)).toEqual({ queued: true });
-    expect(opencode.stage(shared)).toEqual({ queued: false, reason: "already-queued" });
+    expect(opencode.stage(sharedRecord)).toEqual({ queued: true });
+    expect(opencode.stage(sharedRecord)).toEqual({ queued: false, reason: "already-queued" });
 
     // Records stay queued until the receiver acknowledges them.
     const sent = opencode.pending();
-    expect(sent).toEqual([shared]);
+    expect(sent).toEqual([sharedRecord]);
     opencode.markSent(sent);
     opencode.markSent(sent); // idempotent
     expect(opencode.pending()).toEqual([]);
+    // Re-staging an acknowledged record does not resend it.
+    expect(opencode.stage(sharedRecord)).toEqual({ queued: false, reason: "already-sent" });
 
     claude.receive(sent);
-    expect(claude.attribution(record.id)).toEqual({
-      client: "opencode",
-      at: NOW,
-      agentId: "agent-oc",
-    });
+    expect(claude.attribution(record.id)).toEqual(sharedRecord.attribution);
     opencodeDb.close();
     claudeDb.close();
   });
 
-  it("persists the mirror and held conflicts across restarts", () => {
+  it("persists the mirror, held conflicts with attribution, and the outbox across restarts", () => {
     const dbPath = join(dir, "cache.db");
     const db = database(dbPath);
     const cache = new SharedKnowledgeCache(db, () => NOW);
 
-    const base = knowledge({ status: "proposed" });
+    const base = knowledge();
     const updated = knowledge({ id: base.id, version: 2, updatedAt: NOW });
     // Same id/time/version/trust but different content: the resolver must hold both.
     const held = knowledge({ id: base.id, version: 2, updatedAt: NOW, statement: "別の主張。" });
-    const shared = (record: KnowledgeRecord): SharedRecord => ({
-      schemaVersion: 1,
-      record: syncRecordFromKnowledge(record),
-      attribution: { client: "claude-code", at: NOW },
-    });
 
-    const first = cache.receive([shared(base), shared(updated)]);
-    expect(first.applied).toHaveLength(2); // second wins as the later version
+    expect(cache.receive([shared(base), shared(updated)]).applied).toHaveLength(2);
     const conflict = cache.receive([shared(held)]);
     expect(conflict.conflicts).toEqual([expect.objectContaining({ key: base.id, held: true })]);
+
+    const queued = knowledge();
+    expect(cache.stage(shared(queued)).queued).toBe(true);
     db.close();
 
-    // A new process sees the same mirror and the held pair.
+    // A new process sees the same mirror, the held pair and the offline queue.
     const reopened = database(dbPath);
     const again = new SharedKnowledgeCache(reopened, () => NOW);
     expect(again.records().map((record) => record.version)).toEqual([2]);
     expect(again.held()).toHaveLength(2);
     expect(again.held()[0]?.reason).toContain("unresolved");
+    expect(again.held().map((entry) => entry.attribution.client)).toEqual([
+      "claude-code",
+      "claude-code",
+    ]);
+    expect(again.pending().map((entry) => entry.record.id)).toEqual([queued.id]);
+
+    // A resolved key prunes its stale held pairs; discard drops a refused record.
+    const winner = knowledge({ id: base.id, version: 3, updatedAt: "2026-12-20T00:00:00.000Z" });
+    again.receive([shared(winner)]);
+    expect(again.held()).toEqual([]);
+    again.discard(again.pending());
+    expect(again.pending()).toEqual([]);
     reopened.close();
+  });
+
+  it("enforces the share scope policy on receive and stage", () => {
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW, { allowedScopeKeys: [SCOPE] });
+    const personal = knowledge({ scope: { level: "personal", ownerId: "user-a" } });
+    const session = knowledge({
+      scope: { level: "session", sessionId: "ses_1", expiresAt: "2027-01-01T00:00:00.000Z" },
+    });
+
+    expect(cache.stage(shared(personal))).toEqual({ queued: false, reason: "scope-refused" });
+    expect(cache.stage(shared(session))).toEqual({ queued: false, reason: "scope-refused" });
+    const received = cache.receive([shared(personal), shared(session), shared(knowledge())]);
+    expect(received.applied).toHaveLength(1);
+    expect(received.refused.map((entry) => entry.reason)).toEqual([
+      "scope-refused: personal-without-consent",
+      "scope-refused: session-scope",
+    ]);
+    db.close();
+  });
+
+  it("never returns revoked, superseded or expired records to search", () => {
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW);
+    const active = knowledge({ status: "active" });
+    const revoked = knowledge({ status: "revoked" });
+    const expired = knowledge({ status: "active", expiresAt: "2026-12-18T00:00:00.000Z" });
+    cache.receive([shared(active), shared(revoked), shared(expired)]);
+
+    expect(cache.visible([SCOPE])).toHaveLength(3);
+    expect(cache.searchable([SCOPE], NOW).map((record) => record.id)).toEqual([active.id]);
+    db.close();
   });
 });
