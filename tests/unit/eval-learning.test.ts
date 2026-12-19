@@ -72,8 +72,49 @@ describe("learning aggregates", () => {
   it("has no rates when there is nothing to measure", () => {
     const aggregate = aggregateLearning([run({ taskId: "t1" })], "B");
     expect(aggregate.skillApplicationSuccessRate).toBeNull();
+    expect(aggregate.pointerRecurrenceRate).toBeNull();
+    expect(aggregate.errorRecurrenceRate).toBeNull();
+    expect(aggregate.skillUpdateImprovementRate).toBeNull();
     expect(aggregate.costPerSuccessUsd).not.toBeNull();
     expect(aggregateLearning([], "C").successRate).toBe(0);
+  });
+
+  it("computes recurrence rates (2.1) and skill update improvement (2.4)", () => {
+    const runs = [
+      run({
+        taskId: "t1",
+        pointerTotal: 5,
+        pointerRecurrences: 1,
+        errorFingerprintsTotal: 3,
+        errorRecurrences: 0,
+        skillsUpdated: 2,
+        skillsImprovedAfterUpdate: 1,
+      }),
+      run({
+        taskId: "t2",
+        pointerTotal: 3,
+        pointerRecurrences: 2,
+        errorFingerprintsTotal: 2,
+        errorRecurrences: 1,
+        skillsUpdated: 1,
+        skillsImprovedAfterUpdate: 1,
+      }),
+    ];
+    const aggregate = aggregateLearning(runs, "B");
+    // pointerRecurrenceRate = (1+2)/(5+3) = 3/8 = 0.375
+    expect(aggregate.pointerRecurrenceRate).toBeCloseTo(0.375);
+    // errorRecurrenceRate = (0+1)/(3+2) = 1/5 = 0.2
+    expect(aggregate.errorRecurrenceRate).toBeCloseTo(0.2);
+    // skillUpdateImprovementRate = (1+1)/(2+1) = 2/3
+    expect(aggregate.skillUpdateImprovementRate).toBeCloseTo(2 / 3);
+  });
+
+  it("returns null recurrence rates when denominators are zero", () => {
+    const runs = [run({ taskId: "t1" })];
+    const aggregate = aggregateLearning(runs, "B");
+    expect(aggregate.pointerRecurrenceRate).toBeNull();
+    expect(aggregate.errorRecurrenceRate).toBeNull();
+    expect(aggregate.skillUpdateImprovementRate).toBeNull();
   });
 
   it("computes Wilson intervals", () => {

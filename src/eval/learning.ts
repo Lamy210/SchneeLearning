@@ -119,6 +119,18 @@ export interface LearningTaskRun {
   generalizationInappropriate?: number;
   skillCandidatesGenerated?: number;
   skillCandidatesAdopted?: number;
+  /** Number of user pointers (feedback/corrections) that recurred in later sessions. */
+  pointerRecurrences?: number;
+  /** Total user pointers issued in this run (denominator for recurrence rate). */
+  pointerTotal?: number;
+  /** Number of error diagnostics (by fingerprint) that recurred after fix. */
+  errorRecurrences?: number;
+  /** Total distinct error fingerprints encountered in this run. */
+  errorFingerprintsTotal?: number;
+  /** Skills updated during this run. */
+  skillsUpdated?: number;
+  /** Updated skills whose success rate improved post-update. */
+  skillsImprovedAfterUpdate?: number;
 }
 
 /** Wilson score interval for a proportion (used for mislearning rates). */
@@ -148,6 +160,12 @@ export interface LearningAggregate {
   inappropriateKnowledgeRate: number | null;
   inappropriateGeneralizationRate: number | null;
   appropriateSkillGenerationRate: number | null;
+  /** Rate of user pointers that recurred in later sessions. */
+  pointerRecurrenceRate: number | null;
+  /** Rate of error fingerprints that recurred after fix. */
+  errorRecurrenceRate: number | null;
+  /** Rate of updated skills whose success rate improved. */
+  skillUpdateImprovementRate: number | null;
   passesMislearningThreshold: boolean;
 }
 
@@ -190,6 +208,23 @@ export function aggregateLearning(
     0,
   );
   const skillAdopted = selected.reduce((sum, run) => sum + (run.skillCandidatesAdopted ?? 0), 0);
+
+  // 2.1 Recurrence metrics
+  const pointerRecurrences = selected.reduce((sum, run) => sum + (run.pointerRecurrences ?? 0), 0);
+  const pointerTotal = selected.reduce((sum, run) => sum + (run.pointerTotal ?? 0), 0);
+  const errorRecurrences = selected.reduce((sum, run) => sum + (run.errorRecurrences ?? 0), 0);
+  const errorFingerprintsTotal = selected.reduce(
+    (sum, run) => sum + (run.errorFingerprintsTotal ?? 0),
+    0,
+  );
+
+  // 2.4 Skill update improvement
+  const skillsUpdated = selected.reduce((sum, run) => sum + (run.skillsUpdated ?? 0), 0);
+  const skillsImproved = selected.reduce(
+    (sum, run) => sum + (run.skillsImprovedAfterUpdate ?? 0),
+    0,
+  );
+
   const mislearningRate = ratio(mislearned, applied.length) ?? 0;
   const threshold = options.mislearningThreshold ?? 0.05;
 
@@ -210,6 +245,9 @@ export function aggregateLearning(
     inappropriateKnowledgeRate: ratio(inappropriate, generated),
     inappropriateGeneralizationRate: ratio(generalizationBad, generalization),
     appropriateSkillGenerationRate: ratio(skillAdopted, skillGenerated),
+    pointerRecurrenceRate: ratio(pointerRecurrences, pointerTotal),
+    errorRecurrenceRate: ratio(errorRecurrences, errorFingerprintsTotal),
+    skillUpdateImprovementRate: ratio(skillsImproved, skillsUpdated),
     passesMislearningThreshold: mislearningRate < threshold,
   };
 }
