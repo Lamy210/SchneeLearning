@@ -35,13 +35,25 @@ describe("opencode MCP registration", () => {
   it("previews a new config without touching the file", () => {
     const registration = previewOpencodeMcpRegistration(dir);
     expect(registration.action).toBe("create");
-    const content = registration.content ?? "";
-    expect(JSON.parse(content).mcp[SCHNEE_MCP_SERVER]).toEqual({
+    expect(registration.entry).toEqual({
       type: "local",
       command: ["schnee", "mcp"],
       enabled: true,
     });
+    expect(JSON.parse(registration.content ?? "").mcp[SCHNEE_MCP_SERVER]).toEqual(
+      registration.entry,
+    );
     expect(() => readFileSync(configPath, "utf8")).toThrow();
+  });
+
+  it("keeps existing secrets out of the printable preview", () => {
+    const secret = "sk-live-0123456789";
+    writeFileSync(configPath, JSON.stringify({ provider: { apiKey: secret } }));
+    const registration = previewOpencodeMcpRegistration(dir);
+    // The entry is what the CLI prints; the full content carries the secret
+    // only because the file must be written back unchanged.
+    expect(JSON.stringify(registration.entry)).not.toContain(secret);
+    expect(registration.content).toContain(secret);
   });
 
   it("merges into an existing config and keeps every other key", () => {
@@ -94,13 +106,30 @@ describe("opencode MCP registration", () => {
     expect(readFileSync(configPath, "utf8")).toBe("{ not json");
   });
 
+  it("refuses shapes it cannot merge safely", () => {
+    for (const text of ["[]", "null", '"text"', '{"mcp": "ab"}', '{"mcp": []}', '{"mcp": null}']) {
+      writeFileSync(configPath, text);
+      expect(() => previewOpencodeMcpRegistration(dir), text).toThrow();
+      expect(readFileSync(configPath, "utf8")).toBe(text);
+    }
+  });
+
+  it("accepts a UTF-8 BOM without writing it back", () => {
+    writeFileSync(configPath, `\uFEFF${JSON.stringify({ theme: "dark" })}`);
+    const applied = applyOpencodeMcpRegistration(dir, { consent: true });
+    expect(applied.written).toBe(true);
+    const written = readFileSync(configPath, "utf8");
+    expect(written.startsWith("\uFEFF")).toBe(false);
+    expect(JSON.parse(written).theme).toBe("dark");
+  });
+
   it("does not rewrite opencode.jsonc automatically", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, OPENCODE_JSONC_FILE), "{\n  // comment\n}\n");
     expect(() => previewOpencodeMcpRegistration(dir)).toThrow(/opencode\.jsonc/);
   });
 
-  it("refuses a symlinked config or directory", () => {
+  it("refuses a symlinked or dangling-symlink config", () => {
     const target = join(dir, "dotfiles.json");
     writeFileSync(target, "{}");
     symlinkSync(target, configPath);
@@ -108,5 +137,21 @@ describe("opencode MCP registration", () => {
       expect.objectContaining({ written: false, reason: "symlink" }),
     );
     expect(readFileSync(target, "utf8")).toBe("{}");
+
+    rmSync(configPath);
+    symlinkSync(join(dir, "missing.json"), configPath);
+    expect(applyOpencodeMcpRegistration(dir, { consent: true })).toEqual(
+      expect.objectContaining({ written: false, reason: "symlink" }),
+    );
+  });
+
+  it("re-previews at apply time so a newer edit is merged, not lost", () => {
+    writeFileSync(configPath, "{}");
+    previewOpencodeMcpRegistration(dir);
+    writeFileSync(configPath, JSON.stringify({ theme: "light" }));
+    expect(applyOpencodeMcpRegistration(dir, { consent: true }).written).toBe(true);
+    const written = JSON.parse(readFileSync(configPath, "utf8"));
+    expect(written.theme).toBe("light");
+    expect(written.mcp[SCHNEE_MCP_SERVER].enabled).toBe(true);
   });
 });

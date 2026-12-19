@@ -6,6 +6,7 @@ import {
   applyOpencodeMcpRegistration,
   OPENCODE_CONFIG_FILE,
   previewOpencodeMcpRegistration,
+  SCHNEE_MCP_SERVER,
 } from "../connect/opencode/mcp.js";
 import {
   runAdaptiveActivate,
@@ -522,9 +523,9 @@ opencodeMcpCommand.action(() => {
     if (registration.existingServers.length > 0) {
       console.log(`existing servers (untouched): ${registration.existingServers.join(", ")}`);
     }
-    if (registration.content !== undefined) {
-      console.log("");
-      console.log(registration.content.trimEnd());
+    // Only the new entry is echoed: the existing file may hold API keys.
+    if (registration.action !== "already-registered") {
+      console.log(`mcp.${SCHNEE_MCP_SERVER}: ${JSON.stringify(registration.entry)}`);
     }
     if (options.write) {
       const result = applyOpencodeMcpRegistration(resolve(options.cwd), {
@@ -532,7 +533,7 @@ opencodeMcpCommand.action(() => {
         consent: true,
       });
       console.log(result.written ? "written" : `not written: ${result.reason}`);
-    } else if (registration.content !== undefined) {
+    } else if (registration.action !== "already-registered") {
       console.log("");
       console.log("preview only; re-run with --write to apply");
     }
