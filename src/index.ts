@@ -41,6 +41,7 @@ export * from "./eval/baselines.js";
 export * from "./eval/dataset.js";
 export * from "./eval/dense-comparison.js";
 export * from "./eval/learning.js";
+export * from "./eval/learning-harness.js";
 export * from "./eval/learning-task.js";
 export * from "./eval/metrics.js";
 export * from "./eval/p0-mini.js";
