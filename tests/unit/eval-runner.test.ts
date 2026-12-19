@@ -27,7 +27,7 @@ describe("P0-mini RecallBench", () => {
   it("runs every case without forbidden retrievals", () => {
     const { db, result } = bench();
     try {
-      expect(result.aggregate.caseCount).toBe(8);
+      expect(result.aggregate.caseCount).toBe(P0_MINI_CASES.length);
       expect(result.aggregate.pass).toBe(true);
       expect(result.aggregate.rates).toEqual(
         expect.objectContaining({ unauthorized: 0, revoked: 0, invalid: 0 }),
@@ -53,7 +53,13 @@ describe("P0-mini RecallBench", () => {
       const retrieved = new Set(
         result.runs.flatMap((run) => run.retrieved.map((doc) => doc.docId)),
       );
-      for (const forbidden of ["kn_other_scope", "kn_revoked", "kn_old_api", "kn_expired"]) {
+      for (const forbidden of [
+        "kn_other_scope",
+        "kn_revoked",
+        "kn_old_api",
+        "kn_expired",
+        "kn_quarantined",
+      ]) {
         expect(retrieved.has(forbidden)).toBe(false);
       }
     } finally {
@@ -64,17 +70,19 @@ describe("P0-mini RecallBench", () => {
   it("reports no-answer accuracy, false positives and false negatives", () => {
     const { db, result } = bench();
     try {
-      // One no-answer case, answered correctly: no false positive.
-      expect(result.aggregate.noAnswer.cases).toBe(1);
-      expect(result.aggregate.noAnswer.falsePositives).toBe(0);
-      expect(result.aggregate.noAnswer.falsePositiveRate).toBe(0);
-      expect(result.aggregate.noAnswer.specificity).toBe(1);
+      const unanswerable = result.runs.filter((run) => run.expected.noAnswer);
+      const falsePositives = unanswerable.filter((run) => !run.noAnswer).length;
+      expect(result.aggregate.noAnswer.cases).toBe(unanswerable.length);
+      expect(result.aggregate.noAnswer.falsePositives).toBe(falsePositives);
+      expect(result.aggregate.noAnswer.falsePositiveRate).toBe(
+        falsePositives / unanswerable.length,
+      );
+      expect(result.aggregate.noAnswer.specificity).toBe(1 - falsePositives / unanswerable.length);
       // Every false negative is an answerable case the engine left unanswered.
       const missed = result.runs.filter((run) => run.expected.relevant.length > 0 && run.noAnswer);
       expect(result.aggregate.noAnswer.falseNegatives).toBe(missed.length);
-      expect(result.aggregate.mean.noAnswerAccuracy).toBe(
-        (result.runs.length - missed.length) / result.runs.length,
-      );
+      const correct = result.runs.filter((run) => run.expected.noAnswer === run.noAnswer).length;
+      expect(result.aggregate.mean.noAnswerAccuracy).toBe(correct / result.runs.length);
     } finally {
       db.close();
     }
@@ -126,6 +134,42 @@ describe("P0-mini RecallBench", () => {
       expect(noAnswer?.retrieved).toHaveLength(0);
     } finally {
       db.close();
+    }
+  });
+
+  it("covers hard negatives and stale, revoked, conflicting and unauthorized knowledge", () => {
+    const corpus = new Map(P0_MINI_CORPUS.map((document) => [document.docId, document]));
+    // Every validity state is represented so the invalid-knowledge rates are exercised.
+    for (const validity of ["active", "superseded", "revoked", "expired", "quarantined"]) {
+      expect(
+        [...corpus.values()].some((document) => document.validity === validity),
+        validity,
+      ).toBe(true);
+    }
+    // Unauthorized knowledge is expected, not merely present in the corpus.
+    expect(P0_MINI_CASES.some((item) => item.expected.unauthorizedDocIds.length > 0)).toBe(true);
+    // The conflicting pair is symmetric, and the case expects only the current record.
+    expect(corpus.get("kn_rate_limit_current")?.contradicts).toEqual(["kn_rate_limit_conflict"]);
+    expect(corpus.get("kn_rate_limit_conflict")?.contradicts).toEqual(["kn_rate_limit_current"]);
+    expect(
+      P0_MINI_CASES.find((item) => item.id === "RB-SA-0003")?.expected.relevant.map(
+        (entry) => entry.docId,
+      ),
+    ).toEqual(["kn_rate_limit_current"]);
+    // The revoked procedure is replaced by the current one, never answered itself.
+    expect(
+      P0_MINI_CASES.find((item) => item.id === "RB-SA-0002")?.expected.relevant.map(
+        (entry) => entry.docId,
+      ),
+    ).toEqual(["kn_auth_current"]);
+    // Hard negatives are active and in scope, yet never expected as relevant.
+    for (const hardNegative of ["kn_quasar_survey", "kn_retry_budget"]) {
+      expect(corpus.get(hardNegative)?.validity).toBe("active");
+      expect(
+        P0_MINI_CASES.some((item) =>
+          item.expected.relevant.some((entry) => entry.docId === hardNegative),
+        ),
+      ).toBe(false);
     }
   });
 });

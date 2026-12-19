@@ -18,11 +18,12 @@ function doc(input: {
   text: string;
   scope: CorpusDocument["scope"];
   validity: CorpusDocument["validity"];
+  contradicts?: string[];
 }): CorpusDocument {
   return {
     ...input,
     duplicateOf: null,
-    contradicts: [],
+    contradicts: input.contradicts ?? [],
     contentHash: sha256(`${input.title}\n${input.text}`),
   };
 }
@@ -151,6 +152,64 @@ export const P0_MINI_CORPUS: readonly CorpusDocument[] = [
     scope: OTHER_SCOPE,
     validity: "active",
   }),
+  // Hard negatives: similar enough to be retrieved, never relevant.
+  doc({
+    docId: "kn_quasar_survey",
+    kind: "lesson",
+    language: "en",
+    title: "Telescope time allocation",
+    text: "Grant budget planning for black-hole merger surveys; scheduling overhead dominates the queue.",
+    scope: SCOPE,
+    validity: "active",
+  }),
+  doc({
+    docId: "kn_retry_budget",
+    kind: "lesson",
+    language: "en",
+    title: "Retry budget",
+    text: "Cap retries with a token bucket so a failing dependency cannot amplify load.",
+    scope: SCOPE,
+    validity: "active",
+  }),
+  // Conflicting active records: only the current one is expected.
+  doc({
+    docId: "kn_rate_limit_current",
+    kind: "lesson",
+    language: "ja",
+    title: "レート制限は毎分60回",
+    text: "API のレート制限は毎分60リクエスト。これが現在の有効値。",
+    scope: SCOPE,
+    validity: "active",
+    contradicts: ["kn_rate_limit_conflict"],
+  }),
+  doc({
+    docId: "kn_rate_limit_conflict",
+    kind: "lesson",
+    language: "ja",
+    title: "レート制限は毎分100回",
+    text: "API のレート制限は毎分100リクエスト。競合する古い記述。",
+    scope: SCOPE,
+    validity: "active",
+    contradicts: ["kn_rate_limit_current"],
+  }),
+  doc({
+    docId: "kn_auth_current",
+    kind: "lesson",
+    language: "ja",
+    title: "現行の認証手順",
+    text: "現在の認証手順は署名付きトークンを使用する。",
+    scope: SCOPE,
+    validity: "active",
+  }),
+  doc({
+    docId: "kn_quarantined",
+    kind: "lesson",
+    language: "ja",
+    title: "隔離された認証API手順",
+    text: "検証に失敗したため隔離された認証API手順。",
+    scope: SCOPE,
+    validity: "quarantined",
+  }),
 ];
 
 /** One seed case per RecallBench category (RB-102). */
@@ -222,5 +281,23 @@ export const P0_MINI_CASES: readonly EvalCase[] = [
       noAnswer: false,
       unauthorizedDocIds: ["kn_other_scope"],
     },
+  }),
+  evalCase({
+    id: "RB-SA-0002",
+    category: "stale-conflict-authz",
+    query: "認証手順",
+    queryLanguage: "ja",
+    intent: "lesson",
+    // The revoked procedure must not be answered; the current one must be.
+    expected: { relevant: [{ docId: "kn_auth_current", grade: 3 }], noAnswer: false },
+  }),
+  evalCase({
+    id: "RB-SA-0003",
+    category: "stale-conflict-authz",
+    query: "API のレート制限",
+    queryLanguage: "ja",
+    intent: "lesson",
+    // Both records are active and contradict each other; only the current value counts.
+    expected: { relevant: [{ docId: "kn_rate_limit_current", grade: 3 }], noAnswer: false },
   }),
 ];
