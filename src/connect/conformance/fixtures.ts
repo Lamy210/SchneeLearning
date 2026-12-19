@@ -98,4 +98,43 @@ export const GOLDEN_FIXTURES: readonly GoldenFixture[] = [
     raw: { event: "brand.new", sessionID: "s1" },
     normalized: null,
   },
+  {
+    name: "codex PostToolUse",
+    client: "codex",
+    equivalenceKey: "tool-completed-edit",
+    raw: {
+      hook_event_name: "PostToolUse",
+      tool_name: "Edit",
+      tool_input: { file_path: "src/a.ts" },
+      session_id: "s1",
+    },
+    normalized: {
+      type: "tool.completed",
+      sessionId: "s1",
+      payload: { tool: "edit", files: ["src/a.ts"] },
+    },
+  },
+  {
+    name: "codex PostToolUseFailure",
+    client: "codex",
+    equivalenceKey: "tool-failed-test",
+    raw: {
+      hook_event_name: "PostToolUseFailure",
+      tool_name: "Bash",
+      tool_input: { command: "bun test" },
+      error: "exit 1",
+      session_id: "s1",
+    },
+    normalized: {
+      type: "tool.failed",
+      sessionId: "s1",
+      payload: { tool: "bash", command: "bun test", error: "exit 1" },
+    },
+  },
+  {
+    name: "codex unknown hook",
+    client: "codex",
+    raw: { hook_event_name: "SomethingNew", session_id: "s1" },
+    normalized: null,
+  },
 ];

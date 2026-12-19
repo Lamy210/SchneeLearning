@@ -4,7 +4,7 @@ import { newId } from "../shared/ids.js";
 import type { RedactionReport } from "../shared/schemas.js";
 
 export interface SessionClientRef {
-  id: "claude-code" | "opencode" | "cli";
+  id: "claude-code" | "opencode" | "codex" | "paperclip" | "cli";
   version: string;
 }
 
