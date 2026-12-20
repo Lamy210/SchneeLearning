@@ -258,16 +258,24 @@ const evalCommand = program
   .option("--k <n>", "number of results to evaluate", "10")
   .option("--out <dir>", "write JSON and Markdown reports to this directory")
   .option("--cwd <path>", "working directory", process.cwd());
-evalCommand.action(() => {
-  const options = evalCommand.opts<{ k: string; out?: string; cwd: string }>();
-  const result = runEval({
-    cwd: resolve(options.cwd),
-    k: Number.parseInt(options.k, 10),
-    ...(options.out ? { outDir: resolve(options.out) } : {}),
+evalCommand
+  .option("--dense", "run dense arm comparison with configured embedding model")
+  .action(async () => {
+    const options = evalCommand.opts<{
+      k: string;
+      out?: string;
+      cwd: string;
+      dense?: boolean;
+    }>();
+    const result = await runEval({
+      cwd: resolve(options.cwd),
+      k: Number.parseInt(options.k, 10),
+      ...(options.out ? { outDir: resolve(options.out) } : {}),
+      ...(options.dense ? { dense: true } : {}),
+    });
+    console.log(result.markdown);
+    process.exitCode = result.ok ? 0 : 1;
   });
-  console.log(result.markdown);
-  process.exitCode = result.ok ? 0 : 1;
-});
 
 const adaptiveCommand = program
   .command("adaptive")

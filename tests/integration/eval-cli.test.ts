@@ -13,9 +13,9 @@ afterEach(() => {
 });
 
 describe("schnee eval", () => {
-  it("runs the P0-mini suite and returns the Markdown report", () => {
+  it("runs the P0-mini suite and returns the Markdown report", async () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-eval-"));
-    const result = runEval({ cwd: dir, now: "2026-12-19T00:00:00.000Z" });
+    const result = await runEval({ cwd: dir, now: "2026-12-19T00:00:00.000Z" });
     expect(result.ok).toBe(true);
     expect(result.aggregate.caseCount).toBe(P0_MINI_CASES.length);
     expect(result.markdown).toContain("p0-mini");
@@ -23,10 +23,10 @@ describe("schnee eval", () => {
     expect(result.reportPath).toBeUndefined();
   });
 
-  it("writes JSON and Markdown reports when an output directory is given", () => {
+  it("writes JSON and Markdown reports when an output directory is given", async () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-eval-"));
     const outDir = join(dir, "reports");
-    const result = runEval({ cwd: dir, outDir, now: "2026-12-19T00:00:00.000Z" });
+    const result = await runEval({ cwd: dir, outDir, now: "2026-12-19T00:00:00.000Z" });
     expect(result.reportPath).toBeDefined();
     expect(result.markdownPath).toBeDefined();
     const reportPath = result.reportPath as string;

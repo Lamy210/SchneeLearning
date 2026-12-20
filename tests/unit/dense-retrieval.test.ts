@@ -606,7 +606,7 @@ describe("dense vs lexical evaluation", () => {
         text: `${document.title}\n${document.text}`,
       });
     }
-    const result = await compareDenseArms({ engine, cases, corpus, model, now: () => 0 });
+    const result = await compareDenseArms({ db, engine, cases, corpus, model, now: () => 0 });
     db.close();
     return result;
   }
@@ -638,7 +638,8 @@ describe("dense vs lexical evaluation", () => {
       },
     };
     const result = await compare(failing);
-    expect(result.degradedQueries).toBe(cases.length);
+    // Both passage embeddings (corpus.length) and query embeddings (cases.length) fail.
+    expect(result.degradedQueries).toBe(cases.length + corpus.length);
     expect(result.dense.aggregate).toEqual(result.baseline.aggregate);
   });
 });
