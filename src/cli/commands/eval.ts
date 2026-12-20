@@ -37,6 +37,10 @@ export interface EvalResult {
   markdown: string;
   reportPath?: string;
   markdownPath?: string;
+  /** True when --dense was requested. */
+  denseRequested?: boolean;
+  /** True when the embedding model was available and comparison ran. */
+  denseAvailable?: boolean;
 }
 
 /** Runs the P0-mini RecallBench in an isolated in-memory index. */
@@ -60,10 +64,12 @@ export async function runEval(options: EvalOptions): Promise<EvalResult> {
     const sqliteRow = db.prepare("SELECT sqlite_version() AS v").get() as { v: string };
 
     let denseComparison: Awaited<ReturnType<typeof compareDenseArms>> | undefined;
+    let denseModelId: string | undefined;
     if (options.dense) {
       const config = loadConfig(options.cwd);
       const model = configuredEmbeddingModel(config);
       if (model) {
+        denseModelId = model.id;
         const denseOpts = configuredDenseOptions(config);
         denseComparison = await compareDenseArms({
           db,
@@ -92,9 +98,7 @@ export async function runEval(options: EvalOptions): Promise<EvalResult> {
         node: process.version,
         ...(process.versions.bun ? { bun: process.versions.bun } : {}),
         sqlite: sqliteRow.v,
-        ...(denseComparison && denseComparison.dense.aggregate.mean.recallAtK !== undefined
-          ? { model: "multilingual-e5-small" }
-          : {}),
+        ...(denseModelId ? { model: denseModelId } : {}),
       },
       datasetHash: datasetHashOf({ cases: P0_MINI_CASES, corpus: P0_MINI_CORPUS }),
       configHash: contentHash({ k, engine: "default", dense: !!denseComparison }),
@@ -140,6 +144,7 @@ export async function runEval(options: EvalOptions): Promise<EvalResult> {
       markdown: finalMarkdown,
       ...(reportPath ? { reportPath } : {}),
       ...(markdownPath ? { markdownPath } : {}),
+      ...(options.dense ? { denseRequested: true, denseAvailable: !!denseComparison } : {}),
     };
   } finally {
     db.close();

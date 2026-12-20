@@ -4,7 +4,7 @@ import { indexDocumentVectors } from "../retrieval/dense/store.js";
 import type { SearchEngine, SearchOptions } from "../retrieval/engine.js";
 import type { CorpusDocument, EvalCase, EvalCategory } from "./dataset.js";
 import type { AggregateMetrics, CaseMetrics } from "./metrics.js";
-import { type RecallBenchResult, runRecallBench } from "./runner.js";
+import { indexCorpus, type RecallBenchResult, runRecallBench } from "./runner.js";
 
 export interface ArmSummary {
   aggregate: AggregateMetrics;
@@ -89,6 +89,11 @@ export async function compareDenseArms(options: {
 }): Promise<DenseComparison> {
   const rss = options.rss ?? (() => process.memoryUsage().rss);
   const rssBeforeBytes = rss();
+
+  // Ensure corpus documents are in doc_meta before indexing vectors.
+  // runRecallBench also calls indexCorpus internally, but making it explicit
+  // here removes an ordering dependency between the baseline and dense runs.
+  indexCorpus(options.engine, options.corpus);
 
   // Index passage vectors before running the dense arm (DENSE-008).
   // Without this, doc_vectors is empty and the dense arm always returns zero hits.
