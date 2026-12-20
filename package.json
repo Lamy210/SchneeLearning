@@ -41,6 +41,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@fission-ai/openspec": "^2.4.1",
     "@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
     "@swc/core": "^1.16.31",
     "@types/node": "^24",
