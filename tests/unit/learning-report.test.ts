@@ -108,22 +108,27 @@ describe("extractFailureCaseStudies", () => {
   it("extracts only failed runs", () => {
     const studies = extractFailureCaseStudies(sampleRuns());
     expect(studies).toHaveLength(2);
-    expect(studies[0]!.taskId).toBe("LB-TASK-0002");
-    expect(studies[1]!.taskId).toBe("LB-TASK-0003");
+    const firstStudy = studies[0];
+    const secondStudy = studies[1];
+    if (!firstStudy || !secondStudy) throw new Error("expected 2 studies");
+    expect(firstStudy.taskId).toBe("LB-TASK-0002");
+    expect(secondStudy.taskId).toBe("LB-TASK-0003");
   });
 
   it("identifies mislearning correctly", () => {
     const studies = extractFailureCaseStudies(sampleRuns());
     const mislearned = studies.find((s) => s.taskId === "LB-TASK-0002");
-    expect(mislearned!.mislearned).toBe(true);
-    expect(mislearned!.learningContent).toBe("mislearned knowledge applied");
-    expect(mislearned!.possibleCause).toContain("mislearning");
+    if (!mislearned) throw new Error("expected mislearned study");
+    expect(mislearned.mislearned).toBe(true);
+    expect(mislearned.learningContent).toBe("mislearned knowledge applied");
+    expect(mislearned.possibleCause).toContain("mislearning");
   });
 
   it("identifies skill failures", () => {
     const studies = extractFailureCaseStudies(sampleRuns());
     const skillFail = studies.find((s) => s.taskId === "LB-TASK-0003");
-    expect(skillFail!.application).toBe("skill applied but failed");
+    if (!skillFail) throw new Error("expected skill failure study");
+    expect(skillFail.application).toBe("skill applied but failed");
   });
 
   it("returns empty array when all runs succeed", () => {
@@ -175,7 +180,8 @@ describe("buildLearningBenchmarkReport", () => {
       },
     });
     expect(report.grading).not.toBeNull();
-    expect(report.grading!.totalRecords).toBe(5);
+    if (!report.grading) throw new Error("expected grading summary");
+    expect(report.grading.totalRecords).toBe(5);
   });
 });
 

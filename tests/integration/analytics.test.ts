@@ -9,7 +9,6 @@ import {
   startAnalyticsServer,
 } from "../../src/analytics/server.js";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
-import { enqueueJob } from "../../src/memory/local/jobs.js";
 
 const PERIOD = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-20T00:00:00.000Z" };
 const IN = "2026-12-10T00:00:00.000Z";
@@ -30,7 +29,10 @@ beforeEach(() => {
     `INSERT INTO events (id, event_key, type, session_id, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
      VALUES ('ev2', 'k2', 'tool.failed', NULL, ?, 'T1', ?, ?, ?, '{"error":"x"}', '{"applied":false,"detectors":[],"fields":[],"classification":"D1"}')`,
   ).run(SCOPE_B, IN, IN, "c".repeat(64));
-  enqueueJob(db, { type: "learning.ingest", idempotencyKey: "j1", payload: {} });
+  db.prepare(
+    `INSERT INTO jobs (id, type, idempotency_key, payload, state, priority, max_attempts, available_at, created_at, updated_at)
+     VALUES ('jz-test-job', 'learning.ingest', 'j1', '{}', 'pending', 0, 5, ?, ?, ?)`,
+  ).run(IN, IN, IN);
   db.prepare(
     `INSERT INTO doc_meta (id, kind, scope_key, status, revoked, expires_at, content_hash, title, language)
      VALUES ('d1', 'lesson', ?, 'active', 0, NULL, 'h', 'title', 'en')`,
