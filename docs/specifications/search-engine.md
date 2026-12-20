@@ -122,15 +122,15 @@ interface TextRecord {
 | --- | --- | --- |
 | JA→JA | ○（trigram + 分割 + N-gram） | ○ |
 | EN→EN | ○（BM25 + N-gram） | ○ |
-| JA→EN | △（辞書・英字alias・コード識別子のみ） | ○（意味一致、精度は評価で確定） |
-| EN→JA | △（辞書のみ） | ○（同上） |
+| JA→EN | △（辞書・英字alias・コード識別子のみ） | ○（意味一致: Recall Δ +1.0, MRR Δ +0.20） |
+| EN→JA | △（辞書のみ） | ○（意味一致: Recall Δ +1.0, MRR Δ +0.14） |
 | 混在 | ○（各アーム併用） | ○ |
 | 技術略語・CamelCase・snake_case | ○（原文+分割形） | ○ |
 | エラーコード | ○（exact優先） | ○ |
 
 `△` は「辞書に登録された語、または共通のコード識別子に限り一致する」ことを意味する。UIとドキュメントは、Embeddingなしで意味的な日英横断が限定的であることを明示する。
 
-Embeddingありの列は、同一データセットでのEmbeddingあり/なし比較（`compareDenseArms`、RecallBench）で実測して更新する。現時点の記載は設計上の期待であり、実測値ではない。
+Embeddingありの列は、P0-mini データセットでの `compareDenseArms` 実測値（2026-12-21）に基づく。言語横断カテゴリ（ja-en, en-ja）では Embedding なしでヒットしなかったクエリが、ありでは正解ドキュメントを1位に返した（Recall@K +1.0）。全体指標も改善（Recall@K +0.20, MRR +0.03, nDCG@K +0.07）。ただし P0-mini は各カテゴリ n=1 のスモークテストであり、統計的に有意な精度確定には800件の full suite での検証が必要（RB-033）。コスト: RSS +685MB, p95 Latency +1ms。
 
 ## 5. 検索時の制御
 

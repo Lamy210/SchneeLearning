@@ -21,7 +21,7 @@
 
 - [x] 4.1 RecallBenchでEmbeddingあり/なしを比較する。
 - [x] 4.2 カテゴリ別指標、p95、RSS、索引容量を報告する。
-- [ ] 4.3 `docs/specifications/search-engine.md` の言語対応マトリクスを実測で更新する。
+- [x] 4.3 `docs/specifications/search-engine.md` の言語対応マトリクスを実測で更新する。
 
 ## 5. 検証
 
