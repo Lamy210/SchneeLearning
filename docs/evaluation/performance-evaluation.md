@@ -83,6 +83,14 @@
 - PERF-015: 測定スクリプトと設定ファイルをリポジトリで管理し、結果にハッシュを付ける。
 - PERF-016: 結果はJSON + Markdownで保存し、環境情報を同梱する。
 
+### 5.1 測定ハーネス
+
+- `src/eval/scale.ts`: 決定的な合成コーパス生成（`generateScaleCorpus`）と、RB-107 / PERF-AC-03 のシナリオ計測（`measureScale`）。
+- 実行: `bun tools/eval/perf.ts --sizes 100,1000,10000,100000 --out results/perf`
+- 出力: JSON + Markdown。環境情報・設定ハッシュを含み、`results/` は Git 追跡外（PERF-015/016）。
+- シナリオ: 並列10検索（劣化率）、検索中の索引更新（反映件数）、複数スコープ（2セッション、スコープ漏洩）、オフライン（Embeddingなし）、メモリ（RSS / peak RSS / 1文書あたり）。
+- 既定のテストスイートでは小規模コーパスのみ検証し、4規模の測定は上記スクリプトで実行する（PERF-AC-01）。SLOとの比較は `PERF-SLO-01`/`02` の条件（ウォーム・単一クエリ・Embeddingなし）で行う。
+
 ## 6. 容量計画
 
 | 対象 | 見積り（暫定） |
