@@ -42,6 +42,9 @@ export interface WriteProposedLessonInput {
   sourceEventIds: readonly string[];
   eventClassifications: readonly Classification[];
   tags: readonly string[];
+  /** Attribution of the originating client/session for shared knowledge (SHR-002). */
+  clientId?: string;
+  sessionId?: string;
   now?: string;
 }
 
@@ -135,7 +138,11 @@ export function writeProposedLessonFromCandidate(
       orgId: input.config.organizationId as string,
       repoId: input.config.repositoryId as string,
     },
-    generatedBy: { principalId: LEARNING_INGEST_PRINCIPAL },
+    generatedBy: {
+      principalId: LEARNING_INGEST_PRINCIPAL,
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+    },
     title: input.text.slice(0, 120),
     statement: input.text,
     confidence: 0.75,

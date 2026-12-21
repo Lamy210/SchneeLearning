@@ -23,5 +23,5 @@
 
 ## 5. 検証
 
-- [ ] 5.1 Claude Code→OpenCode の共有E2E。
+- [x] 5.1 Claude Code→OpenCode の共有E2E。
 - [x] 5.2 `openspec validate implement-cross-client-sharing --strict`。
