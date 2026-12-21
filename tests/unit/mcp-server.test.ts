@@ -203,12 +203,28 @@ describe("local MCP backend", () => {
 
   it("reads knowledge only within scope and validity", async () => {
     const backend = setup();
-    expect(await backend.getKnowledge("kn_a")).toEqual(
-      expect.objectContaining({ id: "kn_a", kind: "lesson" }),
-    );
+    const found = await backend.getKnowledge("kn_a");
+    expect(found).toEqual(expect.objectContaining({ id: "kn_a", kind: "lesson" }));
+    // The indexed body comes back, so a broken rowid join cannot pass silently.
+    expect(found?.text).toContain("cache");
+    expect(found?.text).toContain("carefully");
     expect(await backend.getKnowledge("kn_b")).toBeNull();
     expect(await backend.getKnowledge("kn_c")).toBeNull();
     expect(await backend.getKnowledge("kn_d")).toBeNull();
     expect(await backend.getKnowledge("kn_missing")).toBeNull();
+
+    // Metadata without index rows is still returned, with an empty body.
+    db?.prepare(
+      "INSERT INTO doc_meta (id, kind, scope_key, status, revoked, content_hash, title, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run("kn_meta_only", "lesson", "org-a__repo-a", "active", 0, "hash", "meta only", "en");
+    expect(await backend.getKnowledge("kn_meta_only")).toEqual(
+      expect.objectContaining({ id: "kn_meta_only", text: "" }),
+    );
+
+    // A missing map row fails closed (empty body) instead of scanning or guessing.
+    db?.prepare("DELETE FROM doc_bm25_map WHERE id = 'kn_a'").run();
+    expect(await backend.getKnowledge("kn_a")).toEqual(
+      expect.objectContaining({ id: "kn_a", text: "" }),
+    );
   });
 });
