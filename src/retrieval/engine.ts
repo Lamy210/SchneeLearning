@@ -364,12 +364,22 @@ export class SearchEngine {
              WHERE ${visible.sql}`,
           )
           .all(...visible.params) as { id: string; vector: Uint8Array }[];
-        const scored = rows
-          .map((row) => ({ id: row.id, similarity: cosine(query, fromBlob(row.vector)) }))
-          .filter((row) => row.similarity >= FEATURE_MIN_SIMILARITY)
-          .sort((a, b) => b.similarity - a.similarity || compareIds(a.id, b.id))
-          .slice(0, candidates);
-        arms.push({ arm: "feature", ids: scored.map((row) => row.id) });
+        const similarities = new Float32Array(rows.length);
+        for (let index = 0; index < rows.length; index += 1) {
+          const row = rows[index];
+          if (row) similarities[index] = cosine(query, fromBlob(row.vector));
+        }
+        // Rank indices instead of allocating one object per document.
+        const kept: number[] = [];
+        for (let index = 0; index < similarities.length; index += 1) {
+          if ((similarities[index] ?? 0) >= FEATURE_MIN_SIMILARITY) kept.push(index);
+        }
+        const idAt = (index: number): string => rows[index]?.id ?? "";
+        kept.sort((a, b) => {
+          const difference = (similarities[b] ?? 0) - (similarities[a] ?? 0);
+          return difference !== 0 ? difference : compareIds(idAt(a), idAt(b));
+        });
+        arms.push({ arm: "feature", ids: kept.slice(0, candidates).map(idAt) });
       } catch {
         degraded.push("feature");
       }
