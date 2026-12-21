@@ -28,6 +28,8 @@ function parseIngestPayload(job: LeasedJob): LearningIngestPayload {
       return {
         eventKey: record.eventKey,
         ...(typeof record.eventType === "string" ? { eventType: record.eventType } : {}),
+        ...(typeof record.clientId === "string" ? { clientId: record.clientId } : {}),
+        ...(typeof record.sessionId === "string" ? { sessionId: record.sessionId } : {}),
       };
     }
   }
