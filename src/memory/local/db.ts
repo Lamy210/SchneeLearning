@@ -110,6 +110,17 @@ CREATE TABLE shared_outbox (
 );
 `,
   },
+  {
+    // FTS5 cannot index an UNINDEXED column, so deleting by document id scanned
+    // the whole index (quadratic re-indexing). Map ids to FTS rowids instead.
+    id: "0005_fts_rowid_map",
+    sql: `
+CREATE TABLE doc_bm25_map (id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL UNIQUE);
+CREATE TABLE doc_trigram_map (id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL UNIQUE);
+INSERT INTO doc_bm25_map (id, fts_rowid) SELECT id, rowid FROM doc_bm25;
+INSERT INTO doc_trigram_map (id, fts_rowid) SELECT id, rowid FROM doc_trigram;
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {

@@ -143,12 +143,18 @@ export class SearchEngine {
       ...tokenizeWords(body).map((word) => word.toLowerCase()),
       ...segmentJapanese(body),
     ].join(" ");
-    this.db
+    const bm25 = this.db
       .prepare("INSERT INTO doc_bm25 (id, title, body, tags) VALUES (?, ?, ?, ?)")
       .run(input.id, input.title, segmented, (input.tags ?? []).join(" "));
     this.db
+      .prepare("INSERT INTO doc_bm25_map (id, fts_rowid) VALUES (?, ?)")
+      .run(input.id, Number(bm25.lastInsertRowid));
+    const trigram = this.db
       .prepare("INSERT INTO doc_trigram (id, body) VALUES (?, ?)")
       .run(input.id, normalizeForMatching(body));
+    this.db
+      .prepare("INSERT INTO doc_trigram_map (id, fts_rowid) VALUES (?, ?)")
+      .run(input.id, Number(trigram.lastInsertRowid));
     const insertExact = this.db.prepare(
       "INSERT OR IGNORE INTO doc_exact (id, field, value) VALUES (?, ?, ?)",
     );
@@ -162,11 +168,24 @@ export class SearchEngine {
   }
 
   private removeIndexRows(id: string): void {
-    this.db.prepare("DELETE FROM doc_bm25 WHERE id = ?").run(id);
-    this.db.prepare("DELETE FROM doc_trigram WHERE id = ?").run(id);
+    this.removeFtsRow("doc_bm25", "doc_bm25_map", id);
+    this.removeFtsRow("doc_trigram", "doc_trigram_map", id);
     this.db.prepare("DELETE FROM doc_exact WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM doc_feature_raw WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM doc_features WHERE id = ?").run(id);
+  }
+
+  /**
+   * Deletes one FTS row by its mapped rowid. Filtering on the UNINDEXED id
+   * column would scan the whole FTS index on every upsert.
+   */
+  private removeFtsRow(ftsTable: "doc_bm25" | "doc_trigram", mapTable: string, id: string): void {
+    const row = this.db.prepare(`SELECT fts_rowid FROM ${mapTable} WHERE id = ?`).get(id) as
+      | { fts_rowid: number }
+      | undefined;
+    if (row === undefined) return;
+    this.db.prepare(`DELETE FROM ${ftsTable} WHERE rowid = ?`).run(row.fts_rowid);
+    this.db.prepare(`DELETE FROM ${mapTable} WHERE id = ?`).run(id);
   }
 
   removeDocument(id: string): void {
