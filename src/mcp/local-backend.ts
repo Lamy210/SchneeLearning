@@ -34,10 +34,13 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
       return { hits, noAnswer: response.noAnswer };
     },
     async getKnowledge(id): Promise<McpKnowledge | null> {
+      // doc_bm25.id is UNINDEXED: resolve the FTS row through the id->rowid map
+      // so this join does not scan the whole FTS index.
       const row = options.db
         .prepare(
           `SELECT m.id AS id, m.kind AS kind, m.title AS title, b.body AS body
-           FROM doc_meta m LEFT JOIN doc_bm25 b ON b.id = m.id
+           FROM doc_meta m
+           LEFT JOIN doc_bm25 b ON b.rowid = (SELECT fts_rowid FROM doc_bm25_map WHERE id = m.id)
            WHERE m.id = ? AND m.scope_key = ? AND m.status = 'active' AND m.revoked = 0
              AND (m.expires_at IS NULL OR m.expires_at > ?)`,
         )
