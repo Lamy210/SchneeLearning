@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -52,22 +52,25 @@ describe("schnee eval", () => {
     expect(result.markdown).not.toContain("Dense Arm 比較");
   });
 
-  it("reports dense requested but unavailable when model package is missing", async () => {
+  it("degrades gracefully when the model cannot be loaded", async () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-eval-"));
-    // Enable embeddings in config; the real @huggingface/transformers is not installed
-    // so configuredEmbeddingModel will return a model that throws on embed().
-    // However, since the adapter lazy-loads, the model object itself is returned.
-    // The dense arm degrades gracefully at query time.
+    // Drive the failure through offline mode with an empty model cache: the
+    // load fails fast whether or not @huggingface/transformers is installed,
+    // so this test never depends on package absence or network access.
+    const cacheDir = join(dir, "empty-model-cache");
+    mkdirSync(cacheDir, { recursive: true });
     writeFileSync(
       join(dir, "schnee.config.json"),
-      JSON.stringify({ retrieval: { embeddings: { enabled: true } } }),
+      JSON.stringify({
+        retrieval: { embeddings: { enabled: true, offline: true, cacheDir } },
+      }),
     );
     const result = await runEval({ cwd: dir, dense: true, now: "2026-12-19T00:00:00.000Z" });
     expect(result.denseRequested).toBe(true);
-    // Model object is created (lazy load), so denseAvailable is true,
-    // but all queries degrade because @huggingface/transformers is not installed.
+    // The model object is created (lazy load), so denseAvailable is true,
+    // but every embedding call fails and the run degrades instead of throwing.
     expect(result.denseAvailable).toBe(true);
-    // The report should contain the dense comparison section with degraded counts.
+    // The report contains the dense comparison section with degraded counts.
     expect(result.markdown).toContain("Dense Arm 比較");
     expect(result.markdown).toContain("Degraded queries");
   });
