@@ -76,16 +76,17 @@ export function toBlob(vector: Float32Array): Uint8Array {
 }
 
 /**
- * Reads a stored feature vector without copying the BLOB. The result is
- * read-only and must not outlive the source blob.
+ * Reads a stored feature vector. When the BLOB is 4-byte aligned this is a
+ * read-only view over its bytes (no copy): callers must not mutate it and
+ * should not retain it longer than needed. Unaligned input is copied.
  */
 export function fromBlob(blob: Uint8Array): Float32Array {
   if (blob.byteLength % 4 !== 0) throw new Error("invalid float32 blob length");
   if (blob.byteOffset % 4 === 0) {
     return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / 4);
   }
-  // node:sqlite may return unaligned views; copy only when alignment requires it.
-  const copy = blob.slice();
+  // Buffer#slice stays a view at the same unaligned offset, so copy explicitly.
+  const copy = new Uint8Array(blob);
   return new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength / 4);
 }
 

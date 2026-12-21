@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   cosine,
+  fromBlob,
   idfWeights,
   textFeatures,
+  toBlob,
   weightedNormalized,
 } from "../../src/retrieval/feature-hash.js";
 
@@ -31,5 +33,23 @@ describe("feature hashing", () => {
     const idf = idfWeights([]);
     const vector = weightedNormalized(textFeatures(""), idf);
     expect(vector.every((value) => value === 0)).toBe(true);
+  });
+
+  it("round-trips blobs through aligned and unaligned views", () => {
+    const vector = new Float32Array([0.5, -1.25, 3]);
+    const blob = toBlob(vector);
+    expect([...fromBlob(blob)]).toEqual([...vector]);
+
+    const padded = new Uint8Array(blob.byteLength + 3);
+    padded.set(blob, 3);
+    const unaligned = padded.subarray(3);
+    expect(unaligned.byteOffset % 4).not.toBe(0);
+    expect([...fromBlob(unaligned)]).toEqual([...vector]);
+
+    // Buffer#slice returns a view at the same unaligned offset, so the
+    // fallback must copy instead of slicing.
+    const buffer = Buffer.concat([Buffer.alloc(3), Buffer.from(blob)]);
+    const bufferView = buffer.subarray(3);
+    expect([...fromBlob(bufferView)]).toEqual([...vector]);
   });
 });

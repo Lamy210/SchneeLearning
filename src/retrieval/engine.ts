@@ -364,22 +364,28 @@ export class SearchEngine {
              WHERE ${visible.sql}`,
           )
           .all(...visible.params) as { id: string; vector: Uint8Array }[];
-        const similarities = new Float32Array(rows.length);
+        // Float64 keeps the exact cosine values for the threshold and ordering.
+        const similarities = new Float64Array(rows.length);
         for (let index = 0; index < rows.length; index += 1) {
           const row = rows[index];
           if (row) similarities[index] = cosine(query, fromBlob(row.vector));
         }
+        const ids = rows.map((row) => row.id);
         // Rank indices instead of allocating one object per document.
         const kept: number[] = [];
         for (let index = 0; index < similarities.length; index += 1) {
           if ((similarities[index] ?? 0) >= FEATURE_MIN_SIMILARITY) kept.push(index);
         }
-        const idAt = (index: number): string => rows[index]?.id ?? "";
         kept.sort((a, b) => {
-          const difference = (similarities[b] ?? 0) - (similarities[a] ?? 0);
-          return difference !== 0 ? difference : compareIds(idAt(a), idAt(b));
+          const left = similarities[a] ?? 0;
+          const right = similarities[b] ?? 0;
+          if (left !== right) return right - left;
+          return compareIds(ids[a] ?? "", ids[b] ?? "");
         });
-        arms.push({ arm: "feature", ids: kept.slice(0, candidates).map(idAt) });
+        arms.push({
+          arm: "feature",
+          ids: kept.slice(0, candidates).map((index) => ids[index] ?? ""),
+        });
       } catch {
         degraded.push("feature");
       }
