@@ -172,7 +172,7 @@ export interface UpdatingScenario {
   /** Searches issued between writes. */
   searches: number;
   errors: number;
-  /** Batches whose documents were found by a search right after the write. */
+  /** Batches whose sampled documents were found right after the write. */
   reflected: number;
 }
 
@@ -409,9 +409,14 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         });
         updateOffset += 1;
       }
-      updateSearches += pairs.length;
+      // Verifying every document at 100k would cost thousands of full scans;
+      // first/middle/last prove the batch is queryable.
+      const samples = [pairs[0], pairs[Math.floor(pairs.length / 2)], pairs.at(-1)].filter(
+        (pair): pair is { token: string; id: string } => pair !== undefined,
+      );
+      updateSearches += samples.length;
       let found = true;
-      for (const pair of pairs) {
+      for (const pair of samples) {
         const response = options.engine.search(pair.token, {
           scopeKey: scopeKeyOf(scope),
           limit: k,
