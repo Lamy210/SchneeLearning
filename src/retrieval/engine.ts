@@ -113,7 +113,8 @@ export class SearchEngine {
 
   upsertDocument(input: SearchDocumentInput): void {
     // FTS row and map row must move together: a crash between them would
-    // orphan a rowid that FTS5 later reuses.
+    // orphan a rowid that FTS5 later reuses. Not reentrant: callers must not
+    // already hold a transaction (withTransaction issues BEGIN IMMEDIATE).
     withTransaction(this.db, () => this.writeDocument(input));
   }
 

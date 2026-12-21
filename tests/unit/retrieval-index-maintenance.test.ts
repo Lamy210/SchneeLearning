@@ -20,18 +20,23 @@ function counts(db: DatabaseSync): { fts: number; mapped: number } {
   const mapped = count(db, "SELECT COUNT(*) AS n FROM doc_bm25_map");
   expect(count(db, "SELECT COUNT(*) AS n FROM doc_trigram_map")).toBe(mapped);
   // Both directions: every FTS row is mapped and every map row has an FTS row.
-  expect(
-    count(
-      db,
-      "SELECT COUNT(*) AS n FROM doc_bm25 b LEFT JOIN doc_bm25_map m ON m.fts_rowid = b.rowid WHERE m.id IS NULL",
-    ),
-  ).toBe(0);
-  expect(
-    count(
-      db,
-      "SELECT COUNT(*) AS n FROM doc_bm25_map m LEFT JOIN doc_bm25 b ON b.rowid = m.fts_rowid WHERE b.rowid IS NULL",
-    ),
-  ).toBe(0);
+  for (const [ftsTable, mapTable] of [
+    ["doc_bm25", "doc_bm25_map"],
+    ["doc_trigram", "doc_trigram_map"],
+  ] as const) {
+    expect(
+      count(
+        db,
+        `SELECT COUNT(*) AS n FROM ${ftsTable} f LEFT JOIN ${mapTable} m ON m.fts_rowid = f.rowid WHERE m.id IS NULL`,
+      ),
+    ).toBe(0);
+    expect(
+      count(
+        db,
+        `SELECT COUNT(*) AS n FROM ${mapTable} m LEFT JOIN ${ftsTable} f ON f.rowid = m.fts_rowid WHERE f.rowid IS NULL`,
+      ),
+    ).toBe(0);
+  }
   return { fts, mapped };
 }
 
