@@ -21,12 +21,12 @@
 
 ## 4. 報告
 
-- [x] 4.1 JSON/Markdownレポーターを実装する（分散・信頼区間含む）。（`src/eval/learning-report.ts`: `renderJsonReport` / `renderMarkdownReport`、比較の95%CI・Wilson区間）
+- [x] 4.1 JSON/Markdownレポーターを実装する（分散・信頼区間含む）。（`src/eval/learning-report.ts`: `renderJsonReport` / `renderMarkdownReport`、集計の成功率SD・誤学習SD・Wilson区間、比較の95%CI・差のSD・MDE）
 - [x] 4.2 失敗ケースのケーススタディを出力する。（`extractFailureCaseStudies`、Markdownの失敗ケーススタディ節）
 - [x] 4.3 有意差がない場合に「改善した」と主張しない集計ルールを実装する。
 
 ## 5. 検証
 
 - [x] 5.1 P0では A〜C、P1では A〜G2 を同一タスクで実行できる。（`conditionsForSuite` / `resolveConditions`、tests/unit/learning-harness.test.ts）
-- [x] 5.2 統計解析（対応差、ブートストラップCI、効果量、多重比較補正、MDE、Wilson区間）を実装する。（`src/eval/stats.ts` + `src/eval/learning.ts`: `pairedBootstrap` / `holmCorrection` / `minimumDetectableEffect` / `wilsonInterval`）
+- [x] 5.2 統計解析（対応差、ブートストラップCI、効果量、多重比較補正、MDE、Wilson区間）を実装する。（`src/eval/learning.ts`: `bootstrapCi` / `holmBonferroni` / `wilsonInterval` / `ConditionComparison.mde`、共通ユーティリティは `src/eval/stats.ts`）
 - [x] 5.3 `openspec validate implement-learning-benchmark --strict`。

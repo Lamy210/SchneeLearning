@@ -174,8 +174,10 @@ export function renderMarkdownReport(report: LearningBenchmarkReport): string {
     "条件",
     "試行数",
     "成功率",
+    "成功率SD",
     "テスト成功率",
     "誤学習率",
+    "誤学習SD",
     "誤学習Wilson",
     "Skill適用成功率",
     "平均リトライ",
@@ -213,14 +215,18 @@ export function renderMarkdownReport(report: LearningBenchmarkReport): string {
     "---",
     "---",
     "---",
+    "---",
+    "---",
   );
   for (const agg of report.aggregates) {
     row(
       agg.condition,
       String(agg.runs),
       fmt(agg.successRate),
+      fmt(agg.successRateSd),
       fmt(agg.testSuccessRate),
       fmt(agg.mislearningRate),
+      fmt(agg.mislearningRateSd),
       ciFmt(agg.mislearningWilson),
       fmt(agg.skillApplicationSuccessRate),
       fmt(agg.meanRetries, 1),
@@ -243,8 +249,20 @@ export function renderMarkdownReport(report: LearningBenchmarkReport): string {
   // Comparisons table (LB-108)
   if (report.comparisons.length > 0) {
     h2("条件比較 (LB-108)");
-    row("比較", "指標", "ペア数", "平均差", "95% CI", "効果量", "p値", "検出力", "判定");
-    row("---", "---", "---", "---", "---", "---", "---", "---", "---");
+    row(
+      "比較",
+      "指標",
+      "ペア数",
+      "平均差",
+      "差のSD",
+      "MDE",
+      "95% CI",
+      "効果量",
+      "p値",
+      "検出力",
+      "判定",
+    );
+    row("---", "---", "---", "---", "---", "---", "---", "---", "---", "---", "---");
     for (const cmp of report.comparisons) {
       const verdictLabel =
         cmp.verdict === "improved" ? "改善" : cmp.verdict === "worse" ? "悪化" : "判定不能";
@@ -253,6 +271,8 @@ export function renderMarkdownReport(report: LearningBenchmarkReport): string {
         cmp.metric,
         String(cmp.pairs),
         fmt(cmp.meanDifference),
+        fmt(cmp.sdDifference),
+        fmt(cmp.mde),
         ciFmt(cmp.ci95),
         fmt(cmp.effectSize),
         fmt(cmp.pValue),

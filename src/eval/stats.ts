@@ -63,8 +63,15 @@ export function normalCdf(x: number): number {
   return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 
-/** Wilson score interval for a proportion; the learning evaluator owns it. */
-export { wilsonInterval } from "./learning.js";
+/** Wilson score interval for a proportion. */
+export function wilsonInterval(successes: number, total: number, z = 1.96): [number, number] {
+  if (total === 0) return [0, 1];
+  const p = successes / total;
+  const denominator = 1 + (z * z) / total;
+  const center = (p + (z * z) / (2 * total)) / denominator;
+  const half = (z * Math.sqrt((p * (1 - p)) / total + (z * z) / (4 * total * total))) / denominator;
+  return [Math.max(0, center - half), Math.min(1, center + half)];
+}
 
 export interface BootstrapOptions {
   iterations?: number;

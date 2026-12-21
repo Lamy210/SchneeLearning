@@ -57,7 +57,9 @@ describe("learning aggregates", () => {
     const aggregate = aggregateLearning(runs, "B");
     expect(aggregate.runs).toBe(2);
     expect(aggregate.successRate).toBe(0.5);
+    expect(aggregate.successRateSd).toBeCloseTo(Math.SQRT1_2);
     expect(aggregate.mislearningRate).toBe(0.5);
+    expect(aggregate.mislearningRateSd).toBeCloseTo(Math.SQRT1_2);
     expect(aggregate.mislearningWilson[0]).toBeGreaterThan(0);
     expect(aggregate.mislearningWilson[1]).toBeLessThan(1);
     expect(aggregate.passesMislearningThreshold).toBe(false);
@@ -175,6 +177,8 @@ describe("condition comparison", () => {
     expect(comparison.power).toBe("sufficient");
     expect(comparison.ci95[0]).toBeGreaterThan(0);
     expect(comparison.effectSize).toBeNull();
+    expect(comparison.sdDifference).toBe(0);
+    expect(comparison.mde).toBe(0);
   });
 
   it("is inconclusive instead of claiming no effect with too few pairs", () => {
@@ -194,6 +198,8 @@ describe("condition comparison", () => {
     ]).flat();
     const comparison = compareConditions(mixed, "A", "B");
     expect(comparison.meanDifference).toBe(0);
+    expect(comparison.sdDifference).toBeGreaterThan(0);
+    expect(comparison.mde).toBeGreaterThan(0);
     expect(comparison.ci95[0]).toBeLessThanOrEqual(0);
     expect(comparison.ci95[1]).toBeGreaterThanOrEqual(0);
     expect(comparison.verdict).toBe("inconclusive");

@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { SearchEngine } from "../retrieval/engine.js";
 import { scopeKeyOf } from "../shared/config.js";
 import { sha256 } from "../shared/hash.js";
 import {
@@ -17,8 +16,39 @@ const SCALE_SCOPES: readonly CorpusDocument["scope"][] = [
   { level: "repository", orgId: "org-a", repoId: "repo-b" },
 ];
 
+/** Fixed sample target for latency percentiles (PERF-010). */
+const TARGET_SAMPLES = 100;
+const WARMUP_QUERIES = 3;
+
 function scopeOf(index: number): CorpusDocument["scope"] {
   return SCALE_SCOPES[index % SCALE_SCOPES.length] as CorpusDocument["scope"];
+}
+
+function assertPositiveInteger(value: number, label: string): void {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${label} must be a positive integer, got ${value}`);
+  }
+}
+
+/**
+ * Minimal engine surface used by the harness: the real `SearchEngine` satisfies
+ * it structurally and tests can inject fakes for positive controls.
+ */
+export interface ScaleEngine {
+  search(
+    query: string,
+    options: { scopeKey: string; limit?: number },
+  ): { hits: { documentId: string }[]; plan?: { degraded?: string[] } };
+  upsertDocument(input: {
+    id: string;
+    kind: string;
+    scopeKey: string;
+    title: string;
+    text: string;
+    status?: "active" | "revoked" | "superseded" | "expired" | "quarantined";
+  }): void;
+  /** Required after corpus changes before feature-arm queries; called when present. */
+  rebuildFeatures?(): void;
 }
 
 export interface ScaleCorpusOptions {
@@ -41,7 +71,9 @@ export interface ScaleCorpus {
  * a query can target exactly one document.
  */
 export function generateScaleCorpus(options: ScaleCorpusOptions): ScaleCorpus {
-  const size = Math.max(1, Math.floor(options.size));
+  assertPositiveInteger(options.size, "size");
+  if (options.cases !== undefined) assertPositiveInteger(options.cases, "cases");
+  const size = options.size;
   const random = seededRandom(options.seed ?? 7);
   const corpus: CorpusDocument[] = [];
   for (let index = 0; index < size; index += 1) {
@@ -106,28 +138,65 @@ export function percentileOf(values: readonly number[], p: number): number {
   return sorted[index] as number;
 }
 
+export interface ParallelScenario {
+  width: number;
+  rounds: number;
+  queries: number;
+  errors: number;
+  errorMessages: string[];
+  /** p95 of individual concurrent searches; each worker times its own search. */
+  p95Ms: number;
+  /** Mean wall time of one batch of `width` searches. */
+  batchMs: number;
+  /** Mean sum of the same searches run sequentially. */
+  sequentialSumMs: number;
+  /** batchMs / sequentialSumMs; a single-threaded engine stays near 1. */
+  degradationRatio: number;
+}
+
+export interface UpdatingScenario {
+  /** Documents written per batch. */
+  batches: number[];
+  /** Searches issued between writes. */
+  searches: number;
+  errors: number;
+  /** Batches whose documents were found by a search right after the write. */
+  reflected: number;
+}
+
+export interface MultiSessionScenario {
+  sessions: number;
+  queries: number;
+  /** Hits for a token that exists only in another session's scope. */
+  crossScopeLeaks: number;
+  writeErrors: number;
+  errors: number;
+}
+
+export interface OfflineScenario {
+  denseRequested: false;
+  queries: number;
+  /** Non-zero means the offline path still answers from sparse arms. */
+  hits: number;
+  errors: number;
+}
+
+export interface MemoryScenario {
+  /** `smol` when the process runs in Bun's low-memory mode (--smol). */
+  mode: "default" | "smol";
+  rssBytes: number;
+  heapUsedBytes: number;
+  peakRssBytes: number;
+  /** Peak growth since the measurement started (peak RSS is process-wide). */
+  peakDeltaBytes: number;
+}
+
 export interface ScaleScenarios {
-  /** Ten-way concurrent searches (PERF-SLO-07); degradation vs sequential p95. */
-  parallel: {
-    width: number;
-    queries: number;
-    errors: number;
-    p95Ms: number;
-    degradationRatio: number;
-  };
-  /** Searches interleaved with index updates (RB-107). */
-  updating: { updates: number; searches: number; errors: number; reflected: number };
-  /** Queries issued for several scopes; any cross-scope hit is a leak. */
-  multiSession: { sessions: number; queries: number; crossScopeLeaks: number; errors: number };
-  /** Dense arm disabled: the offline path must keep answering (PERF-SLO-09). */
-  offline: { denseArm: "disabled"; queries: number; errors: number };
-  /** Peak and resident memory, normalized per document (RB-107). */
-  memory: {
-    rssBytes: number;
-    peakRssBytes: number;
-    heapUsedBytes: number;
-    bytesPerDocument: number;
-  };
+  parallel: ParallelScenario;
+  updating: UpdatingScenario;
+  multiSession: MultiSessionScenario;
+  offline: OfflineScenario;
+  memory: MemoryScenario;
 }
 
 export interface ScaleReport {
@@ -137,12 +206,14 @@ export interface ScaleReport {
   seed: number;
   indexedMs: number;
   indexBytes: number;
+  /** Arms the engine reported as degraded during measurement. */
+  degradedArms: string[];
   latency: Percentiles;
   scenarios: ScaleScenarios;
 }
 
 export interface ScaleMeasurementOptions {
-  engine: SearchEngine;
+  engine: ScaleEngine;
   db: DatabaseSync;
   /** Corpus size to index. */
   size: number;
@@ -152,6 +223,10 @@ export interface ScaleMeasurementOptions {
   /** Repetitions of the query set; defaults to reaching at least 100 samples. */
   repeats?: number;
   parallelWidth?: number;
+  /** Rounds of the parallel scenario; width × rounds searches are sampled. */
+  parallelRounds?: number;
+  /** Batch sizes for the update scenario; defaults to 1, 100 and 1000. */
+  updateBatches?: number[];
   probes?: ResourceProbes;
 }
 
@@ -159,10 +234,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function tokenOf(corpus: readonly CorpusDocument[], document: CorpusDocument): string {
+  return `scaletoken${corpus.indexOf(document)}`;
+}
+
 /**
- * Indexes a synthetic corpus of the requested size and measures the
- * scenarios of RB-107 / PERF-AC-03: sequential latency percentiles, ten-way
- * parallel searches, searches during index updates, multiple sessions,
+ * Indexes a synthetic corpus of the requested size and measures the scenarios
+ * of RB-107 / PERF-AC-03: sequential latency percentiles, ten-way parallel
+ * searches (per-search timers plus batch/sequential ratio), searches during
+ * batched index updates, multiple sessions with cross-scope leak detection,
  * offline behavior and memory. Measurements are returned, never asserted:
  * SLO decisions are made from the reports (PERF-001/PERF-030).
  */
@@ -172,11 +252,26 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
   const peakRss = options.probes?.peakRss ?? (() => process.resourceUsage().maxRSS * 1024);
   const seed = options.seed ?? 7;
   const k = options.k ?? 10;
+  const repeats =
+    options.repeats ??
+    Math.max(
+      1,
+      Math.ceil(TARGET_SAMPLES / Math.max(1, options.cases ?? Math.min(20, options.size))),
+    );
+  const width = options.parallelWidth ?? 10;
+  const rounds = options.parallelRounds ?? Math.max(1, Math.ceil(TARGET_SAMPLES / width));
+  assertPositiveInteger(options.size, "size");
+  assertPositiveInteger(repeats, "repeats");
+  assertPositiveInteger(width, "parallelWidth");
+  assertPositiveInteger(rounds, "parallelRounds");
+
+  const baselinePeakRss = peakRss();
   const { corpus, cases } = generateScaleCorpus({
     size: options.size,
     ...(options.cases !== undefined ? { cases: options.cases } : {}),
     seed,
   });
+  const degradedArms = new Set<string>();
 
   const indexStarted = now();
   for (const document of corpus) {
@@ -189,20 +284,25 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
       status: document.validity,
     });
   }
+  // The feature arm has no trigger: without this the whole run silently degrades.
+  options.engine.rebuildFeatures?.();
   const indexedMs = Math.max(0, now() - indexStarted);
 
   // Warm-up before measuring (PERF-010/PERF-011).
-  for (const item of cases.slice(0, Math.min(3, cases.length))) {
+  for (const item of cases.slice(0, Math.min(WARMUP_QUERIES, cases.length))) {
     options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
   }
 
-  const repeats = options.repeats ?? Math.max(1, Math.ceil(100 / cases.length));
   const latencies: number[] = [];
   for (let repeat = 0; repeat < repeats; repeat += 1) {
     for (const item of cases) {
       const started = now();
-      options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
+      const response = options.engine.search(item.query, {
+        scopeKey: scopeKeyOf(item.scope),
+        limit: k,
+      });
       latencies.push(Math.max(0, now() - started));
+      for (const arm of response.plan?.degraded ?? []) degradedArms.add(arm);
     }
   }
   const latency: Percentiles = {
@@ -212,75 +312,132 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     max: Math.max(0, ...latencies),
   };
 
-  const width = options.parallelWidth ?? 10;
   const parallelErrors: string[] = [];
   const parallelLatencies: number[] = [];
-  await Promise.all(
-    Array.from({ length: width }, async (_unused, worker) => {
-      const item = cases[worker % cases.length] as EvalCase;
+  const batchTimes: number[] = [];
+  const sequentialSums: number[] = [];
+  for (let round = 0; round < rounds; round += 1) {
+    const items = Array.from(
+      { length: width },
+      (_, worker) => cases[(round * width + worker) % cases.length] as EvalCase,
+    );
+    const batchStarted = now();
+    await Promise.all(
+      items.map(async (item) => {
+        await Promise.resolve();
+        const started = now();
+        try {
+          options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
+        } catch (error) {
+          parallelErrors.push(errorMessage(error));
+        }
+        parallelLatencies.push(Math.max(0, now() - started));
+      }),
+    );
+    batchTimes.push(Math.max(0, now() - batchStarted));
+    let sum = 0;
+    for (const item of items) {
       const started = now();
-      await Promise.resolve();
       try {
         options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
-      } catch (error) {
-        parallelErrors.push(errorMessage(error));
+      } catch {
+        // Already counted in the concurrent batch.
       }
-      parallelLatencies.push(Math.max(0, now() - started));
-    }),
-  );
-  const parallelP95 = percentileOf(parallelLatencies, 0.95);
+      sum += Math.max(0, now() - started);
+    }
+    sequentialSums.push(sum);
+  }
+  const meanOf = (values: readonly number[]): number =>
+    values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
+  const batchMs = meanOf(batchTimes);
+  const sequentialSumMs = meanOf(sequentialSums);
 
-  const updates = Math.max(1, Math.min(20, Math.floor(options.size / 10)));
+  const batches = (options.updateBatches ?? [1, 100, 1000])
+    .filter((batch) => Number.isInteger(batch) && batch > 0 && batch <= options.size)
+    .slice();
+  if (batches.length === 0) batches.push(1);
+  let updateOffset = 0;
+  let updateSearches = 0;
   let updateErrors = 0;
   let reflected = 0;
-  let updateSearches = 0;
-  for (let index = 0; index < updates; index += 1) {
-    const id = `kn_update_${index}`;
-    const token = `updatetoken${index}`;
-    const scope = scopeOf(index);
+  batches.forEach((batch, batchIndex) => {
+    const scope = scopeOf(batchIndex);
+    const tokens: string[] = [];
     try {
-      updateSearches += 1;
-      const before = options.engine.search(token, { scopeKey: scopeKeyOf(scope), limit: k });
-      options.engine.upsertDocument({
-        id,
-        kind: "lesson",
-        scopeKey: scopeKeyOf(scope),
-        title: `update ${index}`,
-        text: `更新手順 ${token}`,
-      });
-      updateSearches += 1;
-      const after = options.engine.search(token, { scopeKey: scopeKeyOf(scope), limit: k });
-      if (!before.hits.some((hit) => hit.documentId === id)) {
-        if (after.hits.some((hit) => hit.documentId === id)) reflected += 1;
+      for (let index = 0; index < batch; index += 1) {
+        const token = `updatetoken${updateOffset}`;
+        tokens.push(token);
+        options.engine.upsertDocument({
+          id: `kn_update_${updateOffset}`,
+          kind: "lesson",
+          scopeKey: scopeKeyOf(scope),
+          title: `update ${updateOffset}`,
+          text: `更新手順 ${token}`,
+        });
+        updateOffset += 1;
       }
+      updateSearches += 1;
+      const found = tokens.every((token) =>
+        options.engine
+          .search(token, { scopeKey: scopeKeyOf(scope), limit: k })
+          .hits.some((hit) => hit.documentId.startsWith("kn_update_")),
+      );
+      if (found) reflected += 1;
     } catch {
       updateErrors += 1;
     }
-  }
+  });
 
-  let sessionErrors = 0;
+  let sessions = 0;
   let sessionQueries = 0;
   let crossScopeLeaks = 0;
-  const scopeById = new Map(corpus.map((document) => [document.docId, scopeKeyOf(document.scope)]));
-  for (const item of cases) {
-    const expectedScope = scopeKeyOf(item.scope);
-    sessionQueries += 1;
-    try {
-      const response = options.engine.search(item.query, { scopeKey: expectedScope, limit: k });
-      for (const hit of response.hits) {
-        const documentScope = scopeById.get(hit.documentId);
-        if (documentScope !== undefined && documentScope !== expectedScope) crossScopeLeaks += 1;
+  let writeErrors = 0;
+  let sessionErrors = 0;
+  for (let index = 0; index < SCALE_SCOPES.length; index += 1) {
+    const scope = SCALE_SCOPES[index] as CorpusDocument["scope"];
+    const scopeKey = scopeKeyOf(scope);
+    sessions += 1;
+    const foreign = corpus.find((document) => scopeKeyOf(document.scope) !== scopeKey);
+    if (foreign) {
+      sessionQueries += 1;
+      try {
+        const response = options.engine.search(tokenOf(corpus, foreign), {
+          scopeKey,
+          limit: k,
+        });
+        crossScopeLeaks += response.hits.filter((hit) => hit.documentId === foreign.docId).length;
+      } catch {
+        sessionErrors += 1;
       }
+    }
+    try {
+      const id = `kn_session_${index}`;
+      const token = `sessiontoken${index}`;
+      options.engine.upsertDocument({
+        id,
+        kind: "lesson",
+        scopeKey,
+        title: `session ${index}`,
+        text: `セッション ${token}`,
+      });
+      sessionQueries += 1;
+      const response = options.engine.search(token, { scopeKey, limit: k });
+      if (!response.hits.some((hit) => hit.documentId === id)) sessionErrors += 1;
     } catch {
-      sessionErrors += 1;
+      writeErrors += 1;
     }
   }
 
+  let offlineHits = 0;
   let offlineErrors = 0;
   const offlineQueries = cases.slice(0, Math.min(10, cases.length));
   for (const item of offlineQueries) {
     try {
-      options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
+      const response = options.engine.search(item.query, {
+        scopeKey: scopeKeyOf(item.scope),
+        limit: k,
+      });
+      offlineHits += response.hits.length;
     } catch {
       offlineErrors += 1;
     }
@@ -295,28 +452,45 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     seed,
     indexedMs,
     indexBytes: indexBytes(options.db),
+    degradedArms: [...degradedArms].sort(),
     latency,
     scenarios: {
       parallel: {
         width,
-        queries: width,
+        rounds,
+        queries: parallelLatencies.length,
         errors: parallelErrors.length,
-        p95Ms: parallelP95,
-        degradationRatio: latency.p95 > 0 ? parallelP95 / latency.p95 : 1,
+        errorMessages: parallelErrors,
+        p95Ms: percentileOf(parallelLatencies, 0.95),
+        batchMs,
+        sequentialSumMs,
+        degradationRatio: sequentialSumMs > 0 ? batchMs / sequentialSumMs : 1,
       },
-      updating: { updates, searches: updateSearches, errors: updateErrors, reflected },
+      updating: {
+        batches,
+        searches: updateSearches,
+        errors: updateErrors,
+        reflected,
+      },
       multiSession: {
-        sessions: SCALE_SCOPES.length,
+        sessions,
         queries: sessionQueries,
         crossScopeLeaks,
+        writeErrors,
         errors: sessionErrors,
       },
-      offline: { denseArm: "disabled", queries: offlineQueries.length, errors: offlineErrors },
+      offline: {
+        denseRequested: false,
+        queries: offlineQueries.length,
+        hits: offlineHits,
+        errors: offlineErrors,
+      },
       memory: {
+        mode: process.execArgv.includes("--smol") ? "smol" : "default",
         rssBytes: usage.rss,
-        peakRssBytes: peak,
         heapUsedBytes: usage.heapUsed,
-        bytesPerDocument: Math.round(peak / Math.max(1, corpus.length)),
+        peakRssBytes: peak,
+        peakDeltaBytes: Math.max(0, peak - baselinePeakRss),
       },
     },
   };
@@ -326,13 +500,13 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
 export function renderScaleMarkdown(reports: readonly ScaleReport[], environment: string): string {
   const lines: string[] = ["# 性能評価レポート", "", `- Environment: ${environment}`, ""];
   lines.push(
-    "| 規模 | 索引(ms) | p50 | p95 | p99 | max | 並列p95 | 劣化率 | 更新反映 | スコープ漏洩 | オフラインエラー | 索引容量(bytes) | peak RSS(bytes) |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| 規模 | 索引(ms) | p50 | p95 | p99 | max | 並列p95 | バッチ/逐次 | 更新反映 | スコープ漏洩 | オフラインhit | メモリモード | peak RSS(bytes) | peak増分(bytes) |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   );
   const fmt = (value: number) => (Number.isFinite(value) ? value.toFixed(1) : "N/A");
   for (const report of reports) {
     lines.push(
-      `| ${report.corpusSize} | ${fmt(report.indexedMs)} | ${fmt(report.latency.p50)} | ${fmt(report.latency.p95)} | ${fmt(report.latency.p99)} | ${fmt(report.latency.max)} | ${fmt(report.scenarios.parallel.p95Ms)} | ${fmt(report.scenarios.parallel.degradationRatio)} | ${report.scenarios.updating.reflected}/${report.scenarios.updating.updates} | ${report.scenarios.multiSession.crossScopeLeaks} | ${report.scenarios.offline.errors} | ${report.indexBytes} | ${report.scenarios.memory.peakRssBytes} |`,
+      `| ${report.corpusSize} | ${fmt(report.indexedMs)} | ${fmt(report.latency.p50)} | ${fmt(report.latency.p95)} | ${fmt(report.latency.p99)} | ${fmt(report.latency.max)} | ${fmt(report.scenarios.parallel.p95Ms)} | ${fmt(report.scenarios.parallel.degradationRatio)} | ${report.scenarios.updating.reflected}/${report.scenarios.updating.batches.length} | ${report.scenarios.multiSession.crossScopeLeaks} | ${report.scenarios.offline.hits} | ${report.scenarios.memory.mode} | ${report.scenarios.memory.peakRssBytes} | ${report.scenarios.memory.peakDeltaBytes} |`,
     );
   }
   return `${lines.join("\n")}\n`;

@@ -1,5 +1,6 @@
 import { bootstrapCi } from "./metrics.js";
 import { seededRandom } from "./random.js";
+import { minimumDetectableEffect, wilsonInterval } from "./stats.js";
 
 export type LearningConditionId = "A" | "B" | "C" | "D" | "E" | "F" | "G1" | "G2";
 
@@ -142,23 +143,19 @@ export interface LearningTaskRun {
 }
 
 /** Wilson score interval for a proportion (used for mislearning rates). */
-export function wilsonInterval(successes: number, total: number, z = 1.96): [number, number] {
-  if (total === 0) return [0, 1];
-  const p = successes / total;
-  const denominator = 1 + (z * z) / total;
-  const center = (p + (z * z) / (2 * total)) / denominator;
-  const half = (z * Math.sqrt((p * (1 - p)) / total + (z * z) / (4 * total * total))) / denominator;
-  return [Math.max(0, center - half), Math.min(1, center + half)];
-}
+export { wilsonInterval } from "./stats.js";
 
 export interface LearningAggregate {
   condition: LearningConditionId;
   runs: number;
   successes: number;
   successRate: number;
+  /** Dispersion of the per-run outcome (LB-AC-03: mean, variance, CI). */
+  successRateSd: number;
   testSuccessRate: number;
   learningAppliedTasks: number;
   mislearningRate: number;
+  mislearningRateSd: number;
   mislearningWilson: [number, number];
   skillApplicationSuccessRate: number | null;
   meanRetries: number;
@@ -187,6 +184,14 @@ function ratio(numerator: number, denominator: number): number | null {
 
 function average(values: readonly number[]): number {
   return values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function standardDeviation(values: readonly number[]): number {
+  if (values.length <= 1) return 0;
+  const mean = average(values);
+  return Math.sqrt(
+    values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1),
+  );
 }
 
 /** Aggregates the LB-103 metrics for one condition. */
@@ -257,9 +262,11 @@ export function aggregateLearning(
     runs: selected.length,
     successes,
     successRate: ratio(successes, selected.length) ?? 0,
+    successRateSd: standardDeviation(selected.map((run) => (run.succeeded ? 1 : 0))),
     testSuccessRate: ratio(selected.filter((run) => run.testsPassed).length, selected.length) ?? 0,
     learningAppliedTasks: applied.length,
     mislearningRate,
+    mislearningRateSd: standardDeviation(applied.map((run) => (run.mislearned ? 1 : 0))),
     mislearningWilson: wilsonInterval(mislearned, applied.length),
     skillApplicationSuccessRate: ratio(skillSucceeded, skillRuns.length),
     meanRetries: average(selected.map((run) => run.retries ?? 0)),
@@ -287,6 +294,10 @@ export interface ConditionComparison {
   pairs: number;
   meanDifference: number;
   ci95: [number, number];
+  /** Standard deviation of the paired differences. */
+  sdDifference: number;
+  /** Minimum detectable effect for this pair count (LB-108). */
+  mde: number | null;
   /** Paired standardized mean difference; null when the difference is constant. */
   effectSize: number | null;
   pValue: number;
@@ -388,6 +399,8 @@ export function compareConditions(
     pairs: taskIds.length,
     meanDifference,
     ci95,
+    sdDifference: sd,
+    mde: taskIds.length === 0 ? null : minimumDetectableEffect({ sd, n: taskIds.length }),
     effectSize: sd === 0 ? null : meanDifference / sd,
     pValue: permutationPValue(differences, options.seed ?? 42),
     power,
