@@ -16,9 +16,8 @@ import { assessRisk, type RiskAssessment } from "./risk.js";
 export interface LearningIngestPayload {
   eventKey: string;
   eventType?: string;
-  /** Originating client and session, carried for shared-knowledge attribution (SHR-002). */
+  /** Originating client, carried for shared-knowledge attribution (SHR-002). */
   clientId?: string;
-  sessionId?: string;
 }
 
 export interface IngestJobResult {
@@ -203,7 +202,7 @@ export function processLearningIngestJob(
       eventClassifications: classifications,
       tags: candidate.signalKinds,
       ...(payload.clientId !== undefined ? { clientId: payload.clientId } : {}),
-      ...(payload.sessionId !== undefined ? { sessionId: payload.sessionId } : {}),
+      sessionId: anchor.sessionId,
       now: anchor.occurredAt,
     });
 

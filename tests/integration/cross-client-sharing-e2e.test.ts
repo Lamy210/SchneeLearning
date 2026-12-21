@@ -28,13 +28,13 @@ afterEach(() => {
 });
 
 describe("cross-client sharing E2E (P1-18 §5.1)", () => {
-  it("Claude Code hook → worker → approval → shared cache visible to OpenCode with correct attribution", () => {
+  it("Claude Code hook → worker → approval → shared cache sync with attribution and scope enforcement", () => {
     // 1. Setup: temp git repo + schnee init
     dir = mkdtempSync(join(tmpdir(), "schnee-cross-client-"));
     execFileSync("git", ["init"], { cwd: dir });
     execFileSync(
       "git",
-      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      ["remote", "add", "origin", "https://github.com/example-org/example-repo.git"],
       { cwd: dir },
     );
     runInit({ cwd: dir });
@@ -119,6 +119,7 @@ describe("cross-client sharing E2E (P1-18 §5.1)", () => {
     expect(attribution?.client).toBe("claude-code");
     expect(attribution?.sessionId).toBe("sess-cc-e2e");
     expect(attribution?.agentId).toBe("pr_learning_ingest");
+    expect(attribution?.approverId).toBe("pr_human_reviewer_e2e");
 
     // 7. Verify scope enforcement: visible only for allowed scopes
     expect(opencodeCache.visible([scope]).map((r) => r.id)).toContain(approved.id);
@@ -138,7 +139,7 @@ describe("cross-client sharing E2E (P1-18 §5.1)", () => {
     execFileSync("git", ["init"], { cwd: dir });
     execFileSync(
       "git",
-      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      ["remote", "add", "origin", "https://github.com/example-org/example-repo.git"],
       { cwd: dir },
     );
     runInit({ cwd: dir });

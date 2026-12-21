@@ -25,11 +25,16 @@ function parseIngestPayload(job: LeasedJob): LearningIngestPayload {
   if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
     const record = payload as Record<string, unknown>;
     if (typeof record.eventKey === "string") {
+      const clientId =
+        typeof record.clientId === "string" &&
+        record.clientId.length > 0 &&
+        record.clientId.length <= 128
+          ? record.clientId
+          : undefined;
       return {
         eventKey: record.eventKey,
         ...(typeof record.eventType === "string" ? { eventType: record.eventType } : {}),
-        ...(typeof record.clientId === "string" ? { clientId: record.clientId } : {}),
-        ...(typeof record.sessionId === "string" ? { sessionId: record.sessionId } : {}),
+        ...(clientId !== undefined ? { clientId } : {}),
       };
     }
   }

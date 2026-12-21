@@ -72,7 +72,6 @@ export function registerEventHook(
       eventKey,
       eventType: event.type,
       clientId: event.source.client,
-      ...(event.sessionId ? { sessionId: event.sessionId } : {}),
     },
   };
   const result = withBusyRetry(
