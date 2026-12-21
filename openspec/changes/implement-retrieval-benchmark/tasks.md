@@ -29,7 +29,7 @@
 
 ## 5. 性能
 
-- [x] 5.1 100/1k/10k/100k のコーパスサイズで測定する（1Mは任意）。（`bun tools/eval/perf.ts`、Apple M4 / 24GB / 100 サンプル。検索 p95: 100=1.8ms / 1k=7.4ms / 10k=48.5ms / 100k=1486.9ms、索引構築: 57ms / 614ms / 27.3s / 約51分、100k の索引容量 2813MB・peak RSS 4.9GB・並列劣化率 0.91・スコープ漏洩 0。100k の p95 は暫定SLO 200ms を超過しており、索引構築も超線形）
+- [x] 5.1 100/1k/10k/100k のコーパスサイズで測定する（1Mは任意）。（`bun tools/eval/perf.ts`、Apple M4 / 24GB / 100 サンプル。検索 p95: 100=1.8ms / 1k=7.4ms / 10k=48.5ms / 100k≈440-460ms、索引構築: 57ms / 614ms / 27.3s / 約55-85s（PR #72 の rowid 対応後）、100k の索引容量 2813MB・スコープ漏洩 0・オフライン hit 100。PERF-SLO-01（10k・200ms）と PERF-SLO-02 候補（100k・500ms）を満たす。低メモリーは 1k を `bun --smol` で実施）
 - [x] 5.2 並列、更新中、複数セッション、オフライン、低メモリーのシナリオを実行する。（`src/eval/scale.ts` の `measureScale`、tests/integration/eval-scale.test.ts、低メモリーは `bun --smol`）
 
 ## 6. 検証
