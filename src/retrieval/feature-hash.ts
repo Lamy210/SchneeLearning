@@ -75,11 +75,18 @@ export function toBlob(vector: Float32Array): Uint8Array {
   );
 }
 
+/**
+ * Reads a stored feature vector without copying the BLOB. The result is
+ * read-only and must not outlive the source blob.
+ */
 export function fromBlob(blob: Uint8Array): Float32Array {
   if (blob.byteLength % 4 !== 0) throw new Error("invalid float32 blob length");
-  const copy = new Uint8Array(blob.byteLength);
-  copy.set(blob);
-  return new Float32Array(copy.buffer);
+  if (blob.byteOffset % 4 === 0) {
+    return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / 4);
+  }
+  // node:sqlite may return unaligned views; copy only when alignment requires it.
+  const copy = blob.slice();
+  return new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength / 4);
 }
 
 export function float64ToBlob(vector: Float64Array): Uint8Array {
