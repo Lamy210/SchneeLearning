@@ -10,7 +10,7 @@ import { type KnowledgeRecord, knowledgeRecordSchema } from "../../src/shared/sc
 import { SharedKnowledgeCache } from "../../src/sharing/cache.js";
 import { syncSharedKnowledgeFromGit } from "../../src/sharing/git-sync.js";
 import type { SharedRecord } from "../../src/sharing/records.js";
-import { syncRecordFromKnowledge } from "../../src/sharing/sync.js";
+import { type SyncRecord, syncRecordFromKnowledge } from "../../src/sharing/sync.js";
 import { activateKnowledgeWithApproval } from "../helpers/approve-knowledge-fixture.js";
 
 const NOW = "2026-12-19T00:00:00.000Z";
@@ -309,6 +309,26 @@ describe("shared cache ↔ Git canonical sync", () => {
       attribution: { ...d2.attribution, approverId: "user-1" },
     };
     expect(cache.stage(withApprover)).toEqual({ queued: true });
+
+    // Governance records carry no classification and must keep flowing (SEC-INV-010).
+    const revocation: SyncRecord = {
+      kind: "revocation",
+      id: "rv_test",
+      version: 1,
+      contentHash: "b".repeat(64),
+      scopeKey: SCOPE,
+      status: "active",
+      trust: "T1",
+      updatedAt: NOW,
+      payload: { subject: { type: "knowledge", id: d2.record.id }, reason: "revoked" },
+    };
+    const governance = {
+      schemaVersion: 1 as const,
+      record: revocation,
+      attribution: { client: "claude-code", at: NOW },
+    };
+    expect(cache.stage(governance)).toEqual({ queued: true });
+    expect(cache.receive([governance]).applied).toHaveLength(1);
     db.close();
   });
 

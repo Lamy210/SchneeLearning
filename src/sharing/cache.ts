@@ -40,6 +40,20 @@ function sharedClassification(record: SyncRecord): string | undefined {
   return undefined;
 }
 
+/**
+ * The classification gate covers content records (knowledge, skills).
+ * Approval and revocation records carry no classification and must keep
+ * flowing: revocation outranks cached knowledge (SEC-INV-010).
+ */
+function classificationRefusal(
+  record: SyncRecord,
+  attribution: ShareAttribution,
+): string | undefined {
+  if (record.kind !== "knowledge" && record.kind !== "skill") return undefined;
+  const result = evaluateShareClassification(sharedClassification(record), attribution);
+  return result.ok ? undefined : result.reason;
+}
+
 function envelope(records: readonly SyncRecord[], at: string): SyncEnvelope {
   return {
     schemaVersion: 1,
@@ -181,14 +195,11 @@ export class SharedKnowledgeCache {
         refused.push({ key: shared.record.id, reason: `scope-refused: ${scope.reason}` });
         continue;
       }
-      const classification = evaluateShareClassification(
-        sharedClassification(shared.record),
-        shared.attribution,
-      );
-      if (!classification.ok) {
+      const refusal = classificationRefusal(shared.record, shared.attribution);
+      if (refusal !== undefined) {
         refused.push({
           key: shared.record.id,
-          reason: `classification-refused: ${classification.reason}`,
+          reason: `classification-refused: ${refusal}`,
         });
         continue;
       }
@@ -223,11 +234,8 @@ export class SharedKnowledgeCache {
   stage(shared: SharedRecord): StageResult {
     const scope = evaluateShareScopeKey(shared.record.scopeKey, this.policy);
     if (!scope.ok) return { queued: false, reason: "scope-refused" };
-    const classification = evaluateShareClassification(
-      sharedClassification(shared.record),
-      shared.attribution,
-    );
-    if (!classification.ok) return { queued: false, reason: "classification-refused" };
+    const refusal = classificationRefusal(shared.record, shared.attribution);
+    if (refusal !== undefined) return { queued: false, reason: "classification-refused" };
     const identity = recordIdentity(shared.record);
     const row = this.db
       .prepare("SELECT state FROM shared_outbox WHERE identity = ?")
