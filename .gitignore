@@ -4,3 +4,6 @@ coverage/
 *.tsbuildinfo
 .schnee/local/
 .DS_Store
+# Evaluation artifacts (schnee eval --out) and local eval config
+results/
+schnee.config.eval.json
