@@ -1,8 +1,10 @@
+import type { DatabaseSync } from "node:sqlite";
 import { type EmbeddingModel, e5Input, l2Normalize } from "../retrieval/dense/model.js";
+import { indexDocumentVectors } from "../retrieval/dense/store.js";
 import type { SearchEngine, SearchOptions } from "../retrieval/engine.js";
 import type { CorpusDocument, EvalCase, EvalCategory } from "./dataset.js";
 import type { AggregateMetrics, CaseMetrics } from "./metrics.js";
-import { type RecallBenchResult, runRecallBench } from "./runner.js";
+import { indexCorpus, type RecallBenchResult, runRecallBench } from "./runner.js";
 
 export interface ArmSummary {
   aggregate: AggregateMetrics;
@@ -74,6 +76,7 @@ function summarize(result: RecallBenchResult): ArmSummary {
  * and a failed embedding degrades that case instead of failing the run.
  */
 export async function compareDenseArms(options: {
+  db: DatabaseSync;
   engine: SearchEngine;
   cases: readonly EvalCase[];
   corpus: readonly CorpusDocument[];
@@ -86,6 +89,27 @@ export async function compareDenseArms(options: {
 }): Promise<DenseComparison> {
   const rss = options.rss ?? (() => process.memoryUsage().rss);
   const rssBeforeBytes = rss();
+
+  // Ensure corpus documents are in doc_meta before indexing vectors.
+  // runRecallBench also calls indexCorpus internally, but making it explicit
+  // here removes an ordering dependency between the baseline and dense runs.
+  indexCorpus(options.engine, options.corpus);
+
+  // Index passage vectors before running the dense arm (DENSE-008).
+  // Without this, doc_vectors is empty and the dense arm always returns zero hits.
+  // A failed embedding degrades gracefully: the document is skipped and the
+  // dense arm runs with whatever vectors were successfully indexed (SRCH-012).
+  let degradedPassages = 0;
+  for (const document of options.corpus) {
+    try {
+      await indexDocumentVectors(options.db, options.model, {
+        id: document.docId,
+        text: `${document.title}\n${document.text}`,
+      });
+    } catch {
+      degradedPassages += 1;
+    }
+  }
 
   const vectors = new Map<string, Float32Array>();
   let degradedQueries = 0;
@@ -158,6 +182,6 @@ export async function compareDenseArms(options: {
       rssAfterBytes,
       indexBytes: options.engine.denseIndexBytes(),
     },
-    degradedQueries,
+    degradedQueries: degradedQueries + degradedPassages,
   };
 }

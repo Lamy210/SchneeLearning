@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  type AutoHumanDiscrepancy,
+  autoHumanDiscrepancySchema,
+  type BlindGradingRecord,
   blindGradingRecordSchema,
   createBlindExport,
-  gradingDisagreementSchema,
-  autoHumanDiscrepancySchema,
-  summarizeGrading,
-  type BlindGradingRecord,
   type GradingDisagreement,
-  type AutoHumanDiscrepancy,
+  gradingDisagreementSchema,
+  summarizeGrading,
 } from "../../src/eval/learning-grading.js";
 import { parseLearningTaskDefinition } from "../../src/eval/learning-task.js";
 
@@ -139,8 +139,9 @@ describe("blind export", () => {
       tasks: [task()],
     });
     expect(entries).toHaveLength(2);
-    const first = entries[0]!;
-    const second = entries[1]!;
+    const first = entries[0];
+    const second = entries[1];
+    if (!first || !second) throw new Error("expected 2 entries");
     // Run IDs are different even for same task (different condition/trial)
     expect(first.runId).not.toBe(second.runId);
     // Identity hashes are different
@@ -168,7 +169,10 @@ describe("blind export", () => {
       runs: [{ taskId: "LB-TASK-0001", condition: "A", trial: 1 }],
       tasks: [task()],
     });
-    expect(a[0]!.runIdentityHash).toBe(b[0]!.runIdentityHash);
+    const aFirst = a[0];
+    const bFirst = b[0];
+    if (!aFirst || !bFirst) throw new Error("expected export entries");
+    expect(aFirst.runIdentityHash).toBe(bFirst.runIdentityHash);
   });
 });
 

@@ -1,5 +1,6 @@
 import { contentHash } from "../shared/hash.js";
 import type { EvalSuite } from "./dataset.js";
+import type { DenseComparison } from "./dense-comparison.js";
 import type { AggregateMetrics, CaseMetrics, CaseRun } from "./metrics.js";
 import type { IndexUpdateTiming } from "./resources.js";
 
@@ -52,6 +53,8 @@ export interface EvaluationReport {
   cases: CaseMetrics[];
   failures: EvaluationFailure[];
   resources?: EvaluationReportResources;
+  /** Dense arm comparison (baseline vs embedding). Absent when --dense is not used. */
+  denseComparison?: DenseComparison;
 }
 
 export interface EvaluationReportInput {
@@ -64,6 +67,7 @@ export interface EvaluationReportInput {
   runs: readonly CaseRun[];
   resources?: EvaluationReportResources;
   generatedAt?: string;
+  denseComparison?: DenseComparison;
 }
 
 function failureReasons(metrics: CaseMetrics, run: CaseRun): string[] {
@@ -118,6 +122,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
     aggregate: input.aggregate,
     cases: [...input.cases],
     ...(input.resources ? { resources: input.resources } : {}),
+    ...(input.denseComparison ? { denseComparison: input.denseComparison } : {}),
     failures,
   };
 
@@ -177,6 +182,37 @@ export function buildEvaluationReport(input: EvaluationReportInput): {
           `- 索引容量: ${input.resources.indexBytes} bytes`,
           `- コンテキストトークン: ${input.resources.contextTokens.total}（p50 ${input.resources.contextTokens.p50} / p95 ${input.resources.contextTokens.p95}、予算超過 ${input.resources.contextTokens.truncatedCases}件）`,
           "",
+        ]
+      : []),
+    ...(input.denseComparison
+      ? [
+          "## Dense Arm 比較（Embeddingあり vs なし）",
+          "",
+          `| 指標 | Baseline | Dense | Delta |`,
+          `| --- | --- | --- | --- |`,
+          `| Recall@K | ${input.denseComparison.baseline.aggregate.mean.recallAtK.toFixed(4)} | ${input.denseComparison.dense.aggregate.mean.recallAtK.toFixed(4)} | ${input.denseComparison.delta.recallAtK >= 0 ? "+" : ""}${input.denseComparison.delta.recallAtK.toFixed(4)} |`,
+          `| MRR | ${input.denseComparison.baseline.aggregate.mean.mrr.toFixed(4)} | ${input.denseComparison.dense.aggregate.mean.mrr.toFixed(4)} | ${input.denseComparison.delta.mrr >= 0 ? "+" : ""}${input.denseComparison.delta.mrr.toFixed(4)} |`,
+          `| nDCG@K | ${input.denseComparison.baseline.aggregate.mean.ndcgAtK.toFixed(4)} | ${input.denseComparison.dense.aggregate.mean.ndcgAtK.toFixed(4)} | ${input.denseComparison.delta.ndcgAtK >= 0 ? "+" : ""}${input.denseComparison.delta.ndcgAtK.toFixed(4)} |`,
+          `| Precision@K | ${input.denseComparison.baseline.aggregate.mean.precisionAtK.toFixed(4)} | ${input.denseComparison.dense.aggregate.mean.precisionAtK.toFixed(4)} | ${input.denseComparison.delta.precisionAtK >= 0 ? "+" : ""}${input.denseComparison.delta.precisionAtK.toFixed(4)} |`,
+          `| p95 Latency (ms) | ${input.denseComparison.baseline.p95LatencyMs.toFixed(1)} | ${input.denseComparison.dense.p95LatencyMs.toFixed(1)} | ${input.denseComparison.delta.p95LatencyMs >= 0 ? "+" : ""}${input.denseComparison.delta.p95LatencyMs.toFixed(1)} |`,
+          "",
+          `- Degraded queries: ${input.denseComparison.degradedQueries}`,
+          `- RSS: ${(input.denseComparison.memory.rssBeforeBytes / 1024 ** 2).toFixed(1)}MB → ${(input.denseComparison.memory.rssAfterBytes / 1024 ** 2).toFixed(1)}MB`,
+          `- Index size: ${input.denseComparison.memory.indexBytes} bytes`,
+          "",
+          ...(Object.keys(input.denseComparison.categoryDelta).length > 0
+            ? [
+                "### カテゴリ別 Delta",
+                "",
+                "| カテゴリ | Cases | Recall@K Δ | MRR Δ | nDCG@K Δ |",
+                "| --- | --- | --- | --- | --- |",
+                ...Object.entries(input.denseComparison.categoryDelta).map(
+                  ([category, delta]) =>
+                    `| ${category} | ${delta?.cases ?? 0} | ${delta?.recallAtK !== undefined ? `${delta.recallAtK >= 0 ? "+" : ""}${delta.recallAtK.toFixed(4)}` : "-"} | ${delta?.mrr !== undefined ? `${delta.mrr >= 0 ? "+" : ""}${delta.mrr.toFixed(4)}` : "-"} | ${delta?.ndcgAtK !== undefined ? `${delta.ndcgAtK >= 0 ? "+" : ""}${delta.ndcgAtK.toFixed(4)}` : "-"} |`,
+                ),
+                "",
+              ]
+            : []),
         ]
       : []),
     "## 失敗ケース",

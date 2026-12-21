@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { arch, cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
+import { compareDenseArms } from "../../eval/dense-comparison.js";
 import type { AggregateMetrics } from "../../eval/metrics.js";
 import { P0_MINI_CASES, P0_MINI_CORPUS } from "../../eval/p0-mini.js";
 import { buildEvaluationReport, datasetHashOf } from "../../eval/report.js";
@@ -13,8 +14,9 @@ import {
 } from "../../eval/resources.js";
 import { runRecallBench } from "../../eval/runner.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
+import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
-import { scopeKeyOf } from "../../shared/config.js";
+import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { contentHash } from "../../shared/hash.js";
 
 export interface EvalOptions {
@@ -25,6 +27,8 @@ export interface EvalOptions {
   now?: string;
   /** Injectable resource probes for deterministic reports. */
   probes?: ResourceProbes;
+  /** Run dense arm comparison with the configured embedding model. */
+  dense?: boolean;
 }
 
 export interface EvalResult {
@@ -33,10 +37,14 @@ export interface EvalResult {
   markdown: string;
   reportPath?: string;
   markdownPath?: string;
+  /** True when --dense was requested. */
+  denseRequested?: boolean;
+  /** True when the embedding model was available and comparison ran. */
+  denseAvailable?: boolean;
 }
 
 /** Runs the P0-mini RecallBench in an isolated in-memory index. */
-export function runEval(options: EvalOptions): EvalResult {
+export async function runEval(options: EvalOptions): Promise<EvalResult> {
   const db = openDatabase(":memory:");
   try {
     migrate(db);
@@ -54,7 +62,32 @@ export function runEval(options: EvalOptions): EvalResult {
     );
     const result = measured.value;
     const sqliteRow = db.prepare("SELECT sqlite_version() AS v").get() as { v: string };
-    const { json, markdown } = buildEvaluationReport({
+
+    let denseComparison: Awaited<ReturnType<typeof compareDenseArms>> | undefined;
+    let denseModelId: string | undefined;
+    if (options.dense) {
+      const config = loadConfig(options.cwd);
+      const model = configuredEmbeddingModel(config);
+      if (model) {
+        denseModelId = model.id;
+        const denseOpts = configuredDenseOptions(config);
+        denseComparison = await compareDenseArms({
+          db,
+          engine,
+          cases: P0_MINI_CASES,
+          corpus: P0_MINI_CORPUS,
+          model,
+          k,
+          ...(denseOpts.minSimilarity !== undefined
+            ? { minSimilarity: denseOpts.minSimilarity }
+            : {}),
+          maxScanBytes: denseOpts.maxScanBytes,
+          ...(options.probes?.now ? { now: options.probes.now } : {}),
+        });
+      }
+    }
+
+    const finalReport = buildEvaluationReport({
       suite: "p0-mini",
       environment: {
         os: platform(),
@@ -65,9 +98,10 @@ export function runEval(options: EvalOptions): EvalResult {
         node: process.version,
         ...(process.versions.bun ? { bun: process.versions.bun } : {}),
         sqlite: sqliteRow.v,
+        ...(denseModelId ? { model: denseModelId } : {}),
       },
       datasetHash: datasetHashOf({ cases: P0_MINI_CASES, corpus: P0_MINI_CORPUS }),
-      configHash: contentHash({ k, engine: "default" }),
+      configHash: contentHash({ k, engine: "default", dense: !!denseComparison }),
       aggregate: result.aggregate,
       cases: result.metrics,
       runs: result.runs,
@@ -89,7 +123,10 @@ export function runEval(options: EvalOptions): EvalResult {
         contextTokens: contextTokenSummary(result.metrics),
       },
       ...(options.now ? { generatedAt: options.now } : {}),
+      ...(denseComparison ? { denseComparison } : {}),
     });
+
+    const { json: finalJson, markdown: finalMarkdown } = finalReport;
 
     let reportPath: string | undefined;
     let markdownPath: string | undefined;
@@ -98,15 +135,16 @@ export function runEval(options: EvalOptions): EvalResult {
       const stamp = (options.now ?? new Date().toISOString()).replace(/[:.]/g, "-");
       reportPath = join(options.outDir, `${stamp}.json`);
       markdownPath = join(options.outDir, `${stamp}.md`);
-      writeFileSync(reportPath, json);
-      writeFileSync(markdownPath, markdown);
+      writeFileSync(reportPath, finalJson);
+      writeFileSync(markdownPath, finalMarkdown);
     }
     return {
       ok: result.aggregate.pass,
       aggregate: result.aggregate,
-      markdown,
+      markdown: finalMarkdown,
       ...(reportPath ? { reportPath } : {}),
       ...(markdownPath ? { markdownPath } : {}),
+      ...(options.dense ? { denseRequested: true, denseAvailable: !!denseComparison } : {}),
     };
   } finally {
     db.close();
