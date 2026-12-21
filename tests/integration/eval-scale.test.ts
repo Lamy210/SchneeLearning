@@ -94,6 +94,7 @@ describe("performance scale harness (RB-107 / PERF-AC-01..03)", () => {
       expect(report.scenarios.offline.hits).toBeGreaterThan(0);
       expect(report.scenarios.memory.mode).toBe("default");
       expect(report.scenarios.memory.peakRssBytes).toBe(8192);
+      expect(report.cpu.totalMs).toBe(0);
 
       const markdown = renderScaleMarkdown([report], "test-env");
       expect(markdown).toContain("test-env");

@@ -130,6 +130,13 @@ export interface Percentiles {
   max: number;
 }
 
+/** CPU cost of the sequential searches (PERF-012). */
+export interface CpuCost {
+  p50Ms: number;
+  p95Ms: number;
+  totalMs: number;
+}
+
 /** Nearest-rank percentile over unsorted samples. */
 export function percentileOf(values: readonly number[], p: number): number {
   if (values.length === 0) return 0;
@@ -216,6 +223,8 @@ export interface ScaleReport {
   latency: Percentiles;
   /** Sequential latency samples behind the percentiles (PERF-010: >= 100). */
   latencySamples: number;
+  /** User+system CPU time of the same searches (PERF-012). */
+  cpu: CpuCost;
   scenarios: ScaleScenarios;
 }
 
@@ -303,14 +312,21 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
   }
 
   const latencies: number[] = [];
+  const cpuSamples: number[] = [];
+  const cpuUsage = options.probes?.cpuUsage ?? (() => process.cpuUsage());
   for (let repeat = 0; repeat < repeats; repeat += 1) {
     for (const item of cases) {
+      const cpuStart = cpuUsage();
       const started = now();
       const response = options.engine.search(item.query, {
         scopeKey: scopeKeyOf(item.scope),
         limit: k,
       });
       latencies.push(Math.max(0, now() - started));
+      const cpuEnd = cpuUsage();
+      cpuSamples.push(
+        Math.max(0, (cpuEnd.user - cpuStart.user + (cpuEnd.system - cpuStart.system)) / 1000),
+      );
       recordDegraded(response);
     }
   }
@@ -319,6 +335,11 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     p95: percentileOf(latencies, 0.95),
     p99: percentileOf(latencies, 0.99),
     max: Math.max(0, ...latencies),
+  };
+  const cpu: CpuCost = {
+    p50Ms: percentileOf(cpuSamples, 0.5),
+    p95Ms: percentileOf(cpuSamples, 0.95),
+    totalMs: cpuSamples.reduce((sum, value) => sum + value, 0),
   };
 
   const parallelErrors: string[] = [];
@@ -478,6 +499,7 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     degradedArms: [...degradedArms].sort(),
     latency,
     latencySamples: latencies.length,
+    cpu,
     scenarios: {
       parallel: {
         width,
@@ -524,13 +546,13 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
 export function renderScaleMarkdown(reports: readonly ScaleReport[], environment: string): string {
   const lines: string[] = ["# 性能評価レポート", "", `- Environment: ${environment}`, ""];
   lines.push(
-    "| 規模 | 索引(ms) | p50 | p95 | p99 | max | 並列p95 | バッチ/逐次 | 更新反映 | スコープ漏洩 | オフラインhit | メモリモード | peak RSS(bytes) | peak増分(bytes) |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| 規模 | 索引(ms) | p50 | p95 | p99 | max | 並列p95 | バッチ/逐次 | 更新反映 | スコープ漏洩 | オフラインhit | メモリモード | peak RSS(bytes) | peak増分(bytes) | CPU p95(ms) |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   );
   const fmt = (value: number) => (Number.isFinite(value) ? value.toFixed(1) : "N/A");
   for (const report of reports) {
     lines.push(
-      `| ${report.corpusSize} | ${fmt(report.indexedMs)} | ${fmt(report.latency.p50)} | ${fmt(report.latency.p95)} | ${fmt(report.latency.p99)} | ${fmt(report.latency.max)} | ${fmt(report.scenarios.parallel.p95Ms)} | ${fmt(report.scenarios.parallel.degradationRatio)} | ${report.scenarios.updating.reflected}/${report.scenarios.updating.batches.length} | ${report.scenarios.multiSession.crossScopeLeaks} | ${report.scenarios.offline.hits} | ${report.scenarios.memory.mode} | ${report.scenarios.memory.peakRssBytes} | ${report.scenarios.memory.peakDeltaBytes} |`,
+      `| ${report.corpusSize} | ${fmt(report.indexedMs)} | ${fmt(report.latency.p50)} | ${fmt(report.latency.p95)} | ${fmt(report.latency.p99)} | ${fmt(report.latency.max)} | ${fmt(report.scenarios.parallel.p95Ms)} | ${fmt(report.scenarios.parallel.degradationRatio)} | ${report.scenarios.updating.reflected}/${report.scenarios.updating.batches.length} | ${report.scenarios.multiSession.crossScopeLeaks} | ${report.scenarios.offline.hits} | ${report.scenarios.memory.mode} | ${report.scenarios.memory.peakRssBytes} | ${report.scenarios.memory.peakDeltaBytes} | ${fmt(report.cpu.p95Ms)} |`,
     );
   }
   return `${lines.join("\n")}\n`;
