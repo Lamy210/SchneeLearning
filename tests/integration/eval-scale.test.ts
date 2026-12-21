@@ -74,6 +74,7 @@ describe("performance scale harness (RB-107 / PERF-AC-01..03)", () => {
       });
       expect(report.corpusSize).toBe(120);
       expect(report.caseCount).toBe(12);
+      expect(report.latencySamples).toBe(12);
       expect(report.indexBytes).toBeGreaterThan(0);
       // The feature arm is rebuilt after indexing, so nothing is degraded.
       expect(report.degradedArms).toEqual([]);

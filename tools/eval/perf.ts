@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { arch, cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
-import { measureScale, renderScaleMarkdown, type ScaleReport } from "../../src/eval/scale.js";
+import {
+  detectMemoryMode,
+  measureScale,
+  renderScaleMarkdown,
+  type ScaleReport,
+} from "../../src/eval/scale.js";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
 import { SearchEngine } from "../../src/retrieval/engine.js";
 import { contentHash } from "../../src/shared/hash.js";
@@ -27,6 +32,19 @@ function positiveInteger(name: string, fallback: string): number {
   return value;
 }
 
+function nonNegativeInteger(name: string, fallback: string): number {
+  const raw = argument(name, fallback);
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isInteger(value) || value < 0 || String(value) !== raw.trim()) {
+    throw new Error(`${name} must be a non-negative integer, got "${raw}"`);
+  }
+  return value;
+}
+
+function optionalPositiveInteger(name: string): number | undefined {
+  return argv.includes(name) ? positiveInteger(name, "") : undefined;
+}
+
 const sizes = argument("--sizes", "100,1000,10000")
   .split(",")
   .map((entry) => {
@@ -38,13 +56,14 @@ const sizes = argument("--sizes", "100,1000,10000")
   });
 const outDir = argument("--out", "results/perf");
 const k = positiveInteger("--k", "10");
-const seed = positiveInteger("--seed", "7");
+const seed = nonNegativeInteger("--seed", "7");
 const cases = positiveInteger("--cases", "20");
-const repeats = positiveInteger("--repeats", "1");
+// Omitted means "reach at least 100 samples" inside measureScale (PERF-010).
+const repeats = optionalPositiveInteger("--repeats");
 const parallelWidth = positiveInteger("--parallel-width", "10");
 const parallelRounds = positiveInteger("--parallel-rounds", "10");
 // Bun's --smol is the low-memory mode; it is recorded with the results.
-const memoryMode = process.execArgv.includes("--smol") ? "smol" : "default";
+const memoryMode = detectMemoryMode();
 
 const versionDb = openDatabase(":memory:");
 const sqlite = (versionDb.prepare("SELECT sqlite_version() AS v").get() as { v: string }).v;
@@ -72,7 +91,7 @@ for (const size of sizes) {
       cases,
       k,
       seed,
-      repeats,
+      ...(repeats !== undefined ? { repeats } : {}),
       parallelWidth,
       parallelRounds,
     });
@@ -96,7 +115,7 @@ const configHash = contentHash({
   cases,
   k,
   seed,
-  repeats,
+  repeats: repeats ?? "auto",
   parallelWidth,
   parallelRounds,
   memoryMode,

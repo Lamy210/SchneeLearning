@@ -138,6 +138,11 @@ export function percentileOf(values: readonly number[], p: number): number {
   return sorted[index] as number;
 }
 
+/** True when the process runs in Bun's low-memory mode (--smol). */
+export function detectMemoryMode(): "default" | "smol" {
+  return process.execArgv.includes("--smol") ? "smol" : "default";
+}
+
 export interface ParallelScenario {
   width: number;
   rounds: number;
@@ -209,6 +214,8 @@ export interface ScaleReport {
   /** Arms the engine reported as degraded during measurement. */
   degradedArms: string[];
   latency: Percentiles;
+  /** Sequential latency samples behind the percentiles (PERF-010: >= 100). */
+  latencySamples: number;
   scenarios: ScaleScenarios;
 }
 
@@ -252,12 +259,11 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
   const peakRss = options.probes?.peakRss ?? (() => process.resourceUsage().maxRSS * 1024);
   const seed = options.seed ?? 7;
   const k = options.k ?? 10;
-  const repeats =
-    options.repeats ??
-    Math.max(
-      1,
-      Math.ceil(TARGET_SAMPLES / Math.max(1, options.cases ?? Math.min(20, options.size))),
-    );
+  const caseCount = Math.max(
+    1,
+    Math.min(options.cases ?? Math.min(20, options.size), options.size),
+  );
+  const repeats = options.repeats ?? Math.max(1, Math.ceil(TARGET_SAMPLES / caseCount));
   const width = options.parallelWidth ?? 10;
   const rounds = options.parallelRounds ?? Math.max(1, Math.ceil(TARGET_SAMPLES / width));
   assertPositiveInteger(options.size, "size");
@@ -272,6 +278,9 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     seed,
   });
   const degradedArms = new Set<string>();
+  const recordDegraded = (response: { plan?: { degraded?: string[] } }): void => {
+    for (const arm of response.plan?.degraded ?? []) degradedArms.add(arm);
+  };
 
   const indexStarted = now();
   for (const document of corpus) {
@@ -302,7 +311,7 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         limit: k,
       });
       latencies.push(Math.max(0, now() - started));
-      for (const arm of response.plan?.degraded ?? []) degradedArms.add(arm);
+      recordDegraded(response);
     }
   }
   const latency: Percentiles = {
@@ -327,7 +336,9 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         await Promise.resolve();
         const started = now();
         try {
-          options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k });
+          recordDegraded(
+            options.engine.search(item.query, { scopeKey: scopeKeyOf(item.scope), limit: k }),
+          );
         } catch (error) {
           parallelErrors.push(errorMessage(error));
         }
@@ -352,9 +363,9 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
   const batchMs = meanOf(batchTimes);
   const sequentialSumMs = meanOf(sequentialSums);
 
-  const batches = (options.updateBatches ?? [1, 100, 1000])
-    .filter((batch) => Number.isInteger(batch) && batch > 0 && batch <= options.size)
-    .slice();
+  const requestedBatches = options.updateBatches ?? [1, 100, 1000];
+  for (const batch of requestedBatches) assertPositiveInteger(batch, "updateBatches entry");
+  const batches = requestedBatches.filter((batch) => batch <= options.size);
   if (batches.length === 0) batches.push(1);
   let updateOffset = 0;
   let updateSearches = 0;
@@ -362,13 +373,14 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
   let reflected = 0;
   batches.forEach((batch, batchIndex) => {
     const scope = scopeOf(batchIndex);
-    const tokens: string[] = [];
+    const pairs: { token: string; id: string }[] = [];
     try {
       for (let index = 0; index < batch; index += 1) {
         const token = `updatetoken${updateOffset}`;
-        tokens.push(token);
+        const id = `kn_update_${updateOffset}`;
+        pairs.push({ token, id });
         options.engine.upsertDocument({
-          id: `kn_update_${updateOffset}`,
+          id,
           kind: "lesson",
           scopeKey: scopeKeyOf(scope),
           title: `update ${updateOffset}`,
@@ -376,12 +388,16 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         });
         updateOffset += 1;
       }
-      updateSearches += 1;
-      const found = tokens.every((token) =>
-        options.engine
-          .search(token, { scopeKey: scopeKeyOf(scope), limit: k })
-          .hits.some((hit) => hit.documentId.startsWith("kn_update_")),
-      );
+      updateSearches += pairs.length;
+      let found = true;
+      for (const pair of pairs) {
+        const response = options.engine.search(pair.token, {
+          scopeKey: scopeKeyOf(scope),
+          limit: k,
+        });
+        recordDegraded(response);
+        if (!response.hits.some((hit) => hit.documentId === pair.id)) found = false;
+      }
       if (found) reflected += 1;
     } catch {
       updateErrors += 1;
@@ -405,14 +421,15 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
           scopeKey,
           limit: k,
         });
+        recordDegraded(response);
         crossScopeLeaks += response.hits.filter((hit) => hit.documentId === foreign.docId).length;
       } catch {
         sessionErrors += 1;
       }
     }
+    const id = `kn_session_${index}`;
+    const token = `sessiontoken${index}`;
     try {
-      const id = `kn_session_${index}`;
-      const token = `sessiontoken${index}`;
       options.engine.upsertDocument({
         id,
         kind: "lesson",
@@ -420,11 +437,16 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         title: `session ${index}`,
         text: `セッション ${token}`,
       });
-      sessionQueries += 1;
+    } catch {
+      writeErrors += 1;
+      continue;
+    }
+    sessionQueries += 1;
+    try {
       const response = options.engine.search(token, { scopeKey, limit: k });
       if (!response.hits.some((hit) => hit.documentId === id)) sessionErrors += 1;
     } catch {
-      writeErrors += 1;
+      sessionErrors += 1;
     }
   }
 
@@ -437,6 +459,7 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         scopeKey: scopeKeyOf(item.scope),
         limit: k,
       });
+      recordDegraded(response);
       offlineHits += response.hits.length;
     } catch {
       offlineErrors += 1;
@@ -454,6 +477,7 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
     indexBytes: indexBytes(options.db),
     degradedArms: [...degradedArms].sort(),
     latency,
+    latencySamples: latencies.length,
     scenarios: {
       parallel: {
         width,
@@ -486,7 +510,7 @@ export async function measureScale(options: ScaleMeasurementOptions): Promise<Sc
         errors: offlineErrors,
       },
       memory: {
-        mode: process.execArgv.includes("--smol") ? "smol" : "default",
+        mode: detectMemoryMode(),
         rssBytes: usage.rss,
         heapUsedBytes: usage.heapUsed,
         peakRssBytes: peak,
