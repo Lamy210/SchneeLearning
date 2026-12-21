@@ -7,16 +7,23 @@ import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
 import type { KnowledgeRecord } from "../../src/shared/schemas.js";
 
-/** Simulates a real human approval path for integration tests (not used in ingest). */
-export function activateKnowledgeWithHumanApproval(input: {
+export interface ActivateKnowledgeWithApprovalInput {
   cwd: string;
   scopeKey: string;
   record: KnowledgeRecord;
-  approverPrincipal?: string;
+  approver?: { type: "human" | "agent" | "policy"; principalId: string };
+  approvalEpoch?: number;
+  expiresAt?: string;
   now?: string;
   advanceWatermark?: boolean;
-}): KnowledgeRecord {
+}
+
+/** Simulates an approval path for integration tests (not used in ingest). */
+export function activateKnowledgeWithApproval(
+  input: ActivateKnowledgeWithApprovalInput,
+): KnowledgeRecord {
   const now = input.now ?? "2026-12-18T12:00:00.000Z";
+  const approver = input.approver ?? { type: "human", principalId: "pr_test_reviewer" };
   const { contentHash: _oldHash, approvalRef: _oldRef, ...base } = input.record;
   const bodyWithoutHash = {
     ...base,
@@ -33,20 +40,20 @@ export function activateKnowledgeWithHumanApproval(input: {
       contentHash,
       manifestDigest: contentHash,
     },
-    approvalEpoch: 0,
+    approvalEpoch: input.approvalEpoch ?? 0,
     decision: "approved",
     risk: input.record.risk,
     approver: {
-      type: "human",
+      type: approver.type,
       id: "integration-reviewer",
-      principalId: input.approverPrincipal ?? "pr_test_reviewer",
+      principalId: approver.principalId,
       role: "owner",
       requestedRole: "owner",
     },
-    rationale: "integration test human approval",
+    rationale: "integration test approval",
     evidence: [],
     createdAt: now,
-    expiresAt: "2099-01-01T00:00:00.000Z",
+    expiresAt: input.expiresAt ?? "2099-01-01T00:00:00.000Z",
     scopeKey: input.scopeKey,
     ...(input.record.risk === "R2"
       ? { humanProofRef: "hap_00000000000000000000000001" as const }
@@ -69,4 +76,19 @@ export function activateKnowledgeWithHumanApproval(input: {
     advanceGovernanceWatermark(input.cwd, input.scopeKey);
   }
   return active;
+}
+
+/** Convenience wrapper for the common human-approval case. */
+export function activateKnowledgeWithHumanApproval(input: {
+  cwd: string;
+  scopeKey: string;
+  record: KnowledgeRecord;
+  approverPrincipal?: string;
+  now?: string;
+  advanceWatermark?: boolean;
+}): KnowledgeRecord {
+  return activateKnowledgeWithApproval({
+    ...input,
+    approver: { type: "human", principalId: input.approverPrincipal ?? "pr_test_reviewer" },
+  });
 }

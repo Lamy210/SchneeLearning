@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  evaluateShareClassification,
   evaluateShareScopeKey,
   type ShareAttribution,
   type SharedRecord,
@@ -26,7 +27,31 @@ export interface CacheApplyResult extends ApplyResult {
 
 export interface StageResult {
   queued: boolean;
-  reason?: "already-queued" | "already-sent" | "scope-refused";
+  reason?: "already-queued" | "already-sent" | "scope-refused" | "classification-refused";
+}
+
+/** Classification carried by the common payload; malformed payloads stay undefined. */
+function sharedClassification(record: SyncRecord): string | undefined {
+  const payload = record.payload;
+  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+    const value = (payload as Record<string, unknown>).classification;
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+/**
+ * The classification gate covers content records (knowledge, skills).
+ * Approval and revocation records carry no classification and must keep
+ * flowing: revocation outranks cached knowledge (SEC-INV-010).
+ */
+function classificationRefusal(
+  record: SyncRecord,
+  attribution: ShareAttribution,
+): string | undefined {
+  if (record.kind !== "knowledge" && record.kind !== "skill") return undefined;
+  const result = evaluateShareClassification(sharedClassification(record), attribution);
+  return result.ok ? undefined : result.reason;
 }
 
 function envelope(records: readonly SyncRecord[], at: string): SyncEnvelope {
@@ -44,8 +69,9 @@ function envelope(records: readonly SyncRecord[], at: string): SyncEnvelope {
  * canonical copy; this cache survives process restarts, keeps both sides of
  * unresolved conflicts for review and persists the offline outbox.
  *
- * The scope policy is applied on every write: personal scopes require explicit
- * consent and session scopes are never shared (SHR-003). Reads still need
+ * The scope policy and the data-classification gate are applied on every write:
+ * personal scopes require explicit consent, session scopes are never shared
+ * (SHR-003) and D2 needs a human-approval attribution. Reads still need
  * validity filtering by the caller (`searchable` does it for search).
  */
 export class SharedKnowledgeCache {
@@ -165,8 +191,19 @@ export class SharedKnowledgeCache {
     const accepted: SharedRecord[] = [];
     for (const shared of records) {
       const scope = evaluateShareScopeKey(shared.record.scopeKey, this.policy);
-      if (scope.ok) accepted.push(shared);
-      else refused.push({ key: shared.record.id, reason: `scope-refused: ${scope.reason}` });
+      if (!scope.ok) {
+        refused.push({ key: shared.record.id, reason: `scope-refused: ${scope.reason}` });
+        continue;
+      }
+      const refusal = classificationRefusal(shared.record, shared.attribution);
+      if (refusal !== undefined) {
+        refused.push({
+          key: shared.record.id,
+          reason: `classification-refused: ${refusal}`,
+        });
+        continue;
+      }
+      accepted.push(shared);
     }
 
     this.db.exec("BEGIN IMMEDIATE");
@@ -197,6 +234,8 @@ export class SharedKnowledgeCache {
   stage(shared: SharedRecord): StageResult {
     const scope = evaluateShareScopeKey(shared.record.scopeKey, this.policy);
     if (!scope.ok) return { queued: false, reason: "scope-refused" };
+    const refusal = classificationRefusal(shared.record, shared.attribution);
+    if (refusal !== undefined) return { queued: false, reason: "classification-refused" };
     const identity = recordIdentity(shared.record);
     const row = this.db
       .prepare("SELECT state FROM shared_outbox WHERE identity = ?")
