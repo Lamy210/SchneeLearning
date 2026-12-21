@@ -4,6 +4,7 @@ import { newId } from "../../src/shared/ids.js";
 import { type KnowledgeRecord, knowledgeRecordSchema } from "../../src/shared/schemas.js";
 import {
   attributionSummary,
+  evaluateShareClassification,
   evaluateShareScopeKey,
   prepareSharedKnowledgeRecord,
   prepareSharedSkillRecord,
@@ -214,6 +215,24 @@ describe("sharing knowledge records", () => {
         attribution: { ...ATTRIBUTION, approverId: "user-1" },
       }),
     ).toEqual(expect.objectContaining({ ok: true }));
+
+    // A whitespace-only approver is no proof, and unknown classifications fail closed.
+    expect(
+      prepareSharedKnowledgeRecord({
+        record: d2,
+        attribution: { ...ATTRIBUTION, approverId: "   " },
+      }),
+    ).toEqual(expect.objectContaining({ ok: false, reason: "classification-refused" }));
+    expect(evaluateShareClassification("D0", ATTRIBUTION)).toEqual({ ok: true });
+    expect(evaluateShareClassification("D1", ATTRIBUTION)).toEqual({ ok: true });
+    expect(evaluateShareClassification("D3", ATTRIBUTION)).toEqual({
+      ok: false,
+      reason: "unknown-classification",
+    });
+    expect(evaluateShareClassification(undefined, ATTRIBUTION)).toEqual({
+      ok: false,
+      reason: "unknown-classification",
+    });
   });
 
   it("refuses credential material in the payload", () => {

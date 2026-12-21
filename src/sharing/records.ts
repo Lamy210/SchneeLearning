@@ -69,18 +69,22 @@ export function validateAttribution(
   return undefined;
 }
 
-export type ShareClassificationRefusal = "d2-without-human-approval";
+export type ShareClassificationRefusal = "d2-without-human-approval" | "unknown-classification";
 
 /**
- * D2 may leave the machine only under the human-approval exception
- * (docs/architecture/security-boundaries.md §3.1): the approver in the
- * attribution proves a person reviewed the record. Everything else stays local.
+ * Defense in depth: D2 may leave the machine only under the human-approval
+ * exception (docs/architecture/security-boundaries.md §3.1), so a D2 record
+ * needs an approver in its attribution. The approver must be resolved from
+ * canonical approval evidence by the caller; `syncSharedKnowledgeFromGit`
+ * additionally proves it is human and governed. Unknown classifications are
+ * never shared, so a malformed record fails closed.
  */
 export function evaluateShareClassification(
-  classification: "D0" | "D1" | "D2",
+  classification: string | undefined,
   attribution: ShareAttribution,
 ): { ok: true } | { ok: false; reason: ShareClassificationRefusal } {
-  if (classification !== "D2") return { ok: true };
+  if (classification === "D0" || classification === "D1") return { ok: true };
+  if (classification !== "D2") return { ok: false, reason: "unknown-classification" };
   if (attribution.approverId === undefined || attribution.approverId.trim().length === 0) {
     return { ok: false, reason: "d2-without-human-approval" };
   }

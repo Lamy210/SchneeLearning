@@ -1,5 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { listKnowledgeRecordPaths, readKnowledgeRecord } from "../memory/git/knowledge.js";
+import {
+  listKnowledgeRecordPaths,
+  readKnowledgeRecord,
+  searchIndexStatus,
+} from "../memory/git/knowledge.js";
 import { approvalRecordPath } from "../memory/git/paths.js";
 import { scopeKeyOf } from "../shared/config.js";
 import { approvalRecordSchema, type KnowledgeRecord } from "../shared/schemas.js";
@@ -28,11 +32,21 @@ export interface SyncSharedFromGitResult {
   errors: { path: string; message: string }[];
 }
 
+interface ResolvedApproval {
+  approverId: string;
+  approverType: "human" | "agent" | "policy";
+  approvalEpoch: number;
+}
+
 /**
  * The approver is a person or policy in the approval record, and only a live,
  * approved approval of exactly this knowledge version counts (SHR-002).
  */
-function approverOf(cwd: string, record: KnowledgeRecord, now: string): string | undefined {
+function approvalOf(
+  cwd: string,
+  record: KnowledgeRecord,
+  now: string,
+): ResolvedApproval | undefined {
   if (record.approvalRef === undefined) return undefined;
   const path = approvalRecordPath(cwd, scopeKeyOf(record.scope), record.approvalRef);
   if (!existsSync(path)) return undefined;
@@ -47,7 +61,30 @@ function approverOf(cwd: string, record: KnowledgeRecord, now: string): string |
     return undefined;
   }
   if (Date.parse(approval.expiresAt) <= Date.parse(now)) return undefined;
-  return approval.approver.principalId;
+  return {
+    approverId: approval.approver.principalId,
+    approverType: approval.approver.type,
+    approvalEpoch: approval.approvalEpoch,
+  };
+}
+
+/**
+ * D2 leaves the machine only under the human-approval exception
+ * (docs/architecture/security-boundaries.md §3.1): the record must be
+ * index-active (governance watermark verified, not revoked, approval governed)
+ * and the approval itself human, unexpired, epoch-matched and bound to this
+ * exact version.
+ */
+function d2ShareRefusal(
+  cwd: string,
+  record: KnowledgeRecord,
+  approval: ResolvedApproval | undefined,
+): string | undefined {
+  if (searchIndexStatus(cwd, record) !== "active") return "d2-record-not-active-governed";
+  if (approval === undefined) return "d2-without-live-approval";
+  if (approval.approverType !== "human") return "d2-approver-not-human";
+  if (approval.approvalEpoch !== record.approvalEpoch) return "d2-approval-epoch-mismatch";
+  return undefined;
 }
 
 /**
@@ -76,7 +113,14 @@ export function syncSharedKnowledgeFromGit(
     result.scanned += 1;
     try {
       const record = readKnowledgeRecord(path);
-      const approverId = approverOf(cwd, record, at);
+      const approval = approvalOf(cwd, record, at);
+      if (record.classification === "D2") {
+        const refusal = d2ShareRefusal(cwd, record, approval);
+        if (refusal !== undefined) {
+          result.skipped.push({ path, reason: `classification-refused: ${refusal}` });
+          continue;
+        }
+      }
       const attribution: ShareAttribution = {
         client: record.generatedBy.clientId ?? options.client,
         at: record.updatedAt,
@@ -84,7 +128,7 @@ export function syncSharedKnowledgeFromGit(
           ? { sessionId: record.generatedBy.sessionId }
           : {}),
         agentId: record.generatedBy.principalId,
-        ...(approverId !== undefined ? { approverId } : {}),
+        ...(approval !== undefined ? { approverId: approval.approverId } : {}),
       };
       const shared = prepareSharedKnowledgeRecord({
         record,

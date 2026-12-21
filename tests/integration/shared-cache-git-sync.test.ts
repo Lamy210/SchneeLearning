@@ -11,6 +11,7 @@ import { SharedKnowledgeCache } from "../../src/sharing/cache.js";
 import { syncSharedKnowledgeFromGit } from "../../src/sharing/git-sync.js";
 import type { SharedRecord } from "../../src/sharing/records.js";
 import { syncRecordFromKnowledge } from "../../src/sharing/sync.js";
+import { activateKnowledgeWithApproval } from "../helpers/approve-knowledge-fixture.js";
 
 const NOW = "2026-12-19T00:00:00.000Z";
 const SCOPE = "org-a__repo-a";
@@ -232,6 +233,82 @@ describe("shared cache ↔ Git canonical sync", () => {
       expect.objectContaining({ reason: expect.stringContaining("classification-refused") }),
     ]);
     expect(cache.records()).toEqual([]);
+    db.close();
+  });
+
+  it("mirrors D2 only with a governed human approval", () => {
+    const active = activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey: SCOPE,
+      record: knowledge({ classification: "D2" }),
+    });
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW);
+    const result = syncSharedKnowledgeFromGit(cache, dir, {
+      client: "opencode",
+      policy: { allowedScopeKeys: [SCOPE] },
+    });
+    expect(result.imported).toBe(1);
+    expect(cache.attribution(active.id)).toEqual(
+      expect.objectContaining({ approverId: "pr_test_reviewer" }),
+    );
+    db.close();
+  });
+
+  it("refuses D2 approved by an agent, expired or epoch-mismatched", () => {
+    const agentApproved = activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey: SCOPE,
+      record: knowledge({ classification: "D2" }),
+      approver: { type: "agent", principalId: "agent-1" },
+    });
+    const expired = activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey: SCOPE,
+      record: knowledge({ classification: "D2" }),
+      expiresAt: "2026-12-18T00:00:00.000Z",
+    });
+    const epochMismatch = activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey: SCOPE,
+      record: knowledge({ classification: "D2" }),
+      approvalEpoch: 1,
+    });
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW);
+    const result = syncSharedKnowledgeFromGit(cache, dir, {
+      client: "opencode",
+      policy: { allowedScopeKeys: [SCOPE] },
+    });
+    expect(result.imported).toBe(0);
+    expect(result.skipped.map((entry) => entry.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("d2-record-not-active-governed"),
+        expect.stringContaining("d2-approver-not-human"),
+        expect.stringContaining("d2-approval-epoch-mismatch"),
+      ]),
+    );
+    for (const record of [agentApproved, expired, epochMismatch]) {
+      expect(cache.records().map((item) => item.id)).not.toContain(record.id);
+    }
+    db.close();
+  });
+
+  it("refuses D2 on cache receive and stage without an approver", () => {
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW);
+    const d2 = shared(knowledge({ classification: "D2" }));
+    expect(cache.stage(d2)).toEqual({ queued: false, reason: "classification-refused" });
+    const received = cache.receive([d2]);
+    expect(received.applied).toEqual([]);
+    expect(received.refused).toEqual([
+      { key: d2.record.id, reason: "classification-refused: d2-without-human-approval" },
+    ]);
+    const withApprover = {
+      ...d2,
+      attribution: { ...d2.attribution, approverId: "user-1" },
+    };
+    expect(cache.stage(withApprover)).toEqual({ queued: true });
     db.close();
   });
 
