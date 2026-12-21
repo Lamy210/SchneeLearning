@@ -188,6 +188,34 @@ describe("sharing knowledge records", () => {
     ).toEqual(expect.objectContaining({ ok: true }));
   });
 
+  it("shares D2 only under the human-approval exception", () => {
+    const d2 = knowledge({ classification: "D2" });
+    expect(prepareSharedKnowledgeRecord({ record: d2, attribution: ATTRIBUTION })).toEqual(
+      expect.objectContaining({
+        ok: false,
+        reason: "classification-refused",
+        detail: "d2-without-human-approval",
+      }),
+    );
+    expect(
+      prepareSharedKnowledgeRecord({
+        record: d2,
+        attribution: { ...ATTRIBUTION, approverId: "user-1" },
+      }),
+    ).toEqual(expect.objectContaining({ ok: true }));
+
+    const d2Skill = skill({ classification: "D2" });
+    expect(prepareSharedSkillRecord({ record: d2Skill, attribution: ATTRIBUTION })).toEqual(
+      expect.objectContaining({ ok: false, reason: "classification-refused" }),
+    );
+    expect(
+      prepareSharedSkillRecord({
+        record: d2Skill,
+        attribution: { ...ATTRIBUTION, approverId: "user-1" },
+      }),
+    ).toEqual(expect.objectContaining({ ok: true }));
+  });
+
   it("refuses credential material in the payload", () => {
     const withSecret = knowledge({ statement: "api key: token=supersecretvalue" });
     expect(prepareSharedKnowledgeRecord({ record: withSecret, attribution: ATTRIBUTION })).toEqual(

@@ -219,6 +219,22 @@ describe("shared cache ↔ Git canonical sync", () => {
     db.close();
   });
 
+  it("never mirrors D2 knowledge without human approval", () => {
+    writeKnowledge(knowledge({ classification: "D2" }));
+    const db = database();
+    const cache = new SharedKnowledgeCache(db, () => NOW);
+    const result = syncSharedKnowledgeFromGit(cache, dir, {
+      client: "opencode",
+      policy: { allowedScopeKeys: [SCOPE] },
+    });
+    expect(result.imported).toBe(0);
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("classification-refused") }),
+    ]);
+    expect(cache.records()).toEqual([]);
+    db.close();
+  });
+
   it("never returns revoked, superseded or expired records to search", () => {
     const db = database();
     const cache = new SharedKnowledgeCache(db, () => NOW);

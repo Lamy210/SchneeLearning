@@ -69,6 +69,24 @@ export function validateAttribution(
   return undefined;
 }
 
+export type ShareClassificationRefusal = "d2-without-human-approval";
+
+/**
+ * D2 may leave the machine only under the human-approval exception
+ * (docs/architecture/security-boundaries.md §3.1): the approver in the
+ * attribution proves a person reviewed the record. Everything else stays local.
+ */
+export function evaluateShareClassification(
+  classification: "D0" | "D1" | "D2",
+  attribution: ShareAttribution,
+): { ok: true } | { ok: false; reason: ShareClassificationRefusal } {
+  if (classification !== "D2") return { ok: true };
+  if (attribution.approverId === undefined || attribution.approverId.trim().length === 0) {
+    return { ok: false, reason: "d2-without-human-approval" };
+  }
+  return { ok: true };
+}
+
 export type PrepareSharedResult =
   | {
       ok: true;
@@ -79,7 +97,12 @@ export type PrepareSharedResult =
     }
   | {
       ok: false;
-      reason: "invalid-record" | "invalid-attribution" | "scope-refused" | "payload-refused";
+      reason:
+        | "invalid-record"
+        | "invalid-attribution"
+        | "scope-refused"
+        | "classification-refused"
+        | "payload-refused";
       detail: string;
     };
 
@@ -107,6 +130,11 @@ export function prepareSharedKnowledgeRecord(input: {
   const attributionError = validateAttribution(input.attribution, parsed.data);
   if (attributionError) {
     return { ok: false, reason: "invalid-attribution", detail: attributionError };
+  }
+
+  const classification = evaluateShareClassification(parsed.data.classification, input.attribution);
+  if (!classification.ok) {
+    return { ok: false, reason: "classification-refused", detail: classification.reason };
   }
 
   const contentHash = knowledgeRecordContentHash(parsed.data);
@@ -165,6 +193,11 @@ export function prepareSharedSkillRecord(input: {
   const attributionError = validateAttribution(input.attribution);
   if (attributionError) {
     return { ok: false, reason: "invalid-attribution", detail: attributionError };
+  }
+
+  const classification = evaluateShareClassification(stripped.classification, input.attribution);
+  if (!classification.ok) {
+    return { ok: false, reason: "classification-refused", detail: classification.reason };
   }
 
   const updatedAt =
