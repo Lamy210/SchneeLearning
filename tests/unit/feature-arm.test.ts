@@ -1,12 +1,11 @@
-import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { migrate } from "../../src/memory/local/db.js";
+import { migrate, openDatabase } from "../../src/memory/local/db.js";
 import { SearchEngine } from "../../src/retrieval/engine.js";
 
 const SCOPE = "org-a__repo-a";
 
-function database(): DatabaseSync {
-  const db = new DatabaseSync(":memory:");
+function database() {
+  const db = openDatabase(":memory:");
   migrate(db);
   return db;
 }
@@ -46,8 +45,8 @@ describe("feature arm ranking", () => {
           ?.arms.find((entry) => entry.arm === "feature")?.rank;
       expect(rankOf("d1")).toBe(1);
       // A document sharing only one query term ranks behind it.
-      const d3 = rankOf("d3");
-      if (d3 !== undefined) expect(d3).toBeGreaterThan(1);
+      expect(rankOf("d3")).toBeDefined();
+      expect(rankOf("d3")).toBeGreaterThan(1);
     } finally {
       db.close();
     }

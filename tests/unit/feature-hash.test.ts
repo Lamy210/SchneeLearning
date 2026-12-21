@@ -46,10 +46,18 @@ describe("feature hashing", () => {
     expect(unaligned.byteOffset % 4).not.toBe(0);
     expect([...fromBlob(unaligned)]).toEqual([...vector]);
 
+    // Aligned but not at offset 0: the aligned branch must honour byteOffset.
+    const alignedPadded = new Uint8Array(blob.byteLength + 4);
+    alignedPadded.set(blob, 4);
+    const alignedOffset = alignedPadded.subarray(4);
+    expect(alignedOffset.byteOffset % 4).toBe(0);
+    expect([...fromBlob(alignedOffset)]).toEqual([...vector]);
+
     // Buffer#slice returns a view at the same unaligned offset, so the
     // fallback must copy instead of slicing.
     const buffer = Buffer.concat([Buffer.alloc(3), Buffer.from(blob)]);
     const bufferView = buffer.subarray(3);
+    expect(bufferView.byteOffset % 4).not.toBe(0);
     expect([...fromBlob(bufferView)]).toEqual([...vector]);
   });
 });
