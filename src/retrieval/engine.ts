@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { withTransaction } from "../memory/local/db.js";
 import { contentHash, sha256 } from "../shared/hash.js";
 import { type AdaptiveBounds, type AdaptiveConfig, selectAdaptivePlan } from "./adaptive.js";
 import { denseIndexBytes, scanDenseVectors } from "./dense/store.js";
@@ -111,6 +112,12 @@ export class SearchEngine {
   ) {}
 
   upsertDocument(input: SearchDocumentInput): void {
+    // FTS row and map row must move together: a crash between them would
+    // orphan a rowid that FTS5 later reuses.
+    withTransaction(this.db, () => this.writeDocument(input));
+  }
+
+  private writeDocument(input: SearchDocumentInput): void {
     const status = input.status ?? "active";
     const body = [input.title, input.text, ...(input.tags ?? [])].join("\n");
     const hash = contentHash(input);
@@ -179,7 +186,11 @@ export class SearchEngine {
    * Deletes one FTS row by its mapped rowid. Filtering on the UNINDEXED id
    * column would scan the whole FTS index on every upsert.
    */
-  private removeFtsRow(ftsTable: "doc_bm25" | "doc_trigram", mapTable: string, id: string): void {
+  private removeFtsRow(
+    ftsTable: "doc_bm25" | "doc_trigram",
+    mapTable: "doc_bm25_map" | "doc_trigram_map",
+    id: string,
+  ): void {
     const row = this.db.prepare(`SELECT fts_rowid FROM ${mapTable} WHERE id = ?`).get(id) as
       | { fts_rowid: number }
       | undefined;
@@ -189,9 +200,11 @@ export class SearchEngine {
   }
 
   removeDocument(id: string): void {
-    this.removeIndexRows(id);
-    this.db.prepare("DELETE FROM doc_vectors WHERE id = ?").run(id);
-    this.db.prepare("DELETE FROM doc_meta WHERE id = ?").run(id);
+    withTransaction(this.db, () => {
+      this.removeIndexRows(id);
+      this.db.prepare("DELETE FROM doc_vectors WHERE id = ?").run(id);
+      this.db.prepare("DELETE FROM doc_meta WHERE id = ?").run(id);
+    });
   }
 
   /** Bytes occupied by stored vectors, for evaluation reports (DENSE-008). */
