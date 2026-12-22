@@ -99,4 +99,5 @@ export * from "./skill/lifecycle.js";
 export * from "./skill/load.js";
 export * from "./skill/record.js";
 export * from "./skill/registry.js";
+export * from "./skill/static-analysis.js";
 export * from "./verify/attestation.js";

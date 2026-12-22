@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
 import { computeArtifactDigest, computeManifestDigest, type SkillVersionRecord } from "./record.js";
+import { analyzeSkillContent, type StaticAnalysisResult } from "./static-analysis.js";
 
 /** Licenses an imported skill may carry; anything else is refused (REG-004). */
 export const DEFAULT_LICENSE_ALLOWLIST = [
@@ -134,6 +135,8 @@ export interface InstalledExternalSkill {
   /** Static inspection only: imported content is never executed. */
   executable: false;
   content: string;
+  /** Static analysis findings; they inform the review, quarantine still applies. */
+  analysis: StaticAnalysisResult;
   provenance: ExternalSkillProvenance;
 }
 
@@ -180,6 +183,7 @@ export async function installExternalSkill(
     status: "quarantined",
     executable: false,
     content,
+    analysis: analyzeSkillContent(content),
     provenance: {
       catalogUrl: url.toString(),
       ...(options.entry.author ? { author: options.entry.author } : {}),
