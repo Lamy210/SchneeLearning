@@ -96,6 +96,7 @@ export * from "./skill/evolution.js";
 export * from "./skill/external-cache.js";
 export * from "./skill/external-catalog.js";
 export * from "./skill/lifecycle.js";
+export * from "./skill/load.js";
 export * from "./skill/record.js";
 export * from "./skill/registry.js";
 export * from "./verify/attestation.js";

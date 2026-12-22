@@ -10,7 +10,11 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
-import type { ApprovalBinding, SkillVersionRecord } from "./record.js";
+import {
+  type ApprovalBinding,
+  approvalBindingMismatch,
+  type SkillVersionRecord,
+} from "./record.js";
 
 export const SKILL_MANIFEST_FILE = "schnee-skills.json";
 export const SKILL_ENTRY_FILE = "SKILL.md";
@@ -108,23 +112,7 @@ export function selectExportableSkills(options: SelectExportableOptions): {
       skipped.push({ id: record.id, reason: "missing approval" });
       continue;
     }
-    const expiry = Date.parse(approval.expiresAt);
-    const mismatch =
-      approval.subjectId !== record.id
-        ? "approval subject"
-        : approval.subjectVersion !== record.version
-          ? "approval version"
-          : approval.contentHash !== record.contentHash
-            ? "approval content"
-            : approval.manifestDigest !== record.manifestDigest
-              ? "approval manifest"
-              : approval.approvalEpoch !== record.approvalEpoch
-                ? "approval epoch"
-                : approval.risk !== record.risk
-                  ? "approval risk"
-                  : Number.isNaN(expiry) || expiry <= nowMs
-                    ? "approval expired"
-                    : undefined;
+    const mismatch = approvalBindingMismatch(record, approval, nowMs);
     if (mismatch) {
       skipped.push({ id: record.id, reason: mismatch });
       continue;
