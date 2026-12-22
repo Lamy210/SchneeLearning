@@ -53,7 +53,7 @@ flowchart TD
 | DB復元 | `schnee restore --db <path>` | `schnee doctor` |
 | Git再同期 | `schnee sync --rebuild` | 承認済み知識数、失効数 |
 | インデックス再構築 | `schnee index rebuild --all` | 件数、bench smoke |
-| ジョブ回収 | `schnee worker --recover` | dead letter 0、滞留減少 |
+| ジョブ回収 | `schnee worker`（起動時に期限切れリースを回収） | dead letter 0、滞留減少 |
 | 監査検証 | `schnee gov verify-audit` | チェーン一致、未解決警告 |
 | 強制失効 | `schnee gov revoke <id> --reason <text>` | 検索から消える、監査記録 |
 

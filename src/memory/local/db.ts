@@ -129,9 +129,20 @@ INSERT INTO doc_trigram_map (id, fts_rowid) SELECT id, rowid FROM doc_trigram;
 export function openDatabase(path: string): DatabaseSync {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
+  // busy_timeout must be set before journal_mode: switching to WAL takes a
+  // lock that fails immediately with SQLITE_BUSY under concurrent opens.
   db.exec(
-    "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
   );
+  if (path !== ":memory:") {
+    const mode = db.prepare("PRAGMA journal_mode").get() as { journal_mode?: string } | undefined;
+    if (mode?.journal_mode !== "wal") {
+      db.close();
+      // DATA-015 requires WAL; running in rollback mode would silently weaken
+      // concurrent access.
+      throw new Error(`WAL mode unavailable for ${path}: ${mode?.journal_mode ?? "unknown"}`);
+    }
+  }
   return db;
 }
 
