@@ -9,7 +9,7 @@
 
 - [ ] 2.1 `appendEvent` を実装（除去レポート、サイズ上限）。
 - [x] 2.2 重複配送テストを追加する。
-- [ ] 2.3 WALクラッシュリカバリのテストを追加する。
+- [x] 2.3 WALクラッシュリカバリのテストを追加する。（tests/integration/wal-recovery.test.ts: 未コミットの WAL フレームをクラッシュ相当のコピーから復旧し、コミット済みデータのみ残る）
 - [x] 2.4 イベントとジョブの同一トランザクション登録（Outbox）を実装する。
 
 ## 3. ジョブキュー
@@ -17,7 +17,7 @@
 - [ ] 3.1 `enqueue`, `lease`, `heartbeat`, `complete`, `fail`, `cancel`, `recoverExpired` を実装する。
 - [x] 3.2 指数バックオフとdead letterを実装する。
 - [x] 3.3 二ワーカー競合とクラッシュのテストを追加する。
-- [ ] 3.4 グレースフルシャットダウン付きの `schnee worker` ループを実装する。
+- [x] 3.4 グレースフルシャットダウン付きの `schnee worker` ループを実装する。（`--watch` と SIGINT/SIGTERM → AbortSignal で実行中ジョブ完了後に停止、tests/integration/worker-shutdown.test.ts）
 - [x] 3.5 リースのフェンシングトークンを実装し、旧ワーカーの完了を拒否するテストを追加する。
 
 ## 4. 保持とバックアップ
@@ -28,6 +28,6 @@
 
 ## 5. 検証
 
-- [ ] 5.1 10セッション並列のテスト。
+- [x] 5.1 10セッション並列のテスト。（tests/integration/parallel-sessions.test.ts: 10 プロセスが同時に書き込み、コミット済み書込の消失 0・整合性 ok。同時オープン時の `busy_timeout` 設定順序のバグも修正）
 - [x] 5.2 `openspec validate implement-local-event-store --strict`。
 - [ ] 5.3 性能仕様向けに、挿入・検索周辺のベースライン遅延を測定する。

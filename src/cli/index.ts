@@ -180,19 +180,44 @@ const workerCommand = program
   .description("process persistent learning and session jobs")
   .option("--once", "process a single job and exit", false)
   .option("--max-jobs <n>", "stop after N jobs (default: drain the queue)")
+  .option("--watch", "keep polling when the queue is empty until stopped", false)
   .option("--cwd <path>", "working directory", process.cwd());
 workerCommand.action(async () => {
-  const options = workerCommand.opts<{ once: boolean; maxJobs?: string; cwd: string }>();
+  const options = workerCommand.opts<{
+    once: boolean;
+    maxJobs?: string;
+    watch: boolean;
+    cwd: string;
+  }>();
   const maxJobs = options.maxJobs !== undefined ? Number(options.maxJobs) : undefined;
+  const controller = new AbortController();
+  let stoppedBy: NodeJS.Signals | undefined;
+  const stop = (signal: NodeJS.Signals) => {
+    stoppedBy = signal;
+    controller.abort();
+  };
+  const onInt = () => stop("SIGINT");
+  const onTerm = () => stop("SIGTERM");
+  process.once("SIGINT", onInt);
+  process.once("SIGTERM", onTerm);
   try {
     await runWorker({
       cwd: resolve(options.cwd),
       once: options.once === true,
+      watch: options.watch === true,
+      signal: controller.signal,
       ...(maxJobs !== undefined && Number.isFinite(maxJobs) ? { maxJobs } : {}),
     });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
+  } finally {
+    process.off("SIGINT", onInt);
+    process.off("SIGTERM", onTerm);
+    // A signal-terminated worker keeps the conventional shell status.
+    if (stoppedBy !== undefined && process.exitCode === undefined) {
+      process.exitCode = stoppedBy === "SIGINT" ? 130 : 143;
+    }
   }
 });
 
