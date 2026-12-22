@@ -113,7 +113,7 @@ describe("external skill install", () => {
     expect(fetch.urls).toEqual([`${ORIGIN}/skills/cache-fix/SKILL.md`]);
     expect(skill.status).toBe("quarantined");
     expect(skill.executable).toBe(false);
-    expect(skill.analysis).toEqual({ findings: [], clean: true });
+    expect(skill.analysis).toEqual({ findings: [], worstSeverity: "none" });
     expect(skill.content).toBe(CONTENT);
     expect(skill.provenance).toEqual({
       catalogUrl: `${ORIGIN}/skills/cache-fix/SKILL.md`,

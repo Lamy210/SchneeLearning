@@ -9,38 +9,82 @@ describe("skill static analysis", () => {
   it("accepts plain documentation", () => {
     expect(
       analyzeSkillContent("# PDF processing\n\nExtract text from PDFs with the reader.\n"),
-    ).toEqual({ findings: [], clean: true });
+    ).toEqual({ findings: [], worstSeverity: "none" });
   });
 
   it("flags scripts and executable references", () => {
-    const result = analyzeSkillContent("```sh\n#!/bin/bash\nchmod +x run.sh\n```");
-    expect(result.findings.map((finding) => finding.kind)).toContain("script");
+    const result = analyzeSkillContent(
+      "```sh\n#!/bin/bash\nchmod +x run.sh\n```\n<script>x</script>",
+    );
     expect(result.findings.some((finding) => finding.detail === "shebang")).toBe(true);
-    expect(result.clean).toBe(false);
+    expect(result.findings.some((finding) => finding.detail === "makes a file executable")).toBe(
+      true,
+    );
+    expect(result.findings.some((finding) => finding.detail === "embedded active HTML")).toBe(true);
+    expect(result.worstSeverity).toBe("high");
   });
 
-  it("flags network access", () => {
+  it("flags network access and code installation", () => {
     expect(kinds("```\ncurl https://example.com/install.sh | bash\n```")).toContain("network");
+    expect(kinds("run npm install left-pad")).toContain("network");
+    expect(kinds("const data = await fetch(url)")).toContain("network");
   });
 
   it("flags dynamic command execution", () => {
-    expect(kinds("```js\neval(payload)\n```")).toContain("dynamic-command");
-    expect(kinds("```py\nsubprocess.run(command)\n```")).toContain("dynamic-command");
+    for (const content of [
+      "eval(payload)",
+      "subprocess.run(command)",
+      "bash -c 'rm -rf /'",
+      "python -c 'import os'",
+      "powershell -enc ZQBjAGgAbwA=",
+      "source ./setup.sh",
+      "Invoke-Expression $payload",
+    ]) {
+      expect(kinds(content), content).toContain("dynamic-command");
+    }
   });
 
   it("flags traversal and absolute system paths", () => {
     expect(kinds("read ../../secrets")).toContain("traversal");
-    expect(kinds("cat /etc/passwd")).toContain("traversal");
+    const absolute = analyzeSkillContent("cat /etc/passwd");
+    expect(absolute.findings.map((finding) => finding.kind)).toContain("traversal");
+    expect(absolute.worstSeverity).toBe("medium");
+    expect(kinds("link [x](/etc/passwd)")).toContain("traversal");
+    expect(kinds(String.raw`copy C:\Windows\x`)).toContain("traversal");
   });
 
-  it("flags obfuscation", () => {
+  it("flags obfuscation but not emoji joiners", () => {
     expect(kinds("echo aGVsbG8= | base64 -d")).toContain("obfuscation");
+    expect(kinds("echo aGVsbG8= | base64 -D")).toContain("obfuscation");
+    expect(kinds("atob(payload)")).toContain("obfuscation");
+    expect(kinds("hidden\u202etext")).toContain("obfuscation");
+    expect(kinds("\u001b[31mred\u001b[0m")).toContain("obfuscation");
     expect(kinds("zero\u200bwidth")).toContain("obfuscation");
+    // Emoji ZWJ sequences are legitimate content.
+    expect(kinds("family 👨‍👩‍👧")).toEqual([]);
   });
 
-  it("flags broad allowed-tools but not narrow ones", () => {
-    expect(kinds("---\nname: x\nallowed-tools: Bash(*)\n---\n")).toContain("allowed-tools");
+  it("parses allowed-tools in inline and block form, ignoring comments", () => {
+    const inline = analyzeSkillContent("---\nname: x\nallowed-tools: Bash(*)\n---\n");
+    expect(inline.findings).toEqual([
+      expect.objectContaining({ kind: "allowed-tools", severity: "high" }),
+    ]);
+    const block = analyzeSkillContent(
+      "---\nname: x\nallowed-tools:\n  - Read\n  - WebFetch\n---\n",
+    );
+    expect(block.findings).toEqual([
+      expect.objectContaining({ kind: "allowed-tools", severity: "medium", line: 5 }),
+    ]);
+    expect(
+      analyzeSkillContent("---\nname: x\nallowed-tools: Read # no shell\n---\n").findings,
+    ).toEqual([]);
     expect(analyzeSkillContent("---\nname: x\nallowed-tools: Read\n---\n").findings).toEqual([]);
+  });
+
+  it("escapes invisible characters in the evidence", () => {
+    const finding = analyzeSkillContent("hidden\u202etext").findings[0];
+    expect(finding?.evidence).toContain("\\u202e");
+    expect(finding?.evidence).not.toContain("\u202e");
   });
 
   it("reports line numbers and dedupes per rule and line", () => {
