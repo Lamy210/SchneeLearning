@@ -109,6 +109,21 @@ describe("SKILL.md format (SKL-001)", () => {
     expect(() => parseSkillMd("---\nname: 日本語\ndescription: d\n---\n")).toThrow(/name/);
   });
 
+  it("round-trips separator code points and accepts a BOM", () => {
+    const frontmatter = { name: "x", description: "a\u2028b\u2029c" };
+    expect(parseSkillMd(renderSkillMd(frontmatter, ""))).toEqual({ frontmatter, body: "" });
+    expect(parseSkillMd("\uFEFF---\nname: x\ndescription: d\n---\n").frontmatter.name).toBe("x");
+  });
+
+  it("catches reserved metadata names in any case or separator style", () => {
+    for (const key of ["Scope", "approval_epoch", "statusVersion", "lineageId"]) {
+      expect(
+        () => parseSkillMd(`---\nname: x\ndescription: d\nmetadata:\n  ${key}: v\n---\n`),
+        key,
+      ).toThrow(/control fields/);
+    }
+  });
+
   it("rejects invalid names with a clear error", () => {
     for (const name of ["PDF", "-pdf", "pdf--x", "pdf-", "", "a".repeat(65)]) {
       expect(() => parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`), name).toThrow(/name/);

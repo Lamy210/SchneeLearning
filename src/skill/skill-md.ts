@@ -31,7 +31,7 @@ export const skillFrontmatterSchema = z.strictObject({
   metadata: z
     .record(z.string().regex(/^[A-Za-z0-9_-]+$/), z.string())
     .refine(
-      (map) => !Object.keys(map).some((key) => RESERVED_METADATA_KEYS.has(key)),
+      (map) => !Object.keys(map).some(isReservedMetadataKey),
       "metadata must not carry SchneeLearning control fields",
     )
     .optional(),
@@ -43,17 +43,25 @@ export type SkillFrontmatter = z.infer<typeof skillFrontmatterSchema>;
 /** Names that mean something to SchneeLearning and must stay out of standard metadata. */
 const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "scope",
-  "scopeKey",
+  "scopekey",
   "status",
+  "statusversion",
   "approval",
-  "approvalEpoch",
+  "approvalepoch",
   "capabilities",
   "risk",
   "classification",
-  "contentHash",
-  "manifestDigest",
+  "contenthash",
+  "manifestdigest",
   "revoked",
+  "lineageid",
+  "sandboxprofile",
 ]);
+
+/** Case-insensitive, kebab/snake-agnostic so `Scope` or `approval_epoch` are caught too. */
+function isReservedMetadataKey(key: string): boolean {
+  return RESERVED_METADATA_KEYS.has(key.toLowerCase().replace(/[_-]/g, ""));
+}
 
 export interface ParsedSkillMd {
   frontmatter: SkillFrontmatter;
@@ -61,7 +69,11 @@ export interface ParsedSkillMd {
 }
 
 function splitFrontmatter(content: string): { lines: string[]; body: string } {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  // A BOM is legal at the start of a YAML stream.
+  const lines = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
   if (!/^---[ \t]*$/.test(lines[0] ?? "")) {
     throw new Error("SKILL.md must start with YAML frontmatter (---)");
   }
@@ -154,7 +166,9 @@ function parseBlockScalar(
  */
 export function parseSkillMd(content: string): ParsedSkillMd {
   const { lines, body } = splitFrontmatter(content);
-  const frontmatter: Record<string, unknown> = {};
+  // Null-prototype maps so keys like __proto__ are stored and rejected by the
+  // strict schema instead of silently changing the object's prototype.
+  const frontmatter: Record<string, unknown> = Object.create(null);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     if (line.trim() === "" || line.trim().startsWith("#")) continue;
@@ -165,7 +179,7 @@ export function parseSkillMd(content: string): ParsedSkillMd {
     if (Object.hasOwn(frontmatter, key)) throw new Error(`duplicate frontmatter key: ${key}`);
     if (key === "metadata") {
       if (rest.trim() !== "") throw new Error("metadata must be a block mapping");
-      const map: Record<string, string> = {};
+      const map: Record<string, string> = Object.create(null);
       while (index + 1 < lines.length && /^\s+\S/.test(lines[index + 1] ?? "")) {
         index += 1;
         const item = /^\s+([A-Za-z0-9_-]+)\s*:\s*(.+)$/.exec(lines[index] ?? "");
@@ -214,7 +228,12 @@ function quote(value: string): string {
     /^[A-Za-z][A-Za-z0-9 ._,()/-]*$/.test(value) &&
     !value.endsWith(" ") &&
     !/^(yes|no|true|false|null|on|off)$/i.test(value);
-  return plain ? value : JSON.stringify(value);
+  if (plain) return value;
+  // JSON.stringify leaves U+2028/U+2029 raw, which our line-based parser (and
+  // JS string literals) cannot represent.
+  return JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 /** Renders a canonical SKILL.md: standard fields only, stable order. */
