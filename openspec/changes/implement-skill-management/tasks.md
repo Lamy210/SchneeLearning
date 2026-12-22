@@ -31,7 +31,7 @@
 
 ## 5. ガバナンスと検証
 
-- [ ] 5.1 依存循環/競合/同名重複の検査。
+- [x] 5.1 依存循環/競合/同名重複の検査。（`src/skill/consistency.ts` の `checkSkillConsistency`、tests/unit/skill-consistency.test.ts）
 - [ ] 5.2 権限付与を承認と分離し、既定をなしにする。
 - [ ] 5.3 ロード時の失効再確認テスト。
 - [ ] 5.4 承認の再利用キー・冪等性・状態管理を実装する。
