@@ -29,6 +29,11 @@ interface JobRow {
   lease_fencing_token: number;
 }
 
+/**
+ * Inserts a job once per idempotency key. A terminal row (including a canceled
+ * one) keeps its key: the call returns the existing id with created=false and
+ * does not resurrect it - retrying after cancellation needs a new key.
+ */
 export function enqueueJob(
   db: DatabaseSync,
   input: EnqueueJobInput,
@@ -169,12 +174,14 @@ export function failJob(
   });
 }
 
-export type CancelResult = "cancelled" | "not-found" | "already-finished";
+export type CancelResult = "canceled" | "already-terminal" | "not-found";
 
 /**
- * Cancels a queued or leased job. A cancelled lease can no longer be
- * completed or failed (the state guard acts like a fence), so a worker's late
- * writes are rejected.
+ * Cancels a queued or leased job (`JobState` "canceled"). The lease is cleared
+ * and the fencing token advances, so a worker holding the old lease can
+ * neither complete nor fail it, and later (jobId, token) side-effect checks
+ * reject it too. Cancellation cannot interrupt code that is already running;
+ * it only invalidates that worker's bookkeeping and fenced writes.
  */
 export function cancelJob(
   db: DatabaseSync,
@@ -182,17 +189,18 @@ export function cancelJob(
   options: { now?: Date } = {},
 ): CancelResult {
   const now = (options.now ?? new Date()).toISOString();
-  const result = db
+  const updated = db
     .prepare(
-      `UPDATE jobs SET state = 'cancelled', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
-       WHERE id = ? AND state IN ('pending','leased','running')`,
+      `UPDATE jobs SET state = 'canceled', lease_owner = NULL, lease_expires_at = NULL,
+         lease_fencing_token = lease_fencing_token + 1, updated_at = ?
+       WHERE id = ? AND state IN ('pending','leased','running') RETURNING state`,
     )
-    .run(now, id);
-  if (Number(result.changes) === 1) return "cancelled";
+    .get(now, id) as { state: string } | undefined;
+  if (updated) return "canceled";
   const row = db.prepare("SELECT state FROM jobs WHERE id = ?").get(id) as
     | { state: string }
     | undefined;
-  return row ? "already-finished" : "not-found";
+  return row ? "already-terminal" : "not-found";
 }
 
 /** Returns expired leases to pending; the next lease gets a new fencing token. */
