@@ -78,10 +78,12 @@ const backupCommand = program
   .option("--cwd <path>", "working directory", process.cwd());
 backupCommand.action(() => {
   const options = backupCommand.opts<{ out?: string; cwd: string }>();
+  const cwd = resolve(options.cwd);
   try {
     const result = runBackup({
-      cwd: resolve(options.cwd),
-      ...(options.out ? { out: options.out } : {}),
+      cwd,
+      // Relative paths are relative to --cwd, like the database itself.
+      ...(options.out ? { out: resolve(cwd, options.out) } : {}),
     });
     console.log(
       `backup: ${result.path} (${result.bytes} bytes, schema ${result.schemaVersion ?? "none"})`,
@@ -118,9 +120,10 @@ const restoreCommand = program
   .option("--cwd <path>", "working directory", process.cwd());
 restoreCommand.action(() => {
   const options = restoreCommand.opts<{ yes: boolean; cwd: string }>();
-  const file = restoreCommand.args[0] ?? "";
+  const cwd = resolve(options.cwd);
+  const file = resolve(cwd, restoreCommand.args[0] ?? "");
   try {
-    const result = runRestore({ cwd: resolve(options.cwd), file, yes: options.yes });
+    const result = runRestore({ cwd, file, yes: options.yes });
     if (!result.restored) {
       console.log(`backup verified; re-run with --yes to restore ${file}`);
       return;

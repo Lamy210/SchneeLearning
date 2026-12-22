@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import {
   type BackupResult,
   type BackupVerification,
@@ -6,10 +5,7 @@ import {
   restoreBackup,
   verifyBackup,
 } from "../../memory/local/backup.js";
-
-export function localDatabasePath(cwd: string): string {
-  return join(cwd, ".schnee", "local", "schnee.db");
-}
+import { localDatabasePath } from "../../memory/local/paths.js";
 
 export interface BackupCommandOptions {
   cwd: string;
@@ -38,13 +34,13 @@ export interface RestoreCommandResult {
 }
 
 export function runRestore(options: RestoreCommandOptions): RestoreCommandResult {
-  const verification = verifyBackup(options.file);
-  if (!verification.ok) throw new Error(`invalid backup: ${verification.integrity}`);
-  if (!options.yes) return { restored: false, verification };
+  if (!options.yes) {
+    return { restored: false, verification: verifyBackup(options.file) };
+  }
   const result = restoreBackup(options.file, localDatabasePath(options.cwd));
   return {
     restored: true,
-    verification,
+    verification: result.verification,
     ...(result.safetyBackup ? { safetyBackup: result.safetyBackup } : {}),
   };
 }

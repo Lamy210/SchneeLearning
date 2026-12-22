@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { runBackup, runBackupVerify, runRestore } from "../../src/cli/commands/backup.js";
 import { runDoctor } from "../../src/cli/commands/doctor.js";
@@ -30,10 +31,14 @@ function databasePath(cwd: string): string {
   return join(cwd, ".schnee", "local", "schnee.db");
 }
 
+function event(externalId: string) {
+  return { ...input, externalId, contentHash: externalId.padEnd(64, "a") };
+}
+
 function appendOne(cwd: string, externalId: string): void {
   const db = openDatabase(databasePath(cwd));
   try {
-    appendEvent(db, { ...input, externalId, contentHash: externalId.padEnd(64, "a") });
+    appendEvent(db, event(externalId));
   } finally {
     db.close();
   }
@@ -49,46 +54,99 @@ function eventCount(cwd: string): number {
 }
 
 describe("backup and restore (DATA-016)", () => {
-  it("backs up a WAL database, verifies it, and restores it", () => {
+  it("captures uncheckpointed WAL data, restricts the file, and restores it", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-backup-"));
     runInit({ cwd: dir });
-    appendOne(dir, "ext-1");
+    // Keep the writer open so its WAL is not checkpointed into the database.
+    const writer = openDatabase(databasePath(dir));
+    try {
+      appendEvent(writer, event("ext-1"));
+      const backup = runBackup({ cwd: dir });
+      expect(backup.ok).toBe(true);
+      expect(backup.schemaVersion).toBeDefined();
+      expect(statSync(backup.path).mode & 0o777).toBe(0o600);
+      expect(runBackupVerify(backup.path).ok).toBe(true);
 
-    const backup = runBackup({ cwd: dir });
-    expect(backup.ok).toBe(true);
-    expect(backup.schemaVersion).toBeDefined();
-    expect(backup.bytes).toBeGreaterThan(0);
-    expect(runBackupVerify(backup.path).ok).toBe(true);
+      const snapshot = openDatabase(backup.path);
+      try {
+        expect(countEvents(snapshot)).toBe(1);
+      } finally {
+        snapshot.close();
+      }
 
-    appendOne(dir, "ext-2");
+      appendEvent(writer, event("ext-2"));
+    } finally {
+      writer.close();
+    }
     expect(eventCount(dir)).toBe(2);
 
-    const restore = runRestore({ cwd: dir, file: backup.path, yes: true });
-    expect(restore.restored).toBe(true);
-    expect(restore.safetyBackup).toBeDefined();
+    const restore = runRestore({ cwd: dir, file: runBackup({ cwd: dir }).path, yes: false });
+    expect(restore.restored).toBe(false);
+
+    // Restore the first backup: the second event disappears.
+    const backups = readdirSync(join(dir, ".schnee", "local", "backups")).sort();
+    const first = join(dir, ".schnee", "local", "backups", backups[0] as string);
+    const done = runRestore({ cwd: dir, file: first, yes: true });
+    expect(done.restored).toBe(true);
+    expect(done.safetyBackup).toBeDefined();
     expect(eventCount(dir)).toBe(1);
 
     const report = runDoctor({ cwd: dir });
     expect(report.checks.find((check) => check.name === "database")?.ok).toBe(true);
+    expect(report.checks.find((check) => check.name === "schema")?.ok).toBe(true);
   });
 
-  it("verifies without replacing unless confirmed", () => {
+  it("rejects a truncated backup", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-backup-"));
-    runInit({ cwd: dir });
-    const backup = runBackup({ cwd: dir });
-    const result = runRestore({ cwd: dir, file: backup.path, yes: false });
-    expect(result.restored).toBe(false);
-    expect(result.verification.ok).toBe(true);
+    const cwd = dir;
+    runInit({ cwd });
+    appendOne(cwd, "ext-1");
+    const backup = runBackup({ cwd });
+    truncateSync(backup.path, Math.floor(backup.bytes / 2));
+    expect(runBackupVerify(backup.path).ok).toBe(false);
+    expect(() => runRestore({ cwd, file: backup.path, yes: true })).toThrow(/invalid backup/);
   });
 
-  it("refuses to restore an invalid backup", () => {
+  it("rejects a non-database file", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-backup-"));
-    runInit({ cwd: dir });
-    const bad = join(dir, "bad.db");
+    const cwd = dir;
+    runInit({ cwd });
+    const bad = join(cwd, "bad.db");
     writeFileSync(bad, "not a database");
     expect(runBackupVerify(bad).ok).toBe(false);
-    const cwd = dir;
     expect(() => runRestore({ cwd, file: bad, yes: true })).toThrow(/invalid backup/);
+  });
+
+  it("refuses a backup from a newer schema", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-backup-"));
+    const cwd = dir;
+    runInit({ cwd });
+    appendOne(cwd, "ext-1");
+    const backup = runBackup({ cwd });
+    const future = new DatabaseSync(backup.path);
+    try {
+      future
+        .prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)")
+        .run("9999_future", "2026-01-01T00:00:00.000Z");
+    } finally {
+      future.close();
+    }
+    expect(() => runRestore({ cwd, file: backup.path, yes: true })).toThrow(
+      /newer than this binary/,
+    );
+  });
+
+  it("restores over a corrupt database", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-backup-"));
+    runInit({ cwd: dir });
+    appendOne(dir, "ext-1");
+    const backup = runBackup({ cwd: dir });
+    writeFileSync(databasePath(dir), "garbage");
+    const result = runRestore({ cwd: dir, file: backup.path, yes: true });
+    expect(result.restored).toBe(true);
+    // Nothing readable was there to back up.
+    expect(result.safetyBackup).toBeUndefined();
+    expect(eventCount(dir)).toBe(1);
   });
 
   it("reports WAL size and free disk space", () => {

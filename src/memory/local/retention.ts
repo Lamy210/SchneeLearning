@@ -38,9 +38,9 @@ export function purgeRetention(
   const eventsCutoff = (
     options.before ?? new Date(now.getTime() - policy.eventsDays * DAY_MS)
   ).toISOString();
-  const rawCutoff = options.before
-    ? eventsCutoff
-    : new Date(now.getTime() - policy.rawSessionDays * DAY_MS).toISOString();
+  // --before overrides only the deletion cutoff; raw payloads still follow the
+  // configured raw-session window.
+  const rawCutoff = new Date(now.getTime() - policy.rawSessionDays * DAY_MS).toISOString();
   const dryRun = options.dryRun ?? false;
 
   const clearSql = `SELECT COUNT(*) AS n FROM events WHERE recorded_at < ? AND recorded_at >= ? AND event_key NOT IN (${PROTECTED})`;

@@ -6,6 +6,7 @@ import { runInit } from "../../src/cli/commands/init.js";
 import { runPrune } from "../../src/cli/commands/prune.js";
 import { openDatabase } from "../../src/memory/local/db.js";
 import { appendEvent, countEvents } from "../../src/memory/local/events.js";
+import { enqueueJob } from "../../src/memory/local/jobs.js";
 
 let dir: string | undefined;
 
@@ -70,6 +71,26 @@ describe("prune CLI (DATA-014)", () => {
     appendOne(dir);
     const result = runPrune({ cwd: dir, before: "2000-01-01T00:00:00.000Z", dryRun: false });
     expect(result.deletedEvents).toBe(0);
+    expect(eventCount(dir)).toBe(1);
+  });
+
+  it("keeps events referenced by active jobs", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-prune-"));
+    runInit({ cwd: dir });
+    const db = openDatabase(databasePath(dir));
+    try {
+      const appended = appendEvent(db, input);
+      enqueueJob(db, {
+        type: "learning.ingest",
+        idempotencyKey: "job-1",
+        payload: { eventKey: appended.event.eventKey },
+      });
+    } finally {
+      db.close();
+    }
+    const result = runPrune({ cwd: dir, before: "2999-01-01T00:00:00.000Z", dryRun: false });
+    expect(result.deletedEvents).toBe(0);
+    expect(result.keptForJobs).toBe(1);
     expect(eventCount(dir)).toBe(1);
   });
 
