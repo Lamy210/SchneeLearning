@@ -46,11 +46,67 @@ describe("SKILL.md format (SKL-001)", () => {
       name: "pdf-processing",
       description: "Has: colon and # hash",
       license: "MIT",
-      metadata: { version: "1.0" },
+      metadata: { version: "1.0", flag: "no" },
       "allowed-tools": ["Read", "Bash(git:*)"],
     };
     const rendered = renderSkillMd(frontmatter, "# Body\n");
-    expect(parseSkillMd(rendered)).toEqual({ frontmatter, body: "# Body\n" });
+    // YAML-resolvable strings are quoted so they stay strings.
+    expect(rendered).toContain('version: "1.0"');
+    expect(rendered).toContain('flag: "no"');
+    // A list is import-only: the canonical form is one string.
+    expect(parseSkillMd(rendered)).toEqual({
+      frontmatter: { ...frontmatter, "allowed-tools": "Read Bash(git:*)" },
+      body: "# Body\n",
+    });
+  });
+
+  it("rejects metadata that could inject fields or carry control data", () => {
+    expect(() =>
+      parseSkillMd("---\nname: x\ndescription: d\nmetadata:\n  a: b: c\n---\n"),
+    ).not.toThrow(); // metadata values may contain colons
+    expect(() =>
+      parseSkillMd("---\nname: x\ndescription: d\nmetadata:\n  scope: org-a__repo-a\n---\n"),
+    ).toThrow(/control fields/);
+    expect(() =>
+      renderSkillMd({ name: "x", description: "d", metadata: { "a b": "c" } }, ""),
+    ).toThrow();
+  });
+
+  it("rejects duplicate keys", () => {
+    expect(() => parseSkillMd("---\nname: x\nname: y\ndescription: d\n---\n")).toThrow(
+      /duplicate frontmatter key/,
+    );
+    expect(() =>
+      parseSkillMd("---\nname: x\ndescription: d\nmetadata:\n  a: 1\n  a: 2\n---\n"),
+    ).toThrow(/duplicate metadata key/);
+  });
+
+  it("does not end the frontmatter at an indented --- inside a block scalar", () => {
+    const parsed = parseSkillMd("---\nname: x\ndescription: |-\n  ---\n  more\n---\nbody");
+    expect(parsed.frontmatter.description).toBe("---\nmore");
+    expect(parsed.body).toBe("body");
+  });
+
+  it("rejects blank descriptions and junk after quoted values", () => {
+    expect(() => parseSkillMd("---\nname: x\ndescription: |\n---\n")).toThrow(/blank/);
+    expect(() => parseSkillMd('---\nname: x\ndescription: " "\n---\n')).toThrow(/blank/);
+    expect(() => parseSkillMd('---\nname: x\ndescription: "a" junk\n---\n')).toThrow(
+      /unexpected content/,
+    );
+  });
+
+  it("accepts standard limits", () => {
+    const longDescription = "d".repeat(1024);
+    const compatibility = "c".repeat(500);
+    const parsed = parseSkillMd(
+      `---\nname: ${"a".repeat(64)}\ndescription: ${longDescription}\ncompatibility: ${compatibility}\n---\n`,
+    );
+    expect(parsed.frontmatter.name).toHaveLength(64);
+    expect(parsed.frontmatter.compatibility).toHaveLength(500);
+    expect(() =>
+      parseSkillMd(`---\nname: x\ndescription: d\ncompatibility: ${"c".repeat(501)}\n---\n`),
+    ).toThrow();
+    expect(() => parseSkillMd("---\nname: 日本語\ndescription: d\n---\n")).toThrow(/name/);
   });
 
   it("rejects invalid names with a clear error", () => {

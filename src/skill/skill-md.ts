@@ -19,14 +19,41 @@ export const skillNameSchema = z
 /** The only fields allowed in SKILL.md; SchneeLearning metadata lives in the sidecar. */
 export const skillFrontmatterSchema = z.strictObject({
   name: skillNameSchema,
-  description: z.string().min(1).max(1024),
-  license: z.string().max(256).optional(),
-  compatibility: z.string().max(256).optional(),
-  metadata: z.record(z.string(), z.string()).optional(),
+  description: z
+    .string()
+    .max(1024)
+    .refine((value) => value.trim().length > 0, "description must not be blank"),
+  license: z.string().min(1).optional(),
+  compatibility: z.string().min(1).max(500).optional(),
+  // Metadata is inert documentation. Keys are restricted to the charset the
+  // parser supports, and SchneeLearning control fields are refused so they can
+  // never be promoted into the record (SKILL-004).
+  metadata: z
+    .record(z.string().regex(/^[A-Za-z0-9_-]+$/), z.string())
+    .refine(
+      (map) => !Object.keys(map).some((key) => RESERVED_METADATA_KEYS.has(key)),
+      "metadata must not carry SchneeLearning control fields",
+    )
+    .optional(),
   "allowed-tools": z.union([z.string(), z.array(z.string())]).optional(),
 });
 
 export type SkillFrontmatter = z.infer<typeof skillFrontmatterSchema>;
+
+/** Names that mean something to SchneeLearning and must stay out of standard metadata. */
+const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "scope",
+  "scopeKey",
+  "status",
+  "approval",
+  "approvalEpoch",
+  "capabilities",
+  "risk",
+  "classification",
+  "contentHash",
+  "manifestDigest",
+  "revoked",
+]);
 
 export interface ParsedSkillMd {
   frontmatter: SkillFrontmatter;
@@ -35,10 +62,11 @@ export interface ParsedSkillMd {
 
 function splitFrontmatter(content: string): { lines: string[]; body: string } {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
-  if (lines[0]?.trim() !== "---") {
+  if (!/^---[ \t]*$/.test(lines[0] ?? "")) {
     throw new Error("SKILL.md must start with YAML frontmatter (---)");
   }
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  // The terminator must start at column 0: an indented --- is block content.
+  const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
   if (end < 0) throw new Error("SKILL.md frontmatter is not closed with ---");
   const bodyLines = lines.slice(end + 1);
   const body = bodyLines.join("\n").replace(/^\n/, "");
@@ -54,6 +82,7 @@ function parseScalar(raw: string): string {
   // Quotes are honoured before comments: a "#" inside a quoted string is content.
   const doubleQuoted = /^"(?:[^"\\]|\\.)*"/.exec(trimmed);
   if (doubleQuoted) {
+    assertTrailingJunk(trimmed.slice(doubleQuoted[0].length), doubleQuoted[0]);
     try {
       const parsed = JSON.parse(doubleQuoted[0]) as unknown;
       if (typeof parsed !== "string") throw new Error("not a string");
@@ -63,15 +92,24 @@ function parseScalar(raw: string): string {
     }
   }
   const singleQuoted = /^'(?:[^']|'')*'/.exec(trimmed);
-  if (singleQuoted) return singleQuoted[0].slice(1, -1).replace(/''/g, "'");
+  if (singleQuoted) {
+    assertTrailingJunk(trimmed.slice(singleQuoted[0].length), singleQuoted[0]);
+    return singleQuoted[0].slice(1, -1).replace(/''/g, "'");
+  }
   const value = stripComment(trimmed).trim();
   if (value.startsWith('"') || value.startsWith("'")) {
     throw new Error(`unterminated quoted value: ${value}`);
   }
-  if (/^[[\]{}&*!>]/.test(value)) {
+  if (/^[[\]{}&*!>|@`]/.test(value) || /^[-?]\s/.test(value)) {
     throw new Error(`unsupported YAML value in SKILL.md frontmatter: ${value}`);
   }
   return value;
+}
+
+function assertTrailingJunk(rest: string, quoted: string): void {
+  if (rest.trim().length > 0 && !/^\s+#/.test(rest)) {
+    throw new Error(`unexpected content after quoted value ${quoted}: ${rest.trim()}`);
+  }
 }
 
 function parseBlockScalar(
@@ -109,6 +147,10 @@ function parseBlockScalar(
  * Agent Skills fields are accepted (strict schema), values use a deliberately
  * small YAML subset (plain/quoted scalars, block scalars, a metadata mapping and
  * an allowed-tools list) and anything else fails closed with a clear error.
+ *
+ * This is the canonical form. Importing third-party skills is a different
+ * concern: SKILL-005 preserves unknown frontmatter fields in `extensions`,
+ * which would need a lenient mode that this function deliberately lacks.
  */
 export function parseSkillMd(content: string): ParsedSkillMd {
   const { lines, body } = splitFrontmatter(content);
@@ -120,6 +162,7 @@ export function parseSkillMd(content: string): ParsedSkillMd {
     if (!match) throw new Error(`unsupported frontmatter line: ${line}`);
     const key = match[1] as string;
     const rest = match[2] ?? "";
+    if (Object.hasOwn(frontmatter, key)) throw new Error(`duplicate frontmatter key: ${key}`);
     if (key === "metadata") {
       if (rest.trim() !== "") throw new Error("metadata must be a block mapping");
       const map: Record<string, string> = {};
@@ -127,7 +170,9 @@ export function parseSkillMd(content: string): ParsedSkillMd {
         index += 1;
         const item = /^\s+([A-Za-z0-9_-]+)\s*:\s*(.+)$/.exec(lines[index] ?? "");
         if (!item) throw new Error(`unsupported metadata line: ${lines[index]}`);
-        map[item[1] as string] = parseScalar(item[2] ?? "");
+        const itemKey = item[1] as string;
+        if (Object.hasOwn(map, itemKey)) throw new Error(`duplicate metadata key: ${itemKey}`);
+        map[itemKey] = parseScalar(item[2] ?? "");
       }
       frontmatter[key] = map;
       continue;
@@ -160,13 +205,16 @@ export function parseSkillMd(content: string): ParsedSkillMd {
   return { frontmatter: parsed.data, body };
 }
 
+/**
+ * Quotes unless the value is a safe plain YAML string. Values that YAML would
+ * resolve to another type (numbers, booleans, null, dates) are always quoted.
+ */
 function quote(value: string): string {
-  return /^[A-Za-z0-9][A-Za-z0-9 .,()_/-]*$/.test(value) &&
+  const plain =
+    /^[A-Za-z][A-Za-z0-9 ._,()/-]*$/.test(value) &&
     !value.endsWith(" ") &&
-    !value.includes(": ") &&
-    !value.includes(" #")
-    ? value
-    : JSON.stringify(value);
+    !/^(yes|no|true|false|null|on|off)$/i.test(value);
+  return plain ? value : JSON.stringify(value);
 }
 
 /** Renders a canonical SKILL.md: standard fields only, stable order. */
@@ -185,12 +233,11 @@ export function renderSkillMd(frontmatter: SkillFrontmatter, body: string): stri
     for (const [key, value] of metadata) lines.push(`  ${key}: ${quote(value)}`);
   }
   if (parsed["allowed-tools"] !== undefined) {
-    if (typeof parsed["allowed-tools"] === "string") {
-      lines.push(`allowed-tools: ${quote(parsed["allowed-tools"])}`);
-    } else {
-      lines.push("allowed-tools:");
-      for (const tool of parsed["allowed-tools"]) lines.push(`  - ${quote(tool)}`);
-    }
+    // The standard form is one space-separated string; a list is import-only.
+    const tools = Array.isArray(parsed["allowed-tools"])
+      ? parsed["allowed-tools"].join(" ")
+      : parsed["allowed-tools"];
+    lines.push(`allowed-tools: ${quote(tools)}`);
   }
   lines.push("---", "");
   return `${lines.join("\n")}\n${body}`;
