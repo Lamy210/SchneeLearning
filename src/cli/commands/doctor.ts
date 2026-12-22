@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runHookPreflight } from "../../hooks/preflight.js";
 import { hasFts5, integrityCheck, openDatabase, schemaVersion } from "../../memory/local/db.js";
 import { parseConfig } from "../../shared/config.js";
@@ -106,6 +106,32 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
       });
     } finally {
       probe.close();
+    }
+    // DATA-016/DATA-015: WAL growth and free disk space are operational risks.
+    const walPath = `${databasePath}-wal`;
+    const walBytes = existsSync(walPath) ? statSync(walPath).size : 0;
+    checks.push({
+      name: "wal",
+      ok: walBytes < 64 * 1024 * 1024,
+      blocking: false,
+      detail: `${walBytes} bytes`,
+    });
+    try {
+      const stats = statfsSync(dirname(databasePath));
+      const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+      checks.push({
+        name: "disk",
+        ok: freeBytes > 100 * 1024 * 1024,
+        blocking: true,
+        detail: `${Math.round(freeBytes / 1024 ** 2)}MB free`,
+      });
+    } catch (error) {
+      checks.push({
+        name: "disk",
+        ok: false,
+        blocking: false,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   } else {
     checks.push({

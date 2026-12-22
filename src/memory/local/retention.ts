@@ -29,11 +29,18 @@ const PROTECTED =
 export function purgeRetention(
   db: DatabaseSync,
   policy: RetentionPolicy,
-  options: { now?: Date; dryRun?: boolean } = {},
+  options: { now?: Date; dryRun?: boolean; before?: Date } = {},
 ): PurgeResult {
   const now = options.now ?? new Date();
-  const eventsCutoff = new Date(now.getTime() - policy.eventsDays * DAY_MS).toISOString();
-  const rawCutoff = new Date(now.getTime() - policy.rawSessionDays * DAY_MS).toISOString();
+  if (options.before && Number.isNaN(options.before.getTime())) {
+    throw new Error("invalid --before date");
+  }
+  const eventsCutoff = (
+    options.before ?? new Date(now.getTime() - policy.eventsDays * DAY_MS)
+  ).toISOString();
+  const rawCutoff = options.before
+    ? eventsCutoff
+    : new Date(now.getTime() - policy.rawSessionDays * DAY_MS).toISOString();
   const dryRun = options.dryRun ?? false;
 
   const clearSql = `SELECT COUNT(*) AS n FROM events WHERE recorded_at < ? AND recorded_at >= ? AND event_key NOT IN (${PROTECTED})`;
