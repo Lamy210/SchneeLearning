@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { checkSkillConsistency, type SkillGraphNode } from "../../src/skill/consistency.js";
 
 function node(id: string, overrides: Partial<Omit<SkillGraphNode, "id">> = {}): SkillGraphNode {
-  return { id, name: id, requires: [], conflictsWith: [], ...overrides };
+  return { id, lineageId: `lin_${id}`, name: id, requires: [], conflictsWith: [], ...overrides };
 }
 
 describe("skill consistency", () => {
   it("accepts a clean set", () => {
     const issues = checkSkillConsistency({
       records: [
-        node("sk_a", { requires: ["sk_b"] }),
+        node("sk_a", { requires: ["lin_sk_b"] }),
         node("sk_b"),
         node("sk_c", { conflictsWith: ["sk_missing"] }),
       ],
@@ -17,48 +17,77 @@ describe("skill consistency", () => {
     expect(issues).toEqual([]);
   });
 
-  it("reports duplicate names across lineages", () => {
-    const issues = checkSkillConsistency({
-      records: [node("sk_a", { name: "pdf" }), node("sk_b", { name: "pdf" }), node("sk_c")],
-    });
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ kind: "duplicate-name", ids: ["sk_a", "sk_b"] });
-  });
-
-  it("reports missing dependencies and declared conflicts once per pair", () => {
-    const issues = checkSkillConsistency({
-      records: [
-        node("sk_a", { requires: ["sk_missing"], conflictsWith: ["sk_b"] }),
-        node("sk_b", { conflictsWith: ["sk_a"] }),
-      ],
-    });
-    expect(issues.filter((issue) => issue.kind === "missing-dependency")).toHaveLength(1);
-    expect(issues.filter((issue) => issue.kind === "conflict")).toEqual([
-      expect.objectContaining({ kind: "conflict", ids: ["sk_a", "sk_b"] }),
+  it("resolves requires by lineage id, not skill id", () => {
+    const issues = checkSkillConsistency({ records: [node("sk_a", { requires: ["sk_b"] })] });
+    expect(issues).toEqual([
+      expect.objectContaining({ kind: "missing-dependency", ids: ["lin_sk_a", "sk_b"] }),
     ]);
   });
 
-  it("reports each requires cycle once", () => {
+  it("does not report a cycle for a diamond", () => {
     const issues = checkSkillConsistency({
       records: [
-        node("sk_a", { requires: ["sk_b"] }),
-        node("sk_b", { requires: ["sk_c"] }),
-        node("sk_c", { requires: ["sk_a"] }),
-        node("sk_self", { requires: ["sk_self"] }),
+        node("sk_a", { requires: ["lin_sk_b", "lin_sk_c"] }),
+        node("sk_b", { requires: ["lin_sk_d"] }),
+        node("sk_c", { requires: ["lin_sk_d"] }),
+        node("sk_d"),
+      ],
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it("reports duplicate names only across lineages", () => {
+    const across = checkSkillConsistency({
+      records: [node("sk_a", { name: "pdf" }), node("sk_b", { name: "pdf" })],
+    });
+    expect(across.map((issue) => issue.kind)).toEqual(["duplicate-name"]);
+
+    const sameLineage = checkSkillConsistency({
+      records: [
+        node("sk_a", { name: "pdf", lineageId: "lin_x" }),
+        node("sk_b", { name: "pdf", lineageId: "lin_x" }),
+      ],
+    });
+    expect(sameLineage.map((issue) => issue.kind)).toEqual(["duplicate-lineage"]);
+  });
+
+  it("reports one-sided conflicts once per pair and self-conflicts", () => {
+    const issues = checkSkillConsistency({
+      records: [node("sk_a"), node("sk_b", { conflictsWith: ["sk_a", "sk_b", "sk_a"] })],
+    });
+    expect(issues).toEqual([
+      expect.objectContaining({ kind: "conflict", ids: ["sk_a", "sk_b"] }),
+      expect.objectContaining({
+        kind: "conflict",
+        ids: ["sk_b"],
+        detail: "sk_b conflicts with itself",
+      }),
+    ]);
+  });
+
+  it("reports each requires cycle once and dedupes repeated edges", () => {
+    const issues = checkSkillConsistency({
+      records: [
+        node("sk_a", { requires: ["lin_sk_b", "lin_sk_b"] }),
+        node("sk_b", { requires: ["lin_sk_c"] }),
+        node("sk_c", { requires: ["lin_sk_a"] }),
+        node("sk_self", { requires: ["lin_sk_self"] }),
       ],
     });
     const cycles = issues.filter((issue) => issue.kind === "dependency-cycle");
-    expect(cycles).toHaveLength(2);
-    expect(cycles.map((issue) => issue.ids).sort()).toEqual([
-      ["sk_a", "sk_b", "sk_c"],
-      ["sk_self"],
+    expect(cycles.map((issue) => issue.ids)).toEqual([
+      ["lin_sk_a", "lin_sk_b", "lin_sk_c"],
+      ["lin_sk_self"],
     ]);
   });
 
-  it("does not follow dependencies outside the set", () => {
-    const issues = checkSkillConsistency({
-      records: [node("sk_a", { requires: ["sk_b"] })],
-    });
-    expect(issues.map((issue) => issue.kind)).toEqual(["missing-dependency"]);
+  it("is independent of input order", () => {
+    const records = [
+      node("sk_a", { requires: ["lin_sk_b"] }),
+      node("sk_b", { requires: ["lin_sk_a"], conflictsWith: ["sk_a"] }),
+    ];
+    expect(checkSkillConsistency({ records })).toEqual(
+      checkSkillConsistency({ records: [...records].reverse() }),
+    );
   });
 });
