@@ -53,6 +53,7 @@ export function verifyBackup(path: string): BackupVerification {
     db = new DatabaseSync(path, { readOnly: true });
     integrity = integrityCheck(db);
   } catch (error) {
+    db?.close();
     return {
       path,
       ok: false,
