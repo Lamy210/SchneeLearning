@@ -81,6 +81,31 @@ describe("skill consistency", () => {
     ]);
   });
 
+  it("reports cycles that share nodes", () => {
+    const issues = checkSkillConsistency({
+      records: [
+        node("sk_a", { requires: ["lin_sk_b"] }),
+        node("sk_b", { requires: ["lin_sk_c", "lin_sk_d"] }),
+        node("sk_c", { requires: ["lin_sk_a"] }),
+        node("sk_d", { requires: ["lin_sk_b"] }),
+      ],
+    });
+    expect(
+      issues.filter((issue) => issue.kind === "dependency-cycle").map((issue) => issue.ids),
+    ).toEqual([
+      ["lin_sk_a", "lin_sk_b", "lin_sk_c"],
+      ["lin_sk_b", "lin_sk_d"],
+    ]);
+  });
+
+  it("handles a very long requires chain without overflowing the stack", () => {
+    const length = 10_000;
+    const records = Array.from({ length: length + 1 }, (_, index) =>
+      node(`sk_${index}`, index < length ? { requires: [`lin_sk_${index + 1}`] } : {}),
+    );
+    expect(checkSkillConsistency({ records })).toEqual([]);
+  });
+
   it("is independent of input order", () => {
     const records = [
       node("sk_a", { requires: ["lin_sk_b"] }),
