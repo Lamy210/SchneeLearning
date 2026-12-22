@@ -14,7 +14,7 @@
 
 ## 3. ジョブキュー
 
-- [ ] 3.1 `enqueue`, `lease`, `heartbeat`, `complete`, `fail`, `cancel`, `recoverExpired` を実装する。
+- [x] 3.1 `enqueue`, `lease`, `heartbeat`, `complete`, `fail`, `cancel`, `recoverExpired` を実装する。（`src/memory/local/jobs.ts`、`cancelJob` は取消後の完了/失敗を拒否）
 - [x] 3.2 指数バックオフとdead letterを実装する。
 - [x] 3.3 二ワーカー競合とクラッシュのテストを追加する。
 - [x] 3.4 グレースフルシャットダウン付きの `schnee worker` ループを実装する。（`--watch` と SIGINT/SIGTERM → AbortSignal で実行中ジョブ完了後に停止、tests/integration/worker-shutdown.test.ts）

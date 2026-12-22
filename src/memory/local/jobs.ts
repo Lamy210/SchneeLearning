@@ -29,6 +29,11 @@ interface JobRow {
   lease_fencing_token: number;
 }
 
+/**
+ * Inserts a job once per idempotency key. A terminal row (including a canceled
+ * one) keeps its key: the call returns the existing id with created=false and
+ * does not resurrect it - retrying after cancellation needs a new key.
+ */
 export function enqueueJob(
   db: DatabaseSync,
   input: EnqueueJobInput,
@@ -167,6 +172,35 @@ export function failJob(
       .run(nextState, availableAt, error, now.toISOString(), job.id, job.fencingToken);
     return Number(result.changes) === 1 ? nextState : ("stale" as const);
   });
+}
+
+export type CancelResult = "canceled" | "already-terminal" | "not-found";
+
+/**
+ * Cancels a queued or leased job (`JobState` "canceled"). The lease is cleared
+ * and the fencing token advances, so a worker holding the old lease can
+ * neither complete nor fail it, and later (jobId, token) side-effect checks
+ * reject it too. Cancellation cannot interrupt code that is already running;
+ * it only invalidates that worker's bookkeeping and fenced writes.
+ */
+export function cancelJob(
+  db: DatabaseSync,
+  id: string,
+  options: { now?: Date } = {},
+): CancelResult {
+  const now = (options.now ?? new Date()).toISOString();
+  const updated = db
+    .prepare(
+      `UPDATE jobs SET state = 'canceled', lease_owner = NULL, lease_expires_at = NULL,
+         lease_fencing_token = lease_fencing_token + 1, updated_at = ?
+       WHERE id = ? AND state IN ('pending','leased','running') RETURNING state`,
+    )
+    .get(now, id) as { state: string } | undefined;
+  if (updated) return "canceled";
+  const row = db.prepare("SELECT state FROM jobs WHERE id = ?").get(id) as
+    | { state: string }
+    | undefined;
+  return row ? "already-terminal" : "not-found";
 }
 
 /** Returns expired leases to pending; the next lease gets a new fencing token. */

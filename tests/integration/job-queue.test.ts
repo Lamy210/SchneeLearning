@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
 import {
+  cancelJob,
   completeJob,
   enqueueJob,
   failJob,
@@ -99,5 +100,60 @@ describe("job recovery", () => {
     const second = leaseJob(db, "worker-b");
     expect(second).toBeDefined();
     expect(failJob(db, first, "late")).toBe("stale");
+  });
+});
+
+describe("job cancellation", () => {
+  it("cancels a pending job so it is never leased", () => {
+    const pending = enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    expect(cancelJob(db, pending.id)).toBe("canceled");
+    expect(leaseJob(db, "worker-a")).toBeUndefined();
+    const row = db
+      .prepare("SELECT state, lease_owner, lease_expires_at FROM jobs WHERE id = ?")
+      .get(pending.id);
+    expect(row).toEqual({ state: "canceled", lease_owner: null, lease_expires_at: null });
+    expect(cancelJob(db, pending.id)).toBe("already-terminal");
+    expect(cancelJob(db, "missing")).toBe("not-found");
+  });
+
+  it("fences the old lease of a canceled job", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k2", payload: {} });
+    const job = leaseJob(db, "worker-a");
+    if (!job) throw new Error("expected a lease");
+    expect(cancelJob(db, job.id)).toBe("canceled");
+    expect(completeJob(db, job)).toBe(false);
+    expect(failJob(db, job, "late")).toBe("stale");
+    expect(heartbeatJob(db, job)).toBe(false);
+    expect(recoverExpiredJobs(db, new Date(Date.now() + 120_000))).toBe(0);
+    const row = db
+      .prepare("SELECT state, lease_fencing_token FROM jobs WHERE id = ?")
+      .get(job.id) as { state: string; lease_fencing_token: number };
+    expect(row.state).toBe("canceled");
+    // Cancellation advances the fence, so later (jobId, token) checks reject it.
+    expect(row.lease_fencing_token).toBeGreaterThan(job.fencingToken);
+  });
+
+  it("keeps the idempotency key of a canceled job", () => {
+    const queued = enqueueJob(db, { type: "t", idempotencyKey: "k3", payload: {} });
+    cancelJob(db, queued.id);
+    expect(enqueueJob(db, { type: "t", idempotencyKey: "k3", payload: {} })).toEqual({
+      id: queued.id,
+      created: false,
+    });
+    expect(leaseJob(db, "worker-a")).toBeUndefined();
+  });
+
+  it("cancels a running job and reports terminal ones", () => {
+    enqueueJob(db, { type: "t", idempotencyKey: "k4", payload: {} });
+    const running = leaseJob(db, "worker-a");
+    if (!running) throw new Error("expected a lease");
+    db.prepare("UPDATE jobs SET state = 'running' WHERE id = ?").run(running.id);
+    expect(cancelJob(db, running.id)).toBe("canceled");
+
+    const done = enqueueJob(db, { type: "t", idempotencyKey: "k5", payload: {} });
+    const doneJob = leaseJob(db, "worker-b");
+    if (!doneJob) throw new Error("expected a lease");
+    completeJob(db, doneJob);
+    expect(cancelJob(db, done.id)).toBe("already-terminal");
   });
 });
