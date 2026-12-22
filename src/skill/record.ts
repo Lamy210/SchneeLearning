@@ -69,6 +69,29 @@ export interface ApprovalBinding {
   humanProofId?: string;
 }
 
+/**
+ * Why an approval does not bind this record, or undefined when it does.
+ * Every field is compared, and an unparsable expiry fails closed.
+ */
+export function approvalBindingMismatch(
+  record: Pick<
+    SkillVersionRecord,
+    "id" | "version" | "contentHash" | "manifestDigest" | "approvalEpoch" | "risk"
+  >,
+  approval: ApprovalBinding,
+  nowMs: number,
+): string | undefined {
+  if (approval.subjectId !== record.id) return "approval subject";
+  if (approval.subjectVersion !== record.version) return "approval version";
+  if (approval.contentHash !== record.contentHash) return "approval content";
+  if (approval.manifestDigest !== record.manifestDigest) return "approval manifest";
+  if (approval.approvalEpoch !== record.approvalEpoch) return "approval epoch";
+  if (approval.risk !== record.risk) return "approval risk";
+  const expiry = Date.parse(approval.expiresAt);
+  if (Number.isNaN(expiry) || expiry <= nowMs) return "approval expired";
+  return undefined;
+}
+
 function compareCodePoints(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
