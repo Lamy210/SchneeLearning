@@ -180,19 +180,34 @@ const workerCommand = program
   .description("process persistent learning and session jobs")
   .option("--once", "process a single job and exit", false)
   .option("--max-jobs <n>", "stop after N jobs (default: drain the queue)")
+  .option("--watch", "keep polling when the queue is empty until stopped", false)
   .option("--cwd <path>", "working directory", process.cwd());
 workerCommand.action(async () => {
-  const options = workerCommand.opts<{ once: boolean; maxJobs?: string; cwd: string }>();
+  const options = workerCommand.opts<{
+    once: boolean;
+    maxJobs?: string;
+    watch: boolean;
+    cwd: string;
+  }>();
   const maxJobs = options.maxJobs !== undefined ? Number(options.maxJobs) : undefined;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
   try {
     await runWorker({
       cwd: resolve(options.cwd),
       once: options.once === true,
+      watch: options.watch === true,
+      signal: controller.signal,
       ...(maxJobs !== undefined && Number.isFinite(maxJobs) ? { maxJobs } : {}),
     });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
   }
 });
 
