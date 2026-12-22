@@ -46,9 +46,6 @@ const ANSI_ESCAPE = charClass([
   [0x9b, 0x9b],
 ]);
 
-/** Longest prefix of a line that rules inspect (bounds pathological input). */
-const MAX_ANALYZED_LINE = 4096;
-
 const INVISIBLE = charClass(
   [
     [0x00, 0x08],
@@ -78,7 +75,7 @@ const RULES: readonly Rule[] = [
   {
     kind: "script",
     severity: "medium",
-    pattern: /\bchmod\s+([ugoa]*\+x|[0-7]*[1357][0-7]{2})\b/,
+    pattern: /\bchmod\s+([ugoa]{0,4}\+x|[0-7]{3,4})\b/,
     detail: "makes a file executable",
   },
   {
@@ -146,7 +143,7 @@ const RULES: readonly Rule[] = [
   {
     kind: "dynamic-command",
     severity: "high",
-    pattern: /^\s*(source|\.)\s+\S*(\/|\.[a-z]{1,4})(\s|$)/i,
+    pattern: /^\s*(source|\.)\s+(\/|~|\.{1,2}\/|[^\s#]*\/|\S+\.\w+)/,
     detail: "sources another file",
   },
   {
@@ -317,11 +314,8 @@ export function analyzeSkillContent(content: string): StaticAnalysisResult {
   const seen = new Set<string>();
   const lines = content.split(/\r?\n/);
   lines.forEach((line, index) => {
-    // Bound the work per line: pathological long lines make some rules
-    // quadratic (an imported file is untrusted and uncapped).
-    const subject = line.length > MAX_ANALYZED_LINE ? line.slice(0, MAX_ANALYZED_LINE) : line;
     for (const rule of RULES) {
-      if (!rule.pattern.test(subject)) continue;
+      if (!rule.pattern.test(line)) continue;
       const key = `${rule.kind}\u0000${String(rule.pattern)}\u0000${index}`;
       if (seen.has(key)) continue;
       seen.add(key);
