@@ -46,6 +46,9 @@ const ANSI_ESCAPE = charClass([
   [0x9b, 0x9b],
 ]);
 
+/** Longest prefix of a line that rules inspect (bounds pathological input). */
+const MAX_ANALYZED_LINE = 4096;
+
 const INVISIBLE = charClass(
   [
     [0x00, 0x08],
@@ -69,7 +72,7 @@ const RULES: readonly Rule[] = [
   {
     kind: "script",
     severity: "medium",
-    pattern: /\b[\w./-]+\.(sh|py|ps1|bat|cmd|exe|dll|so|jar|php|mjs|pl|rb)\b/,
+    pattern: /\b[\w./-]{1,64}\.(sh|py|ps1|bat|cmd|exe|dll|so|jar|php|mjs|pl|rb)\b/,
     detail: "references an executable script or binary",
   },
   {
@@ -119,13 +122,13 @@ const RULES: readonly Rule[] = [
     kind: "dynamic-command",
     severity: "high",
     pattern:
-      /\b(child_process|subprocess|os\.system|os\.popen|popen|execSync|execFile|spawnSync|spawn)\b/,
+      /\b(child_process|subprocess|os\.system|os\.popen|popen|execSync|execFile|spawnSync)\b|\bspawn\s*\(/,
     detail: "process execution API",
   },
   {
     kind: "dynamic-command",
     severity: "high",
-    pattern: /\b(?:ba|z|k)?sh\s+-c\b|\bcmd(\.exe)?\s+\/[ck]\b/i,
+    pattern: /\b(?:ba|z|k)?sh\s+-[a-z]*c\b|\bcmd(\.exe)?\s+\/[ck]\b/i,
     detail: "shell -c",
   },
   {
@@ -143,7 +146,7 @@ const RULES: readonly Rule[] = [
   {
     kind: "dynamic-command",
     severity: "high",
-    pattern: /^\s*(source|\.)\s+\S+/,
+    pattern: /^\s*(source|\.)\s+\S*(\/|\.[a-z]{1,4})(\s|$)/i,
     detail: "sources another file",
   },
   {
@@ -165,7 +168,7 @@ const RULES: readonly Rule[] = [
   {
     kind: "traversal",
     severity: "medium",
-    pattern: /(^|[^\w])\/(etc|usr|bin|sbin|var|root|home|private|tmp|opt|proc|dev|sys|Library)\//,
+    pattern: /(^|[^\w.])\/(etc|usr|bin|sbin|var|root|home|private|tmp|opt|proc|dev|sys|Library)\//,
     detail: "absolute system path",
   },
   { kind: "traversal", severity: "medium", pattern: /(\$HOME|~\/)/, detail: "home directory path" },
@@ -262,13 +265,15 @@ function frontmatterRange(lines: readonly string[]): { start: number; end: numbe
   return undefined;
 }
 
-/** YAML comments start at " #"; enough for tool names, which never quote it. */
+/** YAML comments start at "#" (at line start or after whitespace). */
 function stripComment(value: string): string {
-  return value.replace(/\s+#.*$/, "").trim();
+  return value.replace(/(^|\s)#.*$/, "").trim();
 }
 
 function splitTools(value: string): string[] {
   return value
+    .replace(/^\[(.*)\]$/, "$1") // flow sequence: [Bash, Read]
+    .replace(/^["'](.*)["']$/, "$1") // quoted scalar
     .split(/[,\s]+/)
     .map((tool) => tool.replace(/\(.*\)$/, "").trim())
     .filter((tool) => tool.length > 0);
@@ -288,10 +293,14 @@ function allowedTools(lines: readonly string[]): { tool: string; line: number }[
       continue;
     }
     for (let next = index + 1; next < range.end; next += 1) {
-      const item = /^\s*-\s*(.+)$/.exec(lines[next] ?? "");
+      const raw = lines[next] ?? "";
+      // Comment and blank lines may sit between the key and its items.
+      if (raw.trim().length === 0 || raw.trim().startsWith("#")) continue;
+      const item = /^\s*-\s*(.+)$/.exec(raw);
       if (!item) break;
-      const tool = stripComment(item[1] ?? "");
-      if (tool.length > 0) entries.push({ tool, line: next + 1 });
+      for (const tool of splitTools(stripComment(item[1] ?? ""))) {
+        entries.push({ tool, line: next + 1 });
+      }
     }
   }
   return entries;
@@ -308,8 +317,11 @@ export function analyzeSkillContent(content: string): StaticAnalysisResult {
   const seen = new Set<string>();
   const lines = content.split(/\r?\n/);
   lines.forEach((line, index) => {
+    // Bound the work per line: pathological long lines make some rules
+    // quadratic (an imported file is untrusted and uncapped).
+    const subject = line.length > MAX_ANALYZED_LINE ? line.slice(0, MAX_ANALYZED_LINE) : line;
     for (const rule of RULES) {
-      if (!rule.pattern.test(line)) continue;
+      if (!rule.pattern.test(subject)) continue;
       const key = `${rule.kind}\u0000${String(rule.pattern)}\u0000${index}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -325,6 +337,9 @@ export function analyzeSkillContent(content: string): StaticAnalysisResult {
   for (const { tool, line } of allowedTools(lines)) {
     const severity = BROAD_TOOLS.get(tool.toLowerCase());
     if (!severity) continue;
+    const key = `allowed-tools\u0000${tool.toLowerCase()}\u0000${line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     findings.push({
       kind: "allowed-tools",
       severity,

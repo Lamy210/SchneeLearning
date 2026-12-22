@@ -64,21 +64,39 @@ describe("skill static analysis", () => {
     expect(kinds("family 👨‍👩‍👧")).toEqual([]);
   });
 
-  it("parses allowed-tools in inline and block form, ignoring comments", () => {
+  it("parses allowed-tools in inline, flow, quoted and block form, ignoring comments", () => {
     const inline = analyzeSkillContent("---\nname: x\nallowed-tools: Bash(*)\n---\n");
     expect(inline.findings).toEqual([
       expect.objectContaining({ kind: "allowed-tools", severity: "high" }),
     ]);
+    expect(
+      analyzeSkillContent("---\nname: x\nallowed-tools: [Bash, Read]\n---\n").findings,
+    ).toHaveLength(1);
+    expect(
+      analyzeSkillContent('---\nname: x\nallowed-tools: "Bash, Read"\n---\n').findings,
+    ).toHaveLength(1);
     const block = analyzeSkillContent(
       "---\nname: x\nallowed-tools:\n  - Read\n  - WebFetch\n---\n",
     );
     expect(block.findings).toEqual([
       expect.objectContaining({ kind: "allowed-tools", severity: "medium", line: 5 }),
     ]);
+    const commentedBlock = analyzeSkillContent(
+      "---\nname: x\nallowed-tools: # tools\n  # review these\n\n  - Bash(git:*)\n---\n",
+    );
+    expect(commentedBlock.findings).toEqual([
+      expect.objectContaining({ kind: "allowed-tools", severity: "high", line: 6 }),
+    ]);
     expect(
       analyzeSkillContent("---\nname: x\nallowed-tools: Read # no shell\n---\n").findings,
     ).toEqual([]);
     expect(analyzeSkillContent("---\nname: x\nallowed-tools: Read\n---\n").findings).toEqual([]);
+  });
+
+  it("does not flag ordinary prose as execution", () => {
+    expect(kinds("source code is in src/")).toEqual([]);
+    expect(kinds("workers spawn tasks")).toEqual([]);
+    expect(kinds("the SCP Foundation wiki")).toEqual([]);
   });
 
   it("escapes invisible characters in the evidence", () => {
