@@ -29,19 +29,24 @@ export interface RevalidateSkillOptions {
   /**
    * Latest governance-chain decision for the subject
    * (`subjectGovernanceState`). A revocation blocks even when the record still
-   * looks active, because an `rv_` entry does not rewrite the record.
+   * looks active, because an `rv_` entry does not rewrite the record. "none"
+   * means no chain decision, so the registry approval governs; callers pass
+   * this fresh at each stage.
    */
   governanceState?: "approved" | "revoked" | "none";
   /**
    * sha256 of the delivered SKILL.md bytes - the input that produced
    * `record.contentHash` - or undefined when the artifact cannot be read
-   * (which blocks: an unverified artifact must not execute).
+   * (which blocks: an unverified artifact must not execute). Known limitation:
+   * contentHash is defined over all artifact files, but only SKILL.md is
+   * covered here until the multi-file canonicalization is stored.
    */
   skillFileHash: string | undefined;
   now?: string;
 }
 
 export interface RevalidationResult {
+  /** Invariant: ok is true exactly when reasons is empty. */
   ok: boolean;
   reasons: string[];
 }
@@ -83,7 +88,9 @@ export function revalidateExecutableSkill(options: RevalidateSkillOptions): Reva
   }
   if (!approval) {
     reasons.push("missing approval");
-  } else if (!Number.isNaN(nowMs)) {
+  } else {
+    // Activation validated the R2-only guards (human proof, approver/generator
+    // separation); this stage re-checks the binding, not those rules.
     const mismatch = approvalBindingMismatch(record, approval, nowMs);
     if (mismatch) reasons.push(mismatch);
   }

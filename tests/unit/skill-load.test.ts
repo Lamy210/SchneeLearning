@@ -164,13 +164,15 @@ describe("executable skill revalidation (SKL-012)", () => {
     // An unparsable clock must not silently skip the expiry check.
     const badClock = revalidateExecutableSkill({
       delivered,
-      current: current({ approval: approval({ expiresAt: "2026-12-01T00:00:00.000Z" }) }),
+      current: current({
+        approval: approval({ subjectVersion: 2, expiresAt: "2026-12-01T00:00:00.000Z" }),
+      }),
       isAuthorized: authorized,
       skillFileHash,
       now: "not-a-date",
     });
     expect(badClock.ok).toBe(false);
-    expect(badClock.reasons).toContain("invalid clock");
+    expect(badClock.reasons).toEqual(expect.arrayContaining(["invalid clock", "approval version"]));
   });
 
   it("blocks unauthorized principals, changed artifacts and unreadable artifacts", () => {
@@ -226,5 +228,7 @@ describe("approval binding", () => {
     expect(approvalBindingMismatch(skill, { ...base, expiresAt: "soon" }, NOW_MS)).toBe(
       "approval expired",
     );
+    // So does an unparsable clock.
+    expect(approvalBindingMismatch(skill, base, Number.NaN)).toBe("approval expired");
   });
 });

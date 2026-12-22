@@ -88,7 +88,8 @@ export function approvalBindingMismatch(
   if (approval.approvalEpoch !== record.approvalEpoch) return "approval epoch";
   if (approval.risk !== record.risk) return "approval risk";
   const expiry = Date.parse(approval.expiresAt);
-  if (Number.isNaN(expiry) || expiry <= nowMs) return "approval expired";
+  // An unparsable expiry or clock fails closed as expired.
+  if (Number.isNaN(nowMs) || Number.isNaN(expiry) || expiry <= nowMs) return "approval expired";
   return undefined;
 }
 
