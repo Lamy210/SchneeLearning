@@ -134,6 +134,15 @@ export function openDatabase(path: string): DatabaseSync {
   db.exec(
     "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
   );
+  if (path !== ":memory:") {
+    const mode = db.prepare("PRAGMA journal_mode").get() as { journal_mode?: string } | undefined;
+    if (mode?.journal_mode !== "wal") {
+      db.close();
+      // DATA-015 requires WAL; running in rollback mode would silently weaken
+      // concurrent access.
+      throw new Error(`WAL mode unavailable for ${path}: ${mode?.journal_mode ?? "unknown"}`);
+    }
+  }
   return db;
 }
 

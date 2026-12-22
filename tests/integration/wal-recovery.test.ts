@@ -30,12 +30,15 @@ describe("WAL crash recovery", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-wal-"));
     const databasePath = join(dir, "schnee.db");
     const db = openDatabase(databasePath);
+    let spilled = false;
     try {
       migrate(db);
-      appendEvent(db, input);
+      const committed = appendEvent(db, input).event.eventKey;
 
       // An uncommitted transaction with a payload large enough to spill pages
       // into the WAL, as a crashed process would leave them.
+      const walPath = `${databasePath}-wal`;
+      const walBefore = statSync(walPath).size;
       db.exec("BEGIN IMMEDIATE");
       db.prepare(
         `INSERT INTO events (id, event_key, type, session_id, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
@@ -53,8 +56,10 @@ describe("WAL crash recovery", () => {
         JSON.stringify({ text: "x".repeat(4 * 1024 * 1024) }),
         JSON.stringify({ applied: false, detectors: [], fields: [], classification: "D1" }),
       );
-      const walBytes = statSync(`${databasePath}-wal`).size;
-      expect(walBytes).toBeGreaterThan(0);
+      // Whether uncommitted pages reach the WAL before commit depends on the
+      // SQLite build's page-cache behaviour (they do under Node's node:sqlite).
+      // When they do, the recovery assertions below are what prove they were discarded.
+      spilled = statSync(walPath).size > walBefore;
 
       // Snapshot the files as a crash would leave them, then roll back.
       const crashDir = join(dir, "crash");
@@ -62,17 +67,23 @@ describe("WAL crash recovery", () => {
       copyFileSync(databasePath, join(crashDir, "schnee.db"));
       copyFileSync(`${databasePath}-wal`, join(crashDir, "schnee.db-wal"));
       db.exec("ROLLBACK");
+
+      const recovered = openDatabase(join(crashDir, "schnee.db"));
+      try {
+        const keys = (
+          recovered.prepare("SELECT event_key FROM events").all() as {
+            event_key: string;
+          }[]
+        ).map((row) => row.event_key);
+        expect(keys).toEqual([committed]);
+        if (spilled) expect(keys).not.toContain("key-crashed");
+        expect(countEvents(recovered)).toBe(1);
+        expect(integrityCheck(recovered)).toBe("ok");
+      } finally {
+        recovered.close();
+      }
     } finally {
       db.close();
-    }
-
-    const recovered = openDatabase(join(dir, "crash", "schnee.db"));
-    try {
-      // The uncommitted event is gone, the committed one survives, no corruption.
-      expect(countEvents(recovered)).toBe(1);
-      expect(integrityCheck(recovered)).toBe("ok");
-    } finally {
-      recovered.close();
     }
   });
 });

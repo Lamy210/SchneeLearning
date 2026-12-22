@@ -28,11 +28,21 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 export async function runWorker(options: WorkerCommandOptions): Promise<void> {
   const max = options.once === true ? 1 : (options.maxJobs ?? Number.POSITIVE_INFINITY);
   const idleMs = options.idleMs ?? 1000;
+  const watch = options.watch === true && options.once !== true;
   let done = 0;
   while (done < max && !options.signal?.aborted) {
-    const result = runWorkerOnce({ cwd: options.cwd });
+    let result: ReturnType<typeof runWorkerOnce>;
+    try {
+      result = runWorkerOnce({ cwd: options.cwd });
+    } catch (error) {
+      // A watch loop survives a bad job; a one-shot run still fails loudly.
+      if (!watch || options.signal?.aborted) throw error;
+      console.error(error instanceof Error ? error.message : String(error));
+      await sleep(idleMs, options.signal);
+      continue;
+    }
     if (!result.processed) {
-      if (options.watch !== true || options.once === true) break;
+      if (!watch) break;
       await sleep(idleMs, options.signal);
       continue;
     }
@@ -40,7 +50,6 @@ export async function runWorker(options: WorkerCommandOptions): Promise<void> {
       `processed ${result.jobType ?? "job"} ${result.jobId ?? ""} ${result.detail ?? ""}`.trim(),
     );
     done += 1;
-    if (options.once === true) break;
     // A macrotask yield lets SIGINT/SIGTERM handlers run between jobs.
     await sleep(0);
   }

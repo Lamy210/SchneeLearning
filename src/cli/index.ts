@@ -191,9 +191,15 @@ workerCommand.action(async () => {
   }>();
   const maxJobs = options.maxJobs !== undefined ? Number(options.maxJobs) : undefined;
   const controller = new AbortController();
-  const stop = () => controller.abort();
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  let stoppedBy: NodeJS.Signals | undefined;
+  const stop = (signal: NodeJS.Signals) => {
+    stoppedBy = signal;
+    controller.abort();
+  };
+  const onInt = () => stop("SIGINT");
+  const onTerm = () => stop("SIGTERM");
+  process.once("SIGINT", onInt);
+  process.once("SIGTERM", onTerm);
   try {
     await runWorker({
       cwd: resolve(options.cwd),
@@ -206,8 +212,12 @@ workerCommand.action(async () => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
+    process.off("SIGINT", onInt);
+    process.off("SIGTERM", onTerm);
+    // A signal-terminated worker keeps the conventional shell status.
+    if (stoppedBy !== undefined && process.exitCode === undefined) {
+      process.exitCode = stoppedBy === "SIGINT" ? 130 : 143;
+    }
   }
 });
 
