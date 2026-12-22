@@ -91,6 +91,7 @@ export * from "./sharing/cache.js";
 export * from "./sharing/git-sync.js";
 export * from "./sharing/records.js";
 export * from "./sharing/sync.js";
+export * from "./skill/consistency.js";
 export * from "./skill/evolution.js";
 export * from "./skill/external-cache.js";
 export * from "./skill/external-catalog.js";
