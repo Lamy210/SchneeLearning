@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { type CurrentSkillState, revalidateExecutableSkill } from "../../src/skill/load.js";
-import type { ApprovalBinding, SkillVersionRecord } from "../../src/skill/record.js";
+import {
+  type ApprovalBinding,
+  approvalBindingMismatch,
+  type SkillVersionRecord,
+} from "../../src/skill/record.js";
 
 const NOW = "2026-12-23T00:00:00.000Z";
+const NOW_MS = Date.parse(NOW);
 
 function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
   return {
@@ -55,10 +60,12 @@ const delivered = {
   id: "sk_a",
   version: 3,
   contentHash: "a".repeat(64),
+  manifestDigest: "b".repeat(64),
   approvalEpoch: 2,
 };
 
 const authorized = () => true;
+const skillFileHash = delivered.contentHash;
 
 describe("executable skill revalidation (SKL-012)", () => {
   it("allows a current, approved and authorized skill", () => {
@@ -67,7 +74,7 @@ describe("executable skill revalidation (SKL-012)", () => {
         delivered,
         current: current(),
         isAuthorized: authorized,
-        artifactHash: delivered.contentHash,
+        skillFileHash,
         now: NOW,
       }),
     ).toEqual({ ok: true, reasons: [] });
@@ -75,7 +82,12 @@ describe("executable skill revalidation (SKL-012)", () => {
 
   it("fails closed when the skill is gone", () => {
     expect(
-      revalidateExecutableSkill({ delivered, current: undefined, isAuthorized: authorized }),
+      revalidateExecutableSkill({
+        delivered,
+        current: undefined,
+        isAuthorized: authorized,
+        skillFileHash,
+      }),
     ).toEqual({ ok: false, reasons: ["skill is no longer in the registry"] });
   });
 
@@ -87,10 +99,12 @@ describe("executable skill revalidation (SKL-012)", () => {
           status: "revoked",
           version: 4,
           contentHash: "c".repeat(64),
+          manifestDigest: "d".repeat(64),
           approvalEpoch: 3,
         }),
       }),
       isAuthorized: authorized,
+      skillFileHash,
       now: NOW,
     });
     expect(result.ok).toBe(false);
@@ -99,16 +113,32 @@ describe("executable skill revalidation (SKL-012)", () => {
         "status revoked",
         "version changed since delivery",
         "content changed since delivery",
+        "manifest changed since delivery",
         "approval epoch changed",
       ]),
     );
   });
 
-  it("blocks missing, expired, mismatched approvals", () => {
+  it("blocks a changed id and a governance revocation", () => {
+    const result = revalidateExecutableSkill({
+      delivered,
+      current: current({ record: record({ id: "sk_other" }) }),
+      isAuthorized: authorized,
+      governanceState: "revoked",
+      skillFileHash,
+      now: NOW,
+    });
+    expect(result.reasons).toEqual(
+      expect.arrayContaining(["skill id changed", "revoked by governance"]),
+    );
+  });
+
+  it("blocks missing, expired, mismatched approvals and an unparsable clock", () => {
     const missing = revalidateExecutableSkill({
       delivered,
       current: current({ approval: undefined }),
       isAuthorized: authorized,
+      skillFileHash,
       now: NOW,
     });
     expect(missing.reasons).toContain("missing approval");
@@ -117,6 +147,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current({ approval: approval({ expiresAt: "2026-12-01T00:00:00.000Z" }) }),
       isAuthorized: authorized,
+      skillFileHash,
       now: NOW,
     });
     expect(expired.reasons).toContain("approval expired");
@@ -125,17 +156,29 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current({ approval: approval({ subjectVersion: 2 }) }),
       isAuthorized: authorized,
+      skillFileHash,
       now: NOW,
     });
     expect(rebound.reasons).toContain("approval version");
+
+    // An unparsable clock must not silently skip the expiry check.
+    const badClock = revalidateExecutableSkill({
+      delivered,
+      current: current({ approval: approval({ expiresAt: "2026-12-01T00:00:00.000Z" }) }),
+      isAuthorized: authorized,
+      skillFileHash,
+      now: "not-a-date",
+    });
+    expect(badClock.ok).toBe(false);
+    expect(badClock.reasons).toContain("invalid clock");
   });
 
-  it("blocks unauthorized principals and changed artifacts", () => {
+  it("blocks unauthorized principals, changed artifacts and unreadable artifacts", () => {
     const result = revalidateExecutableSkill({
       delivered,
       current: current(),
       isAuthorized: () => false,
-      artifactHash: "d".repeat(64),
+      skillFileHash: "d".repeat(64),
       now: NOW,
     });
     expect(result.ok).toBe(false);
@@ -143,5 +186,45 @@ describe("executable skill revalidation (SKL-012)", () => {
       "artifact on disk does not match the approved content",
       "unauthorized",
     ]);
+
+    const unreadable = revalidateExecutableSkill({
+      delivered,
+      current: current(),
+      isAuthorized: authorized,
+      skillFileHash: undefined,
+      now: NOW,
+    });
+    expect(unreadable.reasons).toContain("skill file hash unavailable");
+  });
+});
+
+describe("approval binding", () => {
+  it("reports the first field that does not bind the record", () => {
+    const skill = record();
+    const base = approval();
+    expect(approvalBindingMismatch(skill, base, NOW_MS)).toBeUndefined();
+    expect(approvalBindingMismatch(skill, { ...base, subjectId: "sk_x" }, NOW_MS)).toBe(
+      "approval subject",
+    );
+    expect(approvalBindingMismatch(skill, { ...base, subjectVersion: 2 }, NOW_MS)).toBe(
+      "approval version",
+    );
+    expect(approvalBindingMismatch(skill, { ...base, contentHash: "c".repeat(64) }, NOW_MS)).toBe(
+      "approval content",
+    );
+    expect(
+      approvalBindingMismatch(skill, { ...base, manifestDigest: "d".repeat(64) }, NOW_MS),
+    ).toBe("approval manifest");
+    expect(approvalBindingMismatch(skill, { ...base, approvalEpoch: 1 }, NOW_MS)).toBe(
+      "approval epoch",
+    );
+    expect(approvalBindingMismatch(skill, { ...base, risk: "R2" }, NOW_MS)).toBe("approval risk");
+    expect(
+      approvalBindingMismatch(skill, { ...base, expiresAt: "2026-12-01T00:00:00.000Z" }, NOW_MS),
+    ).toBe("approval expired");
+    // An unparsable expiry fails closed as expired.
+    expect(approvalBindingMismatch(skill, { ...base, expiresAt: "soon" }, NOW_MS)).toBe(
+      "approval expired",
+    );
   });
 });

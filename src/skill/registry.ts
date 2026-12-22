@@ -10,8 +10,11 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
-import type { ApprovalBinding, SkillVersionRecord } from "./record.js";
-import { approvalBindingMismatch } from "./record.js";
+import {
+  type ApprovalBinding,
+  approvalBindingMismatch,
+  type SkillVersionRecord,
+} from "./record.js";
 
 export const SKILL_MANIFEST_FILE = "schnee-skills.json";
 export const SKILL_ENTRY_FILE = "SKILL.md";

@@ -9,6 +9,7 @@ export interface DeliveredSkill {
   id: string;
   version: number;
   contentHash: string;
+  manifestDigest: string;
   approvalEpoch: number;
 }
 
@@ -25,8 +26,18 @@ export interface RevalidateSkillOptions {
   current: CurrentSkillState | undefined;
   /** Resolved authority check (principal grants); must be explicit. */
   isAuthorized: (record: SkillVersionRecord) => boolean;
-  /** Hash of the artifact on disk, when it can be read. */
-  artifactHash?: string;
+  /**
+   * Latest governance-chain decision for the subject
+   * (`subjectGovernanceState`). A revocation blocks even when the record still
+   * looks active, because an `rv_` entry does not rewrite the record.
+   */
+  governanceState?: "approved" | "revoked" | "none";
+  /**
+   * sha256 of the delivered SKILL.md bytes - the input that produced
+   * `record.contentHash` - or undefined when the artifact cannot be read
+   * (which blocks: an unverified artifact must not execute).
+   */
+  skillFileHash: string | undefined;
   now?: string;
 }
 
@@ -36,17 +47,21 @@ export interface RevalidationResult {
 }
 
 /**
- * Re-checks validity, approval binding and authority right before a managed
- * load and again right before execution (SKL-012). The caller supplies a fresh
- * registry read for each stage; anything unavailable, changed or unparsable is
- * reported and blocks the action.
+ * Re-checks validity, approval binding, governance and authority right before
+ * a managed load and again right before execution (SKL-012). The caller
+ * supplies a fresh registry read and governance state for each stage;
+ * anything unavailable, changed or unparsable blocks the action. Supersession
+ * is visible through the record status (atomic replacement), and the approval
+ * binding reports its first failing field.
  */
 export function revalidateExecutableSkill(options: RevalidateSkillOptions): RevalidationResult {
   const current = options.current;
   if (!current) return { ok: false, reasons: ["skill is no longer in the registry"] };
-  const nowMs = Date.parse(options.now ?? new Date().toISOString());
   const { record, approval } = current;
   const reasons: string[] = [];
+
+  const nowMs = options.now === undefined ? Date.now() : Date.parse(options.now);
+  if (Number.isNaN(nowMs)) reasons.push("invalid clock");
 
   if (record.id !== options.delivered.id) reasons.push("skill id changed");
   if (record.status !== "active") reasons.push(`status ${record.status}`);
@@ -54,19 +69,25 @@ export function revalidateExecutableSkill(options: RevalidateSkillOptions): Reva
   if (record.contentHash !== options.delivered.contentHash) {
     reasons.push("content changed since delivery");
   }
+  if (record.manifestDigest !== options.delivered.manifestDigest) {
+    reasons.push("manifest changed since delivery");
+  }
   if (record.approvalEpoch !== options.delivered.approvalEpoch) {
     reasons.push("approval epoch changed");
   }
-  if (options.artifactHash !== undefined && options.artifactHash !== record.contentHash) {
+  if (options.governanceState === "revoked") reasons.push("revoked by governance");
+  if (options.skillFileHash === undefined) {
+    reasons.push("skill file hash unavailable");
+  } else if (options.skillFileHash !== record.contentHash) {
     reasons.push("artifact on disk does not match the approved content");
   }
   if (!approval) {
     reasons.push("missing approval");
-  } else {
+  } else if (!Number.isNaN(nowMs)) {
     const mismatch = approvalBindingMismatch(record, approval, nowMs);
     if (mismatch) reasons.push(mismatch);
   }
   if (!options.isAuthorized(record)) reasons.push("unauthorized");
 
-  return { ok: reasons.length === 0, reasons };
+  return reasons.length === 0 ? { ok: true, reasons } : { ok: false, reasons };
 }
