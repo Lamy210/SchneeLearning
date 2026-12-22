@@ -1,8 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runHookPreflight } from "../../hooks/preflight.js";
-import { hasFts5, integrityCheck, openDatabase, schemaVersion } from "../../memory/local/db.js";
+import {
+  hasFts5,
+  integrityCheck,
+  MIGRATIONS,
+  openDatabase,
+  schemaVersion,
+} from "../../memory/local/db.js";
+import { localDatabasePath } from "../../memory/local/paths.js";
 import { parseConfig } from "../../shared/config.js";
 
 export interface DoctorCheck {
@@ -73,17 +80,30 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
     });
   }
 
-  const databasePath = join(options.cwd, ".schnee", "local", "schnee.db");
+  const databasePath = localDatabasePath(options.cwd);
   if (existsSync(databasePath)) {
+    // Measure the WAL before opening: closing the last connection checkpoints it.
+    const walBytes = statSync(`${databasePath}-wal`, { throwIfNoEntry: false })?.size ?? 0;
     try {
       const db = openDatabase(databasePath);
       try {
         const integrity = integrityCheck(db);
+        const version = schemaVersion(db);
+        const latest = MIGRATIONS.at(-1)?.id;
         checks.push({
           name: "database",
           ok: integrity === "ok",
           blocking: true,
-          detail: `${databasePath} (${schemaVersion(db) ?? "no migrations"})`,
+          detail: `${databasePath} (${version ?? "no migrations"})`,
+        });
+        checks.push({
+          name: "schema",
+          ok: version === latest,
+          blocking: false,
+          detail:
+            version === latest
+              ? `${version ?? "none"} (latest)`
+              : `${version ?? "none"} (latest ${latest ?? "none"})`,
         });
       } finally {
         db.close();
@@ -106,6 +126,30 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
       });
     } finally {
       probe.close();
+    }
+    // DATA-016/DATA-015: WAL growth and free disk space are operational risks.
+    checks.push({
+      name: "wal",
+      ok: walBytes < 64 * 1024 * 1024,
+      blocking: false,
+      detail: `${walBytes} bytes`,
+    });
+    try {
+      const stats = statfsSync(dirname(databasePath));
+      const freeBytes = stats.bavail * stats.bsize;
+      checks.push({
+        name: "disk",
+        ok: freeBytes > 100 * 1024 * 1024,
+        blocking: true,
+        detail: `${Math.round(freeBytes / 1024 ** 2)}MB free`,
+      });
+    } catch (error) {
+      checks.push({
+        name: "disk",
+        ok: false,
+        blocking: false,
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   } else {
     checks.push({

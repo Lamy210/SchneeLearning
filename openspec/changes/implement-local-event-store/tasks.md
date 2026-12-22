@@ -22,9 +22,9 @@
 
 ## 4. 保持とバックアップ
 
-- [ ] 4.1 保護レコード検査付きの `prune` を実装する。
-- [ ] 4.2 `backup`（オンラインバックアップAPI）+ `backup verify` + `restore` を実装する。
-- [ ] 4.3 `doctor` に整合性、スキーマ版、WALサイズ、ディスク空きの確認を追加する。
+- [x] 4.1 保護レコード検査付きの `prune` を実装する。（`purgeRetention` は有効ジョブのアンカーイベントを保護、`schnee prune --before <date> [--dry-run]`、tests/integration/prune-cli.test.ts）
+- [x] 4.2 `backup`（オンラインバックアップAPI）+ `backup verify` + `restore` を実装する。（`src/memory/local/backup.ts` の `VACUUM INTO` スナップショット + integrity_check、`schnee backup` / `backup verify <file>` / `restore <file> --yes`、tests/integration/backup-restore.test.ts）
+- [x] 4.3 `doctor` に整合性、スキーマ版、WALサイズ、ディスク空きの確認を追加する。（integrity_check・schema版に加え WAL サイズと空き容量を報告）
 
 ## 5. 検証
 

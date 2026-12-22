@@ -23,6 +23,7 @@ import {
   runAdaptiveStatus,
 } from "./commands/adaptive.js";
 import { runAnalyticsDashboard, runAnalyticsReport } from "./commands/analytics.js";
+import { runBackup, runBackupVerify, runRestore } from "./commands/backup.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
@@ -30,6 +31,7 @@ import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
 import { runMemoryCommit } from "./commands/memory-commit.js";
+import { runPrune } from "./commands/prune.js";
 import { runSync } from "./commands/sync.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
 import { runWorker } from "./commands/worker.js";
@@ -67,6 +69,97 @@ doctorCommand.action(() => {
     console.log(`${mark.padEnd(4)} ${check.name.padEnd(9)} ${check.detail}`);
   }
   process.exitCode = report.ok ? 0 : 1;
+});
+
+const backupCommand = program
+  .command("backup")
+  .description("create a consistent backup of the local database")
+  .option("--out <dir>", "backup directory")
+  .option("--cwd <path>", "working directory", process.cwd());
+backupCommand.action(() => {
+  const options = backupCommand.opts<{ out?: string; cwd: string }>();
+  const cwd = resolve(options.cwd);
+  try {
+    const result = runBackup({
+      cwd,
+      // Relative paths are relative to --cwd, like the database itself.
+      ...(options.out ? { out: resolve(cwd, options.out) } : {}),
+    });
+    console.log(
+      `backup: ${result.path} (${result.bytes} bytes, schema ${result.schemaVersion ?? "none"})`,
+    );
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const backupVerifyCommand = backupCommand
+  .command("verify")
+  .argument("<file>", "backup file")
+  .description("verify a backup file without restoring it");
+backupVerifyCommand.action(() => {
+  const file = backupVerifyCommand.args[0] ?? "";
+  try {
+    const result = runBackupVerify(file);
+    console.log(
+      `${result.ok ? "ok" : "FAIL"} ${result.path} integrity=${result.integrity} schema=${result.schemaVersion ?? "none"}`,
+    );
+    if (!result.ok) process.exitCode = 1;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const restoreCommand = program
+  .command("restore")
+  .argument("<file>", "verified backup file")
+  .description("replace the local database with a verified backup")
+  .option("--yes", "actually replace the database", false)
+  .option("--cwd <path>", "working directory", process.cwd());
+restoreCommand.action(() => {
+  const options = restoreCommand.opts<{ yes: boolean; cwd: string }>();
+  const cwd = resolve(options.cwd);
+  const file = resolve(cwd, restoreCommand.args[0] ?? "");
+  try {
+    const result = runRestore({ cwd, file, yes: options.yes });
+    if (!result.restored) {
+      console.log(`backup verified; re-run with --yes to restore ${file}`);
+      return;
+    }
+    console.log(`restored: ${file}`);
+    if (result.safetyBackup) console.log(`previous database backed up to ${result.safetyBackup}`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const pruneCommand = program
+  .command("prune")
+  .description("apply retention to the local event store")
+  .option("--before <date>", "delete events recorded before this ISO date")
+  .option("--dry-run", "report what would be deleted", false)
+  .option("--cwd <path>", "working directory", process.cwd());
+pruneCommand.action(() => {
+  const options = pruneCommand.opts<{ before?: string; dryRun: boolean; cwd: string }>();
+  try {
+    const result = runPrune({
+      cwd: resolve(options.cwd),
+      ...(options.before ? { before: options.before } : {}),
+      dryRun: options.dryRun,
+    });
+    console.log(
+      `${result.dryRun ? "would delete" : "deleted"} ${result.deletedEvents} events, cleared ${result.clearedPayloads} payloads, kept ${result.keptForJobs} events for active jobs`,
+    );
+    console.log(
+      `cutoffs: events ${result.cutoffs.events}, raw sessions ${result.cutoffs.rawSessions}`,
+    );
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 });
 
 const verifyCommand = program
