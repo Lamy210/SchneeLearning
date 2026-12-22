@@ -1,6 +1,6 @@
 ## 1. レジストリと標準形式
 
-- [x] 1.1 `SkillRecord` スキーマと `schnee.skill.json` の直列化を実装する。（`src/skill/sidecar.ts` の `skillVersionRecordSchema` / `parseSkillSidecar` / `serializeSkillSidecar`、tests/unit/skill-sidecar.test.ts）
+- [ ] 1.1 `SkillRecord` スキーマと `schnee.skill.json` の直列化を実装する。
 - [x] 1.2 標準のみのfrontmatterと名前検証を伴う `SKILL.md` の解析/生成を実装する。（`src/skill/skill-md.ts` の `parseSkillMd` / `renderSkillMd`、tests/unit/skill-md.test.ts）
 - [ ] 1.3 `SKILL.md` + 参照ファイルの `contentHash` を計算し、ガバナンス射影（contentHash + scope + capabilities + risk + appliesWhen）の承認ハッシュを保存する。
 - [ ] 1.4 有効/無効な名前とサイドカー分離のゴールデンテストを追加する。
