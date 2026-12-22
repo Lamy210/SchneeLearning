@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 import { sha256 } from "../shared/hash.js";
 import type { ExternalSkillProvenance, InstalledExternalSkill } from "./external-catalog.js";
+import { analyzeSkillContent } from "./static-analysis.js";
 
 export const PROVENANCE_FILE = "provenance.json";
 export const SKILL_FILE = "SKILL.md";
@@ -71,6 +72,7 @@ export class ExternalSkillCache {
       status: "quarantined",
       executable: false,
       content,
+      analysis: analyzeSkillContent(content),
       provenance,
       directory,
     };

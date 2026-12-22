@@ -17,7 +17,7 @@
 ## 3. 外部Skill
 
 - [ ] 3.1 取込（URL、コミット、ライセンス、ハッシュ）→ 検疫。
-- [ ] 3.2 静的解析: スクリプト、ネットワーク、動的コマンド、トラバーサル、難読化、`allowed-tools`。
+- [x] 3.2 静的解析: スクリプト、ネットワーク、動的コマンド、トラバーサル、難読化、`allowed-tools`。（`src/skill/static-analysis.ts` の `analyzeSkillContent`、取込・キャッシュ読込時に添付、tests/unit/skill-static-analysis.test.ts）
 - [ ] 3.3 上流をピン留めし、明示更新時に再レビューを要求する。
 - [ ] 3.4 人間承認と最小権限付与。
 
