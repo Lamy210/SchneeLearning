@@ -169,6 +169,32 @@ export function failJob(
   });
 }
 
+export type CancelResult = "cancelled" | "not-found" | "already-finished";
+
+/**
+ * Cancels a queued or leased job. A cancelled lease can no longer be
+ * completed or failed (the state guard acts like a fence), so a worker's late
+ * writes are rejected.
+ */
+export function cancelJob(
+  db: DatabaseSync,
+  id: string,
+  options: { now?: Date } = {},
+): CancelResult {
+  const now = (options.now ?? new Date()).toISOString();
+  const result = db
+    .prepare(
+      `UPDATE jobs SET state = 'cancelled', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+       WHERE id = ? AND state IN ('pending','leased','running')`,
+    )
+    .run(now, id);
+  if (Number(result.changes) === 1) return "cancelled";
+  const row = db.prepare("SELECT state FROM jobs WHERE id = ?").get(id) as
+    | { state: string }
+    | undefined;
+  return row ? "already-finished" : "not-found";
+}
+
 /** Returns expired leases to pending; the next lease gets a new fencing token. */
 export function recoverExpiredJobs(db: DatabaseSync, now: Date = new Date()): number {
   const nowIso = now.toISOString();

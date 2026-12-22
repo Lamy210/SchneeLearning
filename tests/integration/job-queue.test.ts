@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
 import {
+  cancelJob,
   completeJob,
   enqueueJob,
   failJob,
@@ -99,5 +100,21 @@ describe("job recovery", () => {
     const second = leaseJob(db, "worker-b");
     expect(second).toBeDefined();
     expect(failJob(db, first, "late")).toBe("stale");
+  });
+
+  it("cancels pending and leased jobs and fences the old lease", () => {
+    const pending = enqueueJob(db, { type: "t", idempotencyKey: "k1", payload: {} });
+    expect(cancelJob(db, pending.id)).toBe("cancelled");
+    expect(leaseJob(db, "worker-a")).toBeUndefined();
+    expect(cancelJob(db, pending.id)).toBe("already-finished");
+    expect(cancelJob(db, "missing")).toBe("not-found");
+
+    const leased = enqueueJob(db, { type: "t", idempotencyKey: "k2", payload: {} });
+    const job = leaseJob(db, "worker-a");
+    if (!job) throw new Error("expected a lease");
+    expect(cancelJob(db, leased.id)).toBe("cancelled");
+    // The cancelled lease cannot report success or failure any more.
+    expect(completeJob(db, job)).toBe(false);
+    expect(failJob(db, job, "late")).toBe("stale");
   });
 });
