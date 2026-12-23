@@ -47,6 +47,6 @@
 
 - [x] 7.1 stdio MCPサーバーの起動とシャットダウンを実装する。
 - [ ] 7.2 `search` と `knowledge.get` ツールをスキーマ付きで実装する。
-- [ ] 7.3 Principal認可・有効性フィルタ・タイムアウト・縮退を強制する。
+- [x] 7.3 Principal認可・有効性フィルタ・タイムアウト・縮退を強制する。（認可/有効性は `createLocalBackend` のスコープ束縛、タイムアウトは `McpServerOptions.timeoutMs`（既定5秒）、失敗・タイムアウト時は isError の縮退結果、tests/unit/mcp-server.test.ts）
 - [x] 7.4 承認系ツールを公開しないことをテストする。
 - [ ] 7.5 クライアント未接続でもCLIが動作することを確認する。
