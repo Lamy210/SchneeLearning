@@ -48,6 +48,8 @@ describe("no-answer threshold (SRCH-038)", () => {
   });
 
   it("does not let an unfloored dense hit suppress a supported answer", () => {
+    // The dense hit may still be returned as context (like a weak trigram
+    // hit); it only must not decide the no-answer question.
     const { db, engine } = setup();
     try {
       engine.upsertDocument({
@@ -75,7 +77,13 @@ describe("no-answer threshold (SRCH-038)", () => {
         dense: { modelId: "fake", queryVector: new Float32Array([1, 0]) },
       });
       expect(response.noAnswer).toBe(false);
-      expect(response.hits.map((hit) => hit.documentId)).toContain("d1");
+      const ids = response.hits.map((hit) => hit.documentId);
+      expect(ids).toContain("d1");
+      // The unfloored dense hit is still ranked (and returned) but carries no evidence.
+      expect(ids).toContain("d0");
+      expect(
+        response.hits.find((hit) => hit.documentId === "d0")?.arms.map((arm) => arm.arm),
+      ).toEqual(["dense"]);
     } finally {
       db.close();
     }

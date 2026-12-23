@@ -78,9 +78,10 @@ export interface SearchResponse {
   };
   hits: SearchHit[];
   /**
-   * True when the top ranked match is not supported by a strong arm; hits is
-   * empty then. Decided on the ranked candidates, so a concurrent revocation
-   * or a tight token budget can still leave hits empty.
+   * True when the top ranked supported match is not backed by a strong arm;
+   * hits is empty then. It is decided on the ranked candidates, so the inverse
+   * does not hold: hits can also be empty while noAnswer is false (a
+   * concurrent revocation or a tight token budget).
    */
   noAnswer: boolean;
   truncated: boolean;
