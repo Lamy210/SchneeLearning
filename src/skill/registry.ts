@@ -212,7 +212,17 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   for (const { record, approval } of exportable) {
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
-    const body = render(record);
+    let body: string;
+    try {
+      body = render(record);
+    } catch (error) {
+      // One unrenderable skill must not abort the whole export.
+      skipped.push({
+        id: record.id,
+        reason: `not renderable: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      continue;
+    }
     const fileHash = sha256(body);
     if (existsSync(path)) {
       const existing = sha256(readFileSync(path, "utf8"));
