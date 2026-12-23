@@ -309,6 +309,66 @@ describe("skill export", () => {
   });
 });
 
+describe("delivery modes (SKL-012)", () => {
+  function setup() {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([
+      { record: record(), approval: approval() },
+      {
+        record: record({ id: "sk_exec", lineageId: "lin_exec", capabilities: ["run-scripts"] }),
+        approval: approval({ subjectId: "sk_exec" }),
+      },
+      {
+        record: record({ id: "sk_r2", lineageId: "lin_r2", risk: "R2" }),
+        approval: approval({ subjectId: "sk_r2", risk: "R2" }),
+      },
+    ]);
+    return { target, registry };
+  }
+
+  it("defaults to managed delivery", () => {
+    const { target, registry } = setup();
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      now: NOW,
+    });
+    expect([...outcome.written].sort()).toEqual(["sk_1", "sk_exec", "sk_r2"]);
+  });
+
+  it("refuses executable and R2 skills when the client cannot revalidate", () => {
+    const { target, registry } = setup();
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "native-compat",
+      now: NOW,
+    });
+    expect(outcome.written).toEqual(["sk_1"]);
+    expect(outcome.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "sk_exec",
+          reason: expect.stringMatching(/cannot revalidate/),
+        }),
+        expect.objectContaining({
+          id: "sk_r2",
+          reason: expect.stringMatching(/cannot revalidate/),
+        }),
+      ]),
+    );
+    expect(existsSync(join(target, "sk_exec"))).toBe(false);
+    expect(existsSync(join(target, "sk_r2"))).toBe(false);
+  });
+});
+
 describe("export allowlist (SKILL-041)", () => {
   it("allows only the configured directories and their descendants", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));

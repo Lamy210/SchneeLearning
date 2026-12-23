@@ -23,6 +23,15 @@ import { renderSkillMd } from "./skill-md.js";
 export const SKILL_MANIFEST_FILE = "schnee-skills.json";
 export const SKILL_ENTRY_FILE = "SKILL.md";
 
+/**
+ * How the client receives skills (SKL-012): managed MCP load can revalidate
+ * before load and execution; a native Agent Skills export cannot.
+ */
+export type SkillDelivery = "managed" | "native-compat";
+
+/** Capabilities that let a skill execute code or spawn agents (SKILL-INV-12). */
+const EXECUTION_CAPABILITIES: ReadonlySet<string> = new Set(["run-scripts", "spawn-agents"]);
+
 export interface RegistryEntry {
   record: SkillVersionRecord;
   approval?: ApprovalBinding;
@@ -203,6 +212,12 @@ export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions,
   renderSkill?: (record: SkillVersionRecord) => string;
   /** Compute the outcome without writing, removing or updating the manifest. */
   dryRun?: boolean;
+  /**
+   * Delivery mode; defaults to "managed" (MCP load with revalidation). In
+   * "native-compat" mode the client cannot revalidate, so executable or R2
+   * skills are skipped and reported instead of being exported.
+   */
+  delivery?: SkillDelivery;
   /** Restrict the export to these skill ids; stale cleanup still applies. */
   onlyIds?: readonly string[];
 }
@@ -280,6 +295,17 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   const removed: string[] = [];
 
   for (const { record, approval } of exportable) {
+    if (
+      (options.delivery ?? "managed") === "native-compat" &&
+      (record.risk === "R2" ||
+        record.capabilities.some((capability) => EXECUTION_CAPABILITIES.has(capability)))
+    ) {
+      skipped.push({
+        id: record.id,
+        reason: "client cannot revalidate; native compat export refused",
+      });
+      continue;
+    }
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
     if (!isInside(targetRoot, canonicalPath(directory))) {
