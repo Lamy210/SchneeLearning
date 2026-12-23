@@ -104,6 +104,58 @@ describe("MCP server", () => {
     expect(missingResult.content[0]?.text).toBe("no knowledge found for this id in scope");
   });
 
+  it("degrades a timed-out or failing backend instead of hanging", async () => {
+    const hanging: McpBackend = {
+      search: () => new Promise(() => {}),
+      getKnowledge: () => new Promise(() => {}),
+    };
+    const timedOut = await createMcpServer({ backend: hanging, timeoutMs: 10 }).handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "search", arguments: { query: "x" } },
+    });
+    expect(JSON.stringify(timedOut)).toContain("timed out");
+    expect(JSON.stringify(timedOut)).toContain("isError");
+    expect(timedOut).not.toHaveProperty("error");
+
+    const knowledgeTimeout = await createMcpServer({ backend: hanging, timeoutMs: 10 }).handle({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_knowledge", arguments: { id: "kn_1" } },
+    });
+    expect(JSON.stringify(knowledgeTimeout)).toContain("timed out");
+
+    const failing: McpBackend = {
+      search: async () => {
+        throw new Error("index unavailable");
+      },
+      getKnowledge: async () => {
+        throw new Error("index unavailable");
+      },
+    };
+    const failed = await createMcpServer({ backend: failing }).handle({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_knowledge", arguments: { id: "kn_1" } },
+    });
+    expect(JSON.stringify(failed)).toContain("index unavailable");
+    expect(JSON.stringify(failed)).toContain("isError");
+    const throwingSearch: McpBackend = {
+      ...failing,
+      getKnowledge: async () => null,
+    };
+    const searchFailed = await createMcpServer({ backend: throwingSearch }).handle({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "search", arguments: { query: "x" } },
+    });
+    expect(JSON.stringify(searchFailed)).toContain("search failed");
+  });
+
   it("rejects client-supplied scope and malformed arguments", async () => {
     const scoped = await toolCall("search", { query: "x", scopeKey: "org-b__repo-b" });
     expect(scoped.error?.code).toBe(INVALID_PARAMS);

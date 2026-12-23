@@ -108,6 +108,37 @@ export interface McpServerOptions {
   backend: McpBackend;
   serverInfo?: { name: string; version: string };
   instructions?: string;
+  /**
+   * Per-tool-call limit; a timed-out call returns a degraded tool result. It
+   * bounds the await, not the work: a synchronous backend cannot be preempted.
+   */
+  timeoutMs?: number;
+}
+
+/** Default per-tool-call limit. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 5000;
+
+const TIMEOUT = Symbol("timeout");
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | typeof TIMEOUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMEOUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMEOUT), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+interface McpToolResult {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+}
+
+function degraded(message: string): McpToolResult {
+  return { content: [{ type: "text", text: message }], isError: true };
 }
 
 export interface McpServer {
@@ -126,6 +157,11 @@ function failure(id: string | number | null, code: number, message: string): Jso
 /** Creates the MCP server. Tools enforce scope and validity through the backend. */
 export function createMcpServer(options: McpServerOptions): McpServer {
   const info = options.serverInfo ?? { name: "schneelearning", version: "0.0.0" };
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+  // setTimeout silently clamps out-of-range values to 1ms.
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    throw new Error(`timeoutMs must be an integer between 1 and 2147483647, got ${timeoutMs}`);
+  }
 
   async function toolCall(params: unknown): Promise<JsonRpcResponse["result"] | JsonRpcError> {
     const call = toolCallSchema.safeParse(params);
@@ -136,26 +172,43 @@ export function createMcpServer(options: McpServerOptions): McpServer {
     if (call.data.name === "search") {
       const parsed = searchArgsSchema.safeParse(args);
       if (!parsed.success) return { code: INVALID_PARAMS, message: "invalid search arguments" };
-      const result = await options.backend.search({
-        query: parsed.data.query,
-        limit: parsed.data.limit ?? 10,
-      });
-      return {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-      };
+      try {
+        const result = await withTimeout(
+          options.backend.search({ query: parsed.data.query, limit: parsed.data.limit ?? 10 }),
+          timeoutMs,
+        );
+        if (result === TIMEOUT) return degraded("search timed out; no results returned");
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+        };
+      } catch (error) {
+        return degraded(
+          `search failed: ${error instanceof Error ? error.message : "internal error"}`,
+        );
+      }
     }
     if (call.data.name === "get_knowledge") {
       const parsed = getArgsSchema.safeParse(args);
       if (!parsed.success)
         return { code: INVALID_PARAMS, message: "invalid get_knowledge arguments" };
-      const knowledge = await options.backend.getKnowledge(parsed.data.id);
-      // The same answer for missing and unauthorized records avoids an existence oracle.
-      return knowledge
-        ? { content: [{ type: "text", text: JSON.stringify(knowledge) }] }
-        : {
-            content: [{ type: "text", text: "no knowledge found for this id in scope" }],
-            isError: true,
-          };
+      try {
+        const knowledge = await withTimeout(
+          options.backend.getKnowledge(parsed.data.id),
+          timeoutMs,
+        );
+        if (knowledge === TIMEOUT) return degraded("knowledge lookup timed out");
+        // The same answer for missing and unauthorized records avoids an existence oracle.
+        return knowledge
+          ? { content: [{ type: "text", text: JSON.stringify(knowledge) }] }
+          : {
+              content: [{ type: "text", text: "no knowledge found for this id in scope" }],
+              isError: true,
+            };
+      } catch (error) {
+        return degraded(
+          `knowledge lookup failed: ${error instanceof Error ? error.message : "internal error"}`,
+        );
+      }
     }
     return { code: INVALID_PARAMS, message: `unknown tool: ${call.data.name}` };
   }
