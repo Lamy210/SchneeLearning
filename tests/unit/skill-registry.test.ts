@@ -365,7 +365,10 @@ describe("export allowlist (SKILL-041)", () => {
     });
     expect(outcome.written).toEqual([]);
     expect(outcome.skipped).toEqual([
-      expect.objectContaining({ id: "sk_1", reason: expect.stringMatching(/symbolic link/) }),
+      expect.objectContaining({
+        id: "sk_1",
+        reason: expect.stringMatching(/outside the export directory|symbolic link/),
+      }),
     ]);
     expect(existsSync(join(outside, SKILL_ENTRY_FILE))).toBe(false);
   });
@@ -416,6 +419,16 @@ describe("export allowlist (SKILL-041)", () => {
       }),
     ).toThrow(/path separators/);
     expect(readFileSync(join(victim, SKILL_ENTRY_FILE), "utf8")).toBe("precious");
+  });
+
+  it("refuses to register a skill id that could escape the export directory", () => {
+    const registry = new SkillRegistry();
+    expect(() => registry.register(record({ id: "../../victim" }), approval())).toThrow(
+      /path separators/,
+    );
+    expect(() => registry.register(record({ id: "a/b" }))).toThrow(/path separators/);
+    registry.register(record({ id: "sk_1" }));
+    expect(registry.list(SCOPE)).toHaveLength(1);
   });
 
   it("refuses a symlinked manifest before writing skills", () => {

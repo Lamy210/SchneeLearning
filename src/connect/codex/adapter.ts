@@ -27,7 +27,7 @@ import {
 
 /** Project skills directory read by Codex (official integration point). */
 export const CODEX_SKILLS_DIR = ".agents/skills";
-/** Personal skills directory read by Codex. */
+/** Personal skills directory read by Codex. Needs `~` expansion before use as an allowed dir. */
 export const CODEX_PERSONAL_SKILLS_DIR = "~/.codex/skills";
 /** Project hook configuration (also configurable under `[[hooks.*]]` in config.toml). */
 export const CODEX_HOOKS_FILE = ".codex/hooks.json";

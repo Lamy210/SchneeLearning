@@ -16,6 +16,7 @@ import {
   type ApprovalBinding,
   approvalBindingMismatch,
   type SkillVersionRecord,
+  skillIdSchema,
 } from "./record.js";
 import { renderSkillMd } from "./skill-md.js";
 
@@ -32,6 +33,9 @@ export class SkillRegistry {
   private readonly entries = new Map<string, RegistryEntry>();
 
   register(record: SkillVersionRecord, approval?: ApprovalBinding): void {
+    const id = skillIdSchema.safeParse(record.id);
+    if (!id.success)
+      throw new Error(`invalid skill id "${record.id}": ${id.error.issues[0]?.message}`);
     this.entries.set(`${record.id}@${record.version}`, {
       record,
       ...(approval ? { approval } : {}),
@@ -249,7 +253,8 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   }
   const now = options.now ?? new Date().toISOString();
   const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
-  if (!options.dryRun && (isSymlink(manifestPath) || isSymlink(`${manifestPath}.tmp`))) {
+  // Refused in a dry run too: the preview would otherwise pretend there is no manifest.
+  if (isSymlink(manifestPath) || isSymlink(`${manifestPath}.tmp`)) {
     throw new Error(`${manifestPath} is a symbolic link; refusing to write the manifest`);
   }
   const targetRoot = canonicalPath(options.targetDir);
@@ -277,6 +282,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   for (const { record, approval } of exportable) {
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (!isInside(targetRoot, canonicalPath(directory))) {
+      skipped.push({ id: record.id, reason: "outside the export directory" });
+      continue;
+    }
     if (isSymlink(directory) || isSymlink(path)) {
       skipped.push({ id: record.id, reason: "symbolic link in the export path" });
       continue;
