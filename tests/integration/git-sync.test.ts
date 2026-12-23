@@ -111,6 +111,21 @@ describe("schnee sync", () => {
     // A second sync skips the unchanged document (same content hash).
     const again = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string });
     expect(again).toEqual(expect.objectContaining({ scanned: 1, unchanged: 1, changed: 0 }));
+    // A rebuild keeps unchanged documents: it must not purge them.
+    const rebuilt = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(rebuilt).toEqual(expect.objectContaining({ purged: 0, unchanged: 1 }));
+    expect(
+      engine.search("source of truth", { scopeKey: SCOPE }).hits.map((hit) => hit.documentId),
+    ).toContain(KN_ID);
+
+    // A missing derived row is healed too (the content hash still matches).
+    db.prepare("DELETE FROM doc_features WHERE id = ?").run(KN_ID);
+    const healed = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string });
+    expect(healed).toEqual(expect.objectContaining({ unchanged: 0, changed: 1 }));
+    expect(db.prepare("SELECT COUNT(*) AS n FROM doc_features WHERE id = ?").get(KN_ID)).toEqual({
+      n: 1,
+    });
+
     // A drifted index row is repaired: the content hash differs.
     engine.upsertDocument({
       id: KN_ID,
