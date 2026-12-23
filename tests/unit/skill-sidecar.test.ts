@@ -66,6 +66,40 @@ describe("schnee.skill.json sidecar (SKL-001)", () => {
     expect(lastReviewerId).toBeDefined();
     const parsed = parseSkillSidecar(serializeSkillSidecar({ ...withoutReviewer, history: [] }));
     expect(Object.hasOwn(parsed, "lastReviewerId")).toBe(false);
+
+    const withHistory = parseSkillSidecar(serializeSkillSidecar(record()));
+    // The first entry has no `from`: it must be absent, not undefined.
+    expect(Object.hasOwn(withHistory.history[0] ?? {}, "from")).toBe(false);
+    expect(withHistory.history[1]?.from).toBe("captured");
+  });
+
+  it("rejects non-object JSON and invalid enum or numeric values", () => {
+    for (const input of ["null", "[]", "42", '"x"']) {
+      expect(() => parseSkillSidecar(input), input).toThrow(/invalid schnee\.skill\.json/);
+    }
+    const badActor = JSON.parse(serializeSkillSidecar(record()));
+    badActor.record.history[0].actor.type = "robot";
+    expect(() => parseSkillSidecar(JSON.stringify(badActor))).toThrow(/actor/);
+
+    const badVersion = JSON.parse(serializeSkillSidecar(record()));
+    badVersion.record.version = 0;
+    expect(() => parseSkillSidecar(JSON.stringify(badVersion))).toThrow(/version/);
+
+    const badEpoch = JSON.parse(serializeSkillSidecar(record()));
+    badEpoch.record.approvalEpoch = -1;
+    expect(() => parseSkillSidecar(JSON.stringify(badEpoch))).toThrow(/approvalEpoch/);
+
+    const badHash = JSON.parse(serializeSkillSidecar(record()));
+    badHash.record.contentHash = "not-a-hash";
+    expect(() => parseSkillSidecar(JSON.stringify(badHash))).toThrow(/contentHash/);
+  });
+
+  it("serializes independent of key insertion order", () => {
+    const original = record();
+    const reordered = Object.fromEntries(
+      Object.entries(original).reverse(),
+    ) as unknown as SkillVersionRecord;
+    expect(serializeSkillSidecar(reordered)).toBe(serializeSkillSidecar(original));
   });
 
   it("rejects unknown or control fields", () => {

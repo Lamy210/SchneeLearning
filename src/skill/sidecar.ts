@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { sortKeys } from "../shared/hash.js";
 import type { SkillHistoryEntry, SkillVersionRecord } from "./record.js";
+
+const sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/, "expected a sha256 hex digest");
 
 /** SchneeLearning metadata file next to SKILL.md (SKL-001, ADR-0011). */
 export const SKILL_SIDECAR_FILE = "schnee.skill.json";
@@ -20,11 +23,11 @@ export const skillStatusSchema = z.enum([
 ]);
 
 export const skillHistoryEntrySchema = z.strictObject({
-  at: z.string(),
+  at: z.iso.datetime(),
   from: skillStatusSchema.optional(),
   to: skillStatusSchema,
   version: z.number().int().positive(),
-  contentHash: z.string().min(1),
+  contentHash: sha256HexSchema,
   actor: z.strictObject({
     type: z.enum(["system", "agent", "human", "security", "policy"]),
     id: z.string().min(1),
@@ -41,10 +44,11 @@ export const skillVersionRecordSchema = z.strictObject({
   status: skillStatusSchema,
   statusVersion: z.number().int().positive(),
   approvalEpoch: z.number().int().nonnegative(),
-  contentHash: z.string().min(1),
-  manifestDigest: z.string().min(1),
+  contentHash: sha256HexSchema,
+  manifestDigest: sha256HexSchema,
   classification: z.enum(["D0", "D1", "D2"]),
   risk: z.enum(["R0", "R1", "R2"]),
+  // Kept lenient: a capability that cannot be granted is ignored downstream.
   capabilities: z.array(z.string()),
   scopeKey: z.string().min(1),
   appliesWhen: z.array(z.string()),
@@ -99,19 +103,7 @@ export function parseSkillSidecar(content: string): SkillVersionRecord {
   return toRecord(parsed.data.record);
 }
 
-function sortValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortValue);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, entry]) => [key, sortValue(entry)]),
-    );
-  }
-  return value;
-}
-
 /** Serializes a record into the sidecar format (sorted keys: stable output). */
 export function serializeSkillSidecar(record: SkillVersionRecord): string {
-  return `${JSON.stringify(sortValue({ schemaVersion: 1, record }), null, 2)}\n`;
+  return `${JSON.stringify(sortKeys({ schemaVersion: 1, record }), null, 2)}\n`;
 }
