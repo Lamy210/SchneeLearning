@@ -1,10 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApprovalBinding, SkillVersionRecord } from "../../src/skill/record.js";
 import {
   exportActiveSkills,
+  isAllowedExportDir,
   SKILL_ENTRY_FILE,
   SKILL_MANIFEST_FILE,
   SkillRegistry,
@@ -296,5 +305,45 @@ describe("skill export", () => {
     });
     expect(removalPreview.removed).toEqual(["sk_1"]);
     expect(existsSync(join(target, "sk_1", SKILL_ENTRY_FILE))).toBe(true);
+  });
+});
+
+describe("export allowlist (SKILL-041)", () => {
+  it("allows only the configured directories and their descendants", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    expect(isAllowedExportDir(allowed, [allowed])).toBe(true);
+    expect(isAllowedExportDir(join(allowed, "nested"), [allowed])).toBe(true);
+    // A shared prefix is not containment.
+    expect(isAllowedExportDir(join(dir, "skills-evil"), [allowed])).toBe(false);
+    expect(isAllowedExportDir(join(dir, "other"), [allowed])).toBe(false);
+  });
+
+  it("resolves symlinks before comparing", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const real = join(dir, "real");
+    mkdirSync(real);
+    const link = join(dir, "link");
+    symlinkSync(real, link);
+    expect(isAllowedExportDir(join(link, "sub"), [real])).toBe(true);
+    expect(isAllowedExportDir(join(real, "sub"), [link])).toBe(true);
+  });
+
+  it("refuses an export outside the allowlist before writing", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    const outside = join(dir, "outside");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    expect(() =>
+      exportActiveSkills({
+        registry,
+        scopeKey: SCOPE,
+        targetDir: outside,
+        isAuthorized: () => true,
+        allowedDirs: [allowed],
+        now: NOW,
+      }),
+    ).toThrow(/not one of the configured directories/);
+    expect(existsSync(outside)).toBe(false);
   });
 });

@@ -3,11 +3,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
 import {
@@ -141,9 +142,40 @@ export function selectExportableSkills(options: SelectExportableOptions): {
   return { exportable: [...byLineage.values()], skipped };
 }
 
+/**
+ * Resolves a path against the filesystem: symlinks in the existing prefix are
+ * followed, a not-yet-created suffix is appended unchanged.
+ */
+function canonicalPath(path: string): string {
+  let current = resolve(path);
+  const missing: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  const base = existsSync(current) ? realpathSync(current) : current;
+  return join(base, ...missing);
+}
+
+/**
+ * SKILL-041: an export target must be one of the client-configured
+ * directories (or inside one). Symlinks are resolved before comparing.
+ */
+export function isAllowedExportDir(targetDir: string, allowedDirs: readonly string[]): boolean {
+  const target = canonicalPath(targetDir);
+  return allowedDirs.some((allowed) => {
+    const root = canonicalPath(allowed);
+    return target === root || target.startsWith(`${root}${sep}`);
+  });
+}
+
 export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions, "entries"> {
   registry: SkillRegistry;
   targetDir: string;
+  /** SKILL-041: explicit client-configured directories; the export fails outside them. */
+  allowedDirs?: readonly string[];
   /** Renders the SKILL.md body; defaults to a manifest summary. */
   renderSkill?: (record: SkillVersionRecord) => string;
   /** Compute the outcome without writing, removing or updating the manifest. */
@@ -202,6 +234,14 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   const skipped = onlyIds
     ? selection.skipped.filter((entry) => onlyIds.has(entry.id))
     : selection.skipped;
+  if (
+    options.allowedDirs !== undefined &&
+    !isAllowedExportDir(options.targetDir, options.allowedDirs)
+  ) {
+    throw new Error(
+      `export target ${options.targetDir} is not one of the configured directories: ${options.allowedDirs.join(", ")}`,
+    );
+  }
   if (!options.dryRun) mkdirSync(options.targetDir, { recursive: true, mode: 0o700 });
 
   const render = options.renderSkill ?? defaultRender;

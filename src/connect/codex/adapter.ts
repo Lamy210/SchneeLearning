@@ -293,6 +293,8 @@ export interface CodexSkillAdapterOptions {
   registry: SkillRegistry;
   scopeKey: string;
   isAuthorized: (record: SkillVersionRecord) => boolean;
+  /** Client-configured skills directories; exports outside them are refused (SKILL-041). */
+  allowedDirs?: readonly string[];
   now?: string;
 }
 
@@ -328,6 +330,7 @@ export function createCodexSkillAdapter(
         scopeKey: options.scopeKey,
         targetDir: target.directory,
         isAuthorized: options.isAuthorized,
+        ...(options.allowedDirs ? { allowedDirs: options.allowedDirs } : {}),
         onlyIds: skills.map((skill) => skill.id),
         ...(target.dryRun !== undefined ? { dryRun: target.dryRun } : {}),
         now: now(),
