@@ -24,6 +24,14 @@ import {
   tokenizeWords,
 } from "./text.js";
 
+/**
+ * Default BM25 column weights for doc_bm25, in declaration order (id is
+ * UNINDEXED, then title, body, tags): a title hit is a stronger signal than a
+ * body hit, and tags sit in between. Provisional until a RecallBench ablation
+ * (ADR-0017); configurable via retrieval.bm25ColumnWeights.
+ */
+export const BM25_COLUMN_WEIGHTS = [1, 3, 1, 2] as const;
+
 export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
   bm25: 1.0,
   trigram: 0.8,
@@ -109,7 +117,12 @@ export class SearchEngine {
     private readonly weights: Readonly<Record<string, number>> = DEFAULT_ARM_WEIGHTS,
     private readonly k = 60,
     private readonly adaptive?: { config: AdaptiveConfig; bounds?: AdaptiveBounds },
-  ) {}
+    private readonly bm25ColumnWeights: readonly number[] = BM25_COLUMN_WEIGHTS,
+  ) {
+    if (bm25ColumnWeights.length !== 4) {
+      throw new Error("bm25ColumnWeights must have one entry per doc_bm25 column");
+    }
+  }
 
   upsertDocument(input: SearchDocumentInput): void {
     // FTS row and map row must move together: a crash between them would
@@ -324,7 +337,7 @@ export class SearchEngine {
         const rows = this.db
           .prepare(
             `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
-             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25), doc_bm25.id LIMIT ?`,
+             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25, ${this.bm25ColumnWeights.join(", ")}), doc_bm25.id LIMIT ?`,
           )
           .all(...visible.params, match, candidates) as { id: string }[];
         arms.push({ arm: "bm25", ids: rows.map((row) => row.id) });

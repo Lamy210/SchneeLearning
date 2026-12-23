@@ -16,7 +16,7 @@
 ## 3. アーム
 
 - [x] 3.1 完全一致アーム（識別子/パス/ルール/エラー/SHA）。
-- [ ] 3.2 列重み付きBM25アーム。
+- [x] 3.2 列重み付きBM25アーム。（`src/retrieval/engine.ts` の `BM25_COLUMN_WEIGHTS`: id/title/body/tags = 1/3/1/2、`retrieval.bm25ColumnWeights` で設定可能、tests/unit/retrieval-bm25-weights.test.ts）
 - [ ] 3.3 trigramアーム + 短語の部分一致経路。
 - [x] 3.4 Feature Hashingアーム（符号付き2-3gram + 語TF-IDF、L2、コサイン）。
 - [ ] 3.5 辞書拡張アーム。
