@@ -93,7 +93,7 @@ describe("approval ledger (SKILL-050..053)", () => {
     // Exactly at expiry it is no longer usable.
     expect(registry.reusable(key, new Date("2027-01-01T00:00:00.000Z"))).toBeUndefined();
     expect(registry.resolve(key, new Date("2027-02-01T00:00:00.000Z")).state).toBe("expired");
-    // An unparsable expiry fails closed.
+    // An unparsable clock fails closed.
     expect(registry.resolve(key, new Date("invalid")).state).toBe("expired");
   });
 

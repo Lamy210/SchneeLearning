@@ -109,6 +109,7 @@ export class ApprovalRegistry {
     options: { now?: Date } = {},
   ): { created: boolean; resolution: ApprovalResolution } {
     const now = options.now ?? new Date();
+    if (Number.isNaN(now.getTime())) throw new Error("record requires a valid clock");
     const decidedAt = Date.parse(decision.decidedAt);
     const expiresAt = Date.parse(decision.expiresAt);
     if (Number.isNaN(decidedAt) || Number.isNaN(expiresAt)) {
@@ -155,7 +156,11 @@ export class ApprovalRegistry {
       return { key, state: "revoked", decisions, requiresHumanReview: true };
     }
     const nowMs = now.getTime();
-    const live = decisions.filter((decision) => !isExpired(decision, nowMs));
+    // A decision cannot be live before it was made (a time-travel clock, or a
+    // future decidedAt persisted elsewhere, must not make it reusable).
+    const live = decisions.filter(
+      (decision) => !isExpired(decision, nowMs) && Date.parse(decision.decidedAt) <= nowMs,
+    );
     if (live.length === 0) return { key, state: "expired", decisions, requiresHumanReview: false };
     const approved = live
       .filter((decision) => decision.decision === "approved")
@@ -192,6 +197,9 @@ export class ApprovalRegistry {
 
 /** Converts a reusable approval into the binding the lifecycle validates. */
 export function toApprovalBinding(decision: ApprovalDecision): ApprovalBinding {
+  if (decision.decision !== "approved") {
+    throw new Error(`approval ${decision.approvalId} was not approved`);
+  }
   return {
     approvalId: decision.approvalId,
     subjectId: decision.target.subjectId,
