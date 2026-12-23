@@ -8,6 +8,7 @@ import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieva
 import { SearchEngine } from "../../retrieval/engine.js";
 import { SearchService } from "../../retrieval/service.js";
 import { loadConfig } from "../../shared/config.js";
+import { newId } from "../../shared/ids.js";
 
 export interface McpCommandOptions {
   cwd: string;
@@ -51,6 +52,9 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
     const backend = createLocalBackend({
       db,
       engine,
+      recordUsage: true,
+      sessionId: newId("ses"),
+      budgetTokens: config.retrieval.budgetTokens,
       ...(searchService ? { searchService } : {}),
       scopeKey: `${config.organizationId}__${config.repositoryId}`,
     });

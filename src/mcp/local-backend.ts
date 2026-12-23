@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SearchEngine } from "../retrieval/engine.js";
 import type { SearchService } from "../retrieval/service.js";
+import { recordSearchUsage, searchUsageSample } from "../retrieval/usage.js";
 import type { McpBackend, McpKnowledge, McpSearchHit } from "./server.js";
 
 export interface LocalBackendOptions {
@@ -10,6 +11,12 @@ export interface LocalBackendOptions {
   searchService?: SearchService;
   /** Resolved from the Principal's grants by the caller, never from tool args. */
   scopeKey: string;
+  /** Records a retrieval.search event per search (metadata only, no query text). */
+  recordUsage?: boolean;
+  /** Session recorded in usage events; MCP has no per-conversation identity. */
+  sessionId?: string;
+  /** Context budget recorded with the usage sample. */
+  budgetTokens?: number;
   now?: () => string;
 }
 
@@ -22,9 +29,39 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
   const now = options.now ?? (() => new Date().toISOString());
   return {
     async search({ query, limit }) {
+      const searchOptions = {
+        scopeKey: options.scopeKey,
+        limit,
+        ...(options.budgetTokens !== undefined ? { budgetTokens: options.budgetTokens } : {}),
+      };
       const response = options.searchService
-        ? await options.searchService.search(query, { scopeKey: options.scopeKey, limit })
-        : options.engine.search(query, { scopeKey: options.scopeKey, limit });
+        ? await options.searchService.search(query, searchOptions)
+        : options.engine.search(query, searchOptions);
+      if (options.recordUsage === true) {
+        try {
+          const result = recordSearchUsage(
+            options.db,
+            searchUsageSample(response, {
+              scopeKey: options.scopeKey,
+              at: now(),
+              ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+              ...(options.budgetTokens !== undefined ? { budgetTokens: options.budgetTokens } : {}),
+            }),
+            {
+              client: "system",
+              ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+            },
+          );
+          if (result.status === "conflict") {
+            console.error("usage: a different search was recorded for the same key");
+          }
+        } catch (error) {
+          // The usage log must never take search down.
+          console.error(
+            `usage: could not record search (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      }
       const hits: McpSearchHit[] = response.hits.map((hit) => ({
         documentId: hit.documentId,
         title: hit.snippet,

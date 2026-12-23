@@ -34,7 +34,7 @@
 - [x] 5.1 採点前の認可/スコープ/状態/期限フィルタと、注入前の再確認。
 - [x] 5.2 切り詰めフラグ付きのトークン予算パッキング。
 - [x] 5.3 no-answer閾値と空文脈の挙動。（SRCH-038: 弱いアーム（trigram のみ）の一致だけでは回答せず `noAnswer: true` と空の文脈を返す。完全一致は常に証拠。RRF スコアは判定に使わない。tests/unit/retrieval-no-answer.test.ts）
-- [ ] 5.4 ヒットごとの根拠と利用ログ。
+- [x] 5.4 ヒットごとの根拠と利用ログ。（根拠: `SearchHit.arms` に exact を含むアーム順位 + snippet + validity。利用ログ: `src/retrieval/usage.ts` の `SearchUsageSample` / `recordSearchUsage` が `retrieval.search` イベントを記録（クエリ本文は保存せずハッシュのみ、D1）、`schnee mcp` で有効化、tests/unit/search-usage.test.ts）
 
 ## 6. 検証
 

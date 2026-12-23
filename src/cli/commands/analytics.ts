@@ -10,6 +10,7 @@ import { buildAnalyticsReport } from "../../analytics/report.js";
 import { type AnalyticsServer, startAnalyticsServer } from "../../analytics/server.js";
 import { listKnowledgeRecordPaths, readKnowledgeRecord } from "../../memory/git/knowledge.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
+import { readSearchUsage } from "../../retrieval/usage.js";
 import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { repositoryScopeKey } from "../../shared/scope.js";
 
@@ -123,7 +124,19 @@ export function runAnalyticsReport(options: AnalyticsCommandOptions): AnalyticsR
       console.error(`knowledge: ${domain.errors.length} record(s) skipped`);
       for (const error of domain.errors) console.error(`  ${error.path}: ${error.reason}`);
     }
-    const metrics = aggregateAnalytics(db, domain.input, { period, scopeKey });
+    // Recorded search usage feeds the search metrics (RET-011).
+    const searches = readSearchUsage(db, {
+      scopeKey,
+      from: period.from,
+      to: period.to,
+    }).map((sample) => ({
+      scopeKey: sample.scopeKey,
+      at: sample.at,
+      hits: sample.hits,
+      noAnswer: sample.noAnswer,
+      tokens: sample.tokensUsed,
+    }));
+    const metrics = aggregateAnalytics(db, { ...domain.input, searches }, { period, scopeKey });
     const { json, markdown } = buildAnalyticsReport({
       metrics,
       generatedAt: now,
