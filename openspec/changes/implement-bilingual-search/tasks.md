@@ -4,7 +4,7 @@
 - [x] 1.2 日本語分割（`Intl.Segmenter` + bigramフォールバック）、英語単語分割、CamelCase/snake_caseの二重表現を実装する。
 - [x] 1.3 識別子/コードフェンスの保持と、照合のみのNFKCを実装する。（`original` は不変、`normalizeText` は NFKC + 小文字化を自然言語にのみ適用し、コードフェンス・インラインコード・識別子/パス/診断ID は保持）
 - [x] 1.4 用語辞書ローダー（YAML、`doNotTranslate`）を実装する。（`src/retrieval/terms.ts` の `parseTermsYaml` / `loadTermDictionary` / `expandQuery`: 日英別名・略語への展開、元クエリ語を削除しない、`doNotTranslate` は展開しない、tests/unit/terms.test.ts）
-- [ ] 1.5 日本語、英語、混在、識別子、エラーコード、全角入力のゴールデンテストを追加する。
+- [x] 1.5 日本語、英語、混在、識別子、エラーコード、全角入力のゴールデンテストを追加する。（tests/unit/text-record.test.ts の `GOLDEN` 表: original 不変・language・normalized・spans 終端）
 
 ## 2. 索引
 

@@ -2,7 +2,59 @@ import { describe, expect, it } from "vitest";
 import { normalizeText, textRecord, textSpans } from "../../src/retrieval/text-record.js";
 import { textRecordSchema } from "../../src/shared/schemas.js";
 
+const GOLDEN: {
+  name: string;
+  input: string;
+  language: "ja" | "en" | "mixed" | "unknown";
+  normalized: string;
+}[] = [
+  {
+    name: "日本語",
+    input: "キャッシュの無効化範囲を確認する。",
+    language: "ja",
+    normalized: "キャッシュの無効化範囲を確認する。",
+  },
+  {
+    name: "英語",
+    input: "Delete the Stale Cache Keys.",
+    language: "en",
+    normalized: "delete the stale cache keys.",
+  },
+  {
+    name: "混在",
+    input: "キャッシュ Cache を更新する",
+    language: "mixed",
+    normalized: "キャッシュ cache を更新する",
+  },
+  {
+    name: "識別子",
+    input: "getUserId と snake_case_name",
+    language: "mixed",
+    normalized: "getUserId と snake_case_name",
+  },
+  {
+    name: "エラーコードとパス",
+    input: "ERR_404 at src/a.ts",
+    language: "en",
+    normalized: "ERR_404 at src/a.ts",
+  },
+  {
+    name: "全角入力",
+    input: "ＣＡＣＨＥ　１２３",
+    language: "en",
+    normalized: "cache 123",
+  },
+];
+
 describe("TextRecord", () => {
+  it.each(GOLDEN)("$name: keeps the original and the matching view", (golden) => {
+    const record = textRecord(golden.input);
+    expect(record.original).toBe(golden.input);
+    expect(record.language).toBe(golden.language);
+    expect(record.normalized).toBe(golden.normalized);
+    expect(record.spans.at(-1)?.end).toBe(golden.input.length);
+  });
+
   it("keeps the original untouched and normalizes only for matching", () => {
     const input =
       "ＣＡＣＨＥ の Cache Key を `const cacheKey = 1` で更新する。src/retrieval/engine.ts と ERR_404 を参照。";
