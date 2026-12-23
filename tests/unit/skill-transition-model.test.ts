@@ -10,20 +10,23 @@ import {
 import type { ApprovalBinding, SkillStatus, SkillVersionRecord } from "../../src/skill/record.js";
 
 const NOW = "2026-12-23T00:00:00.000Z";
-const ALL_STATUSES: SkillStatus[] = [
-  "captured",
-  "candidate",
-  "validating",
-  "pending_review",
-  "pending_approval",
-  "active",
-  "quarantined",
-  "superseded",
-  "deprecated",
-  "revoked",
-  "rejected",
-  "archived",
-];
+
+/** Exhaustive by construction: a new status fails the typecheck here. */
+const STATUSES: Record<SkillStatus, true> = {
+  captured: true,
+  candidate: true,
+  validating: true,
+  pending_review: true,
+  pending_approval: true,
+  active: true,
+  quarantined: true,
+  superseded: true,
+  deprecated: true,
+  revoked: true,
+  rejected: true,
+  archived: true,
+};
+const ALL_STATUSES = Object.keys(STATUSES) as SkillStatus[];
 const ACTOR_TYPES: ActorType[] = ["system", "agent", "human", "security", "policy"];
 
 function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
@@ -70,7 +73,7 @@ function approvalFor(skill: SkillVersionRecord): ApprovalBinding {
 /** A context that satisfies every guard the rule declares. */
 function contextFor(rule: TransitionRule, skill: SkillVersionRecord): TransitionContext {
   const approval = rule.guards?.includes("approval") ? approvalFor(skill) : undefined;
-  const actorType = (rule.actors?.[0] ?? "human") as ActorType;
+  const actorType = rule.actors?.[0] ?? "human";
   const actorId =
     rule.guards?.includes("actorIsApprover") && approval ? approval.approverPrincipalId : "human-1";
   return {
@@ -84,19 +87,47 @@ function contextFor(rule: TransitionRule, skill: SkillVersionRecord): Transition
   };
 }
 
-/** The reference model: the next record derived from the table row alone. */
-function modelNext(skill: SkillVersionRecord, rule: TransitionRule): SkillVersionRecord {
+/**
+ * Effects the specification implies for a pair, written independently of the
+ * table: approvals are invalidated exactly when a skill leaves the active set,
+ * and the reviewer is recorded on the review hand-off.
+ */
+function expectedEffects(
+  from: SkillStatus,
+  to: SkillStatus,
+): { invalidateApprovals: boolean; recordReviewer: boolean } {
+  return {
+    invalidateApprovals: to === "quarantined" || to === "revoked",
+    recordReviewer: from === "pending_review" && to === "pending_approval",
+  };
+}
+
+/** The reference model: the next record derived from the specification. */
+function modelNext(
+  skill: SkillVersionRecord,
+  rule: TransitionRule,
+  ctx: TransitionContext,
+): SkillVersionRecord {
+  const effects = expectedEffects(rule.from, rule.to);
   const next: SkillVersionRecord = {
     ...skill,
     status: rule.to,
     statusVersion: skill.statusVersion + 1,
     history: [
       ...skill.history,
-      expect.objectContaining({ from: skill.status, to: rule.to, reason: "model test" }),
+      {
+        at: NOW,
+        from: skill.status,
+        to: rule.to,
+        version: skill.version,
+        contentHash: skill.contentHash,
+        actor: { type: ctx.actor.type, id: ctx.actor.id },
+        reason: ctx.reason,
+      },
     ],
   };
-  if (rule.effects?.includes("recordReviewer")) next.lastReviewerId = "human-1";
-  if (rule.effects?.includes("invalidateApprovals")) next.approvalEpoch = skill.approvalEpoch + 1;
+  if (effects.recordReviewer) next.lastReviewerId = ctx.actor.id;
+  if (effects.invalidateApprovals) next.approvalEpoch = skill.approvalEpoch + 1;
   return next;
 }
 
@@ -108,7 +139,16 @@ describe("transition table model", () => {
       for (const to of ALL_STATUSES) {
         const rule = transitionRule(from, to);
         const skill = record({ status: from });
-        const result = transition(skill, to, contextFor(rule ?? { from, to }, skill));
+        // Illegal pairs must lose even against a fully valid approval.
+        const context = rule
+          ? contextFor(rule, skill)
+          : {
+              actor: { type: "human" as const, id: "human-1" },
+              reason: "model test",
+              now: NOW,
+              approval: approvalFor(skill),
+            };
+        const result = transition(skill, to, context);
         if (rule) {
           expect(result.ok, `${from}->${to} should be allowed`).toBe(true);
         } else {
@@ -123,11 +163,10 @@ describe("transition table model", () => {
   it("produces exactly the model record for every allowed pair", () => {
     for (const rule of TRANSITION_RULES) {
       const skill = record({ status: rule.from });
-      const result = transition(skill, rule.to, contextFor(rule, skill));
+      const context = contextFor(rule, skill);
+      const result = transition(skill, rule.to, context);
       if (!result.ok) throw new Error(`${pair(rule)} failed: ${result.reason}`);
-      expect(result.record, pair(rule)).toEqual(modelNext(skill, rule));
-      // History grows by exactly one entry and the version is untouched.
-      expect(result.record.history).toHaveLength(skill.history.length + 1);
+      expect(result.record, pair(rule)).toEqual(modelNext(skill, rule, context));
       expect(result.record.version).toBe(skill.version);
     }
   });
@@ -165,6 +204,14 @@ describe("transition table model", () => {
           expect.objectContaining({ ok: false, code: "approval" }),
         );
       }
+      // The recorded approver must be the actor.
+      expect(
+        transition(skill, rule.to, {
+          ...valid,
+          actor: { type: valid.actor.type, id: "human-9" },
+        }),
+        pair(rule),
+      ).toEqual(expect.objectContaining({ ok: false, code: "separation" }));
       // Generator and approver must differ.
       expect(
         transition(skill, rule.to, {
@@ -172,36 +219,92 @@ describe("transition table model", () => {
           actor: { type: valid.actor.type, id: "agent-1" },
           approval: { ...approval, approverPrincipalId: "agent-1" },
         }),
+        pair(rule),
       ).toEqual(expect.objectContaining({ ok: false, code: "separation" }));
     }
   });
 
+  it("requires the reviewer to differ from the generator", () => {
+    const rule = transitionRule("pending_review", "pending_approval");
+    if (!rule) throw new Error("missing rule");
+    const skill = record({ status: "pending_review" });
+    expect(
+      transition(skill, rule.to, {
+        ...contextFor(rule, skill),
+        actor: { type: "human", id: skill.generatedByPrincipalId },
+      }),
+    ).toEqual(
+      expect.objectContaining({
+        ok: false,
+        code: "separation",
+        reason: "reviewer must differ from generator",
+      }),
+    );
+  });
+
+  it("requires an active replacement before superseding", () => {
+    const rule = transitionRule("active", "superseded");
+    if (!rule) throw new Error("missing rule");
+    const skill = record({ status: "active" });
+    const base = { actor: { type: "human" as const, id: "human-1" }, reason: "x", now: NOW };
+    expect(transition(skill, rule.to, base)).toEqual(
+      expect.objectContaining({ ok: false, code: "dependency" }),
+    );
+    expect(
+      transition(skill, rule.to, {
+        ...base,
+        replacementId: "sk_next",
+        replacementStatus: "pending_approval",
+      }),
+    ).toEqual(expect.objectContaining({ ok: false, code: "dependency" }));
+  });
+
   it("requires a human actor for R2 activation", () => {
-    for (const rule of TRANSITION_RULES.filter((entry) => entry.to === "active")) {
-      const skill = record({ status: rule.from, risk: "R2" });
-      const context = contextFor(rule, skill);
-      const result = transition(skill, rule.to, {
-        ...context,
-        actor: { type: "agent", id: (context.approval as ApprovalBinding).approverPrincipalId },
-        approval: { ...(context.approval as ApprovalBinding), risk: "R2" },
-      });
-      expect(result.ok, pair(rule)).toBe(false);
-      if (!result.ok) {
-        expect(result.code, pair(rule)).toBe("separation");
-        // When the table lets an agent perform the pair, the R2 guard is what rejects it.
-        if (rule.actors?.includes("agent")) expect(result.reason, pair(rule)).toMatch(/R2/);
-      }
+    const rule = transitionRule("pending_approval", "active");
+    if (!rule) throw new Error("missing rule");
+    const skill = record({ status: "pending_approval", risk: "R2" });
+    const context = contextFor(rule, skill);
+    const approval = { ...(context.approval as ApprovalBinding), risk: "R2" as const };
+    for (const actorType of (rule.actors ?? []).filter((type) => type !== "human")) {
+      expect(
+        transition(skill, rule.to, {
+          ...context,
+          actor: { type: actorType, id: approval.approverPrincipalId },
+          approval,
+        }),
+        actorType,
+      ).toEqual(
+        expect.objectContaining({
+          ok: false,
+          code: "separation",
+          reason: expect.stringMatching(/R2/),
+        }),
+      );
     }
+    expect(
+      transition(skill, rule.to, {
+        ...context,
+        actor: { type: "human", id: approval.approverPrincipalId },
+        approval: { ...approval, humanProofId: "proof-1" },
+      }),
+    ).toEqual(expect.objectContaining({ ok: true }));
   });
 
   it("never revives a revoked skill (revocation precedence)", () => {
-    for (const to of ALL_STATUSES) {
-      if (to === "archived") continue;
-      const result = transition(record({ status: "revoked" }), to, {
+    const revoked = record({ status: "revoked" });
+    expect(
+      transition(revoked, "archived", {
+        actor: { type: "human", id: "h" },
+        reason: "archive",
+        now: NOW,
+      }),
+    ).toEqual(expect.objectContaining({ ok: true }));
+    for (const to of ALL_STATUSES.filter((status) => status !== "archived")) {
+      const result = transition(revoked, to, {
         actor: { type: "human", id: "human-1" },
         reason: "revive",
         now: NOW,
-        approval: approvalFor(record({ status: "revoked" })),
+        approval: approvalFor(revoked),
       });
       expect(result, `revoked->${to}`).toEqual(
         expect.objectContaining({ ok: false, code: "illegal" }),
