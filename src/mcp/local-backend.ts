@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SearchEngine } from "../retrieval/engine.js";
 import type { SearchService } from "../retrieval/service.js";
+import { recordSearchUsage, searchUsageSample } from "../retrieval/usage.js";
 import type { McpBackend, McpKnowledge, McpSearchHit } from "./server.js";
 
 export interface LocalBackendOptions {
@@ -10,6 +11,10 @@ export interface LocalBackendOptions {
   searchService?: SearchService;
   /** Resolved from the Principal's grants by the caller, never from tool args. */
   scopeKey: string;
+  /** Records a retrieval.search event per search (metadata only, no query text). */
+  recordUsage?: boolean;
+  /** Client name stored in usage events. */
+  clientId?: string;
   now?: () => string;
 }
 
@@ -25,6 +30,13 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
       const response = options.searchService
         ? await options.searchService.search(query, { scopeKey: options.scopeKey, limit })
         : options.engine.search(query, { scopeKey: options.scopeKey, limit });
+      if (options.recordUsage === true) {
+        recordSearchUsage(
+          options.db,
+          searchUsageSample(response, { scopeKey: options.scopeKey, at: now() }),
+          { client: options.clientId ?? "mcp" },
+        );
+      }
       const hits: McpSearchHit[] = response.hits.map((hit) => ({
         documentId: hit.documentId,
         title: hit.snippet,

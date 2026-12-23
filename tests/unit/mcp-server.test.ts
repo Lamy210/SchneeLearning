@@ -279,4 +279,36 @@ describe("local MCP backend", () => {
       expect.objectContaining({ id: "kn_a", text: "" }),
     );
   });
+
+  it("records search usage metadata when enabled", async () => {
+    db = openDatabase(":memory:");
+    migrate(db);
+    const engine = new SearchEngine(db);
+    engine.upsertDocument({
+      id: "kn_a",
+      kind: "lesson",
+      scopeKey: "org-a__repo-a",
+      title: "cache key",
+      text: "change the cache key carefully",
+    });
+    const backend = createLocalBackend({
+      db,
+      engine,
+      scopeKey: "org-a__repo-a",
+      recordUsage: true,
+      clientId: "test",
+      now: () => NOW,
+    });
+    await backend.search({ query: "cache", limit: 5 });
+    const row = db.prepare("SELECT type, payload FROM events").get() as {
+      type: string;
+      payload: string;
+    };
+    expect(row.type).toBe("retrieval.search");
+    // Metadata only: the query text is not stored.
+    expect(row.payload).not.toContain("cache");
+    expect(JSON.parse(row.payload)).toEqual(
+      expect.objectContaining({ hits: expect.any(Number), noAnswer: expect.any(Boolean) }),
+    );
+  });
 });

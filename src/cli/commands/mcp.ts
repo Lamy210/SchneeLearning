@@ -51,6 +51,8 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
     const backend = createLocalBackend({
       db,
       engine,
+      recordUsage: true,
+      clientId: "mcp",
       ...(searchService ? { searchService } : {}),
       scopeKey: `${config.organizationId}__${config.repositoryId}`,
     });
