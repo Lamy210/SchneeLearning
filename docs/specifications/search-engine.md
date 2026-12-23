@@ -220,6 +220,8 @@ MMR = λ · relevance(d) − (1 − λ) · max_{s ∈ S} similarity(d, s)
 - 閾値はアームごとのスケール不変な証拠（例: BM25のクエリ内順位、コサイン閾値、完全一致の有無）と「最上位アームの一致種別」で決定する。融合後のRRFスコアは判定に使わない。閾値はdevで校正し、testで凍結する。
 - 調整は開発用データセットで行い、パラメータを固定して最終テストに適用する。
 
+実装（暫定、未校正）: 最上位ヒットが強いアーム（完全一致、BM25、Feature、類似度の床を適用した Dense）で支えられていない場合は `noAnswer` とし、空の文脈を返す。trigram の部分一致のみは弱い証拠として扱い、未知のアームも弱い側に倒す。床のない Dense は全文書に順位を与えるため証拠とみなさず、最上位の判定でも飛ばす。
+
 ## 7. 保存と更新
 
 - インデックスは `.schnee/local/schnee.db` 内（FTS5テーブル、メタデータテーブル、P0のFeature Hashingベクトル `doc_features`（id, vector, dims, idfVersion, contentHash）、P1の任意のベクトルBLOB `doc_vectors`）。

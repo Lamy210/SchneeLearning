@@ -77,6 +77,12 @@ export interface SearchResponse {
     adaptive?: { version: number; applied: boolean; reason: string; clamped: string[] };
   };
   hits: SearchHit[];
+  /**
+   * True when the top ranked supported match is not backed by a strong arm;
+   * hits is empty then. It is decided on the ranked candidates, so the inverse
+   * does not hold: hits can also be empty while noAnswer is false (a
+   * concurrent revocation or a tight token budget).
+   */
   noAnswer: boolean;
   truncated: boolean;
 }
@@ -106,6 +112,16 @@ export interface SearchOptions {
 }
 
 const FEATURE_MIN_SIMILARITY = 0.08;
+
+/**
+ * Arms whose match counts as evidence of relevance (SRCH-038). Anything not
+ * listed - the trigram substring arm and future arms - is weak until
+ * calibrated, and dense only counts when a similarity floor was applied.
+ * Exact matches are always evidence. This is a provisional heuristic: no
+ * calibration study exists yet (search-engine.md §6.4), and RRF scores are
+ * deliberately not used.
+ */
+const STRONG_ARMS: ReadonlySet<string> = new Set(["bm25", "feature"]);
 
 function normalizeExpiry(value: string | undefined): string | null {
   if (value === undefined) return null;
@@ -493,6 +509,30 @@ export class SearchEngine {
         selected = [...diverse, ...selected.slice(windowSize)];
       }
     }
+    // Evidence is judged on the ranked candidates, before the limit and the
+    // token budget, and the top match type must itself be relevant (SRCH-038).
+    const strongArms = new Set(STRONG_ARMS);
+    if (options.dense?.minSimilarity !== undefined) strongArms.add("dense");
+    const strongIds = new Set<string>(exactRank.keys());
+    for (const list of arms) {
+      if (!strongArms.has(list.arm)) continue;
+      for (const id of list.ids) strongIds.add(id);
+    }
+    // An unfloored dense arm ranks every document, so a dense-only hit cannot
+    // take the top slot away from a genuinely supported match.
+    const denseIds = new Set<string>();
+    const otherArmIds = new Set<string>();
+    if (!strongArms.has("dense")) {
+      for (const list of arms) {
+        const target = list.arm === "dense" ? denseIds : otherArmIds;
+        for (const id of list.ids) target.add(id);
+      }
+    }
+    const topId = strongArms.has("dense")
+      ? selected[0]
+      : selected.find((id) => !denseIds.has(id) || otherArmIds.has(id) || exactRank.has(id));
+    const topMatchSupported = topId !== undefined && strongIds.has(topId);
+
     const ordered: [string, number][] = selected
       .slice(0, limit)
       .map((id) => [id, fused.get(id) ?? 0]);
@@ -505,8 +545,13 @@ export class SearchEngine {
         armRanks.set(id, entry);
       });
     }
+    // Exact matches are arm evidence too, so hits describe why they matched.
+    for (const [id, rank] of exactRank) {
+      const entry = armRanks.get(id) ?? [];
+      entry.unshift({ arm: "exact", rank: rank + 1 });
+      armRanks.set(id, entry);
+    }
 
-    const hasEvidence = exactRank.size > 0 || arms.some((list) => list.ids.length > 0);
     const checkedAt = new Date().toISOString();
     const budget = options.budgetTokens ?? DEFAULT_CONTEXT_BUDGET;
     let used = 0;
@@ -555,9 +600,11 @@ export class SearchEngine {
             }
           : {}),
       },
-      hits,
-      noAnswer: !hasEvidence,
-      truncated,
+      // SRCH-038: no-answer when the top match is not supported by a strong
+      // arm. The context is empty then, so nothing is injected.
+      hits: topMatchSupported ? hits : [],
+      noAnswer: !topMatchSupported,
+      truncated: topMatchSupported && truncated,
     };
   }
 }

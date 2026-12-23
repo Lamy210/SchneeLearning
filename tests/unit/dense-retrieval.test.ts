@@ -34,8 +34,12 @@ function database(): DatabaseSync {
   return db;
 }
 
-/** Deterministic fake: shared concepts land in the same dimension across languages. */
-const CONCEPTS = ["cache", "キャッシュ", "auth", "認証", "offline"];
+/** Deterministic fake: each concept has one dimension shared by its languages. */
+const CONCEPTS: readonly (readonly string[])[] = [
+  ["cache", "キャッシュ"],
+  ["auth", "認証"],
+  ["offline"],
+];
 
 function conceptModel(id = "fake-e5"): EmbeddingModel {
   return {
@@ -43,8 +47,10 @@ function conceptModel(id = "fake-e5"): EmbeddingModel {
     async embed(texts) {
       return texts.map((text) => {
         const vector = new Float32Array(CONCEPTS.length);
-        CONCEPTS.forEach((concept, index) => {
-          if (text.includes(concept)) vector[index] = (vector[index] ?? 0) + 1;
+        CONCEPTS.forEach((words, index) => {
+          for (const word of words) {
+            if (text.includes(word)) vector[index] = (vector[index] ?? 0) + 1;
+          }
         });
         if (vector.every((value) => value === 0)) vector[CONCEPTS.length - 1] = 0.1;
         // Intentionally unnormalized: the store normalizes.
@@ -385,7 +391,7 @@ describe("engine dense arm", () => {
 
     const response = engine.search("locking", {
       scopeKey: SCOPE,
-      dense: { modelId: "fake-e5", queryVector: new Float32Array([1, 0]) },
+      dense: { modelId: "fake-e5", queryVector: new Float32Array([1, 0]), minSimilarity: 0.5 },
     });
     expect(response.plan.arms).toContain("dense");
     const hit = response.hits.find((entry) => entry.documentId === "d1");
@@ -408,7 +414,7 @@ describe("engine dense arm", () => {
     db.exec("DROP TABLE doc_vectors");
     const response = engine.search("cache", {
       scopeKey: SCOPE,
-      dense: { modelId: "fake-e5", queryVector: new Float32Array([1]) },
+      dense: { modelId: "fake-e5", queryVector: new Float32Array([1]), minSimilarity: 0.5 },
     });
     expect(response.plan.degraded).toContain("dense");
     // Error isolation: the lexical arms still answer.
@@ -606,7 +612,15 @@ describe("dense vs lexical evaluation", () => {
         text: `${document.title}\n${document.text}`,
       });
     }
-    const result = await compareDenseArms({ db, engine, cases, corpus, model, now: () => 0 });
+    const result = await compareDenseArms({
+      db,
+      engine,
+      cases,
+      corpus,
+      model,
+      now: () => 0,
+      minSimilarity: 0.5,
+    });
     db.close();
     return result;
   }
