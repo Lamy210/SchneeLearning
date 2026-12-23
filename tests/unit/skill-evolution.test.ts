@@ -10,7 +10,7 @@ import {
   type SkillLlmPort,
   withEvaluation,
 } from "../../src/skill/evolution.js";
-import type { SkillVersionRecord } from "../../src/skill/record.js";
+import { computeContentHash, type SkillVersionRecord } from "../../src/skill/record.js";
 
 const NOW = "2026-12-19T00:00:00.000Z";
 const SCOPE = "org-a__repo-a";
@@ -85,7 +85,9 @@ describe("skill compiler", () => {
       events: ["ev_1"],
       commits: ["abc123"],
     });
-    expect(compiled.contentHash).toBe(sha256Of(compiled.body));
+    expect(compiled.contentHash).toBe(
+      computeContentHash([{ path: "SKILL.md", sha256: sha256Of(compiled.body), mode: 0o600 }]),
+    );
     expect(compiled.manifestDigest).toMatch(/^[a-f0-9]{64}$/);
 
     const again = await compileSkill([knowledge()], compileOptions());

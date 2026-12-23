@@ -93,14 +93,31 @@ export function approvalBindingMismatch(
   return undefined;
 }
 
+/** Code point order (not UTF-16 code units), so other languages can reproduce it. */
 function compareCodePoints(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  const left = [...a];
+  const right = [...b];
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (left[index]?.codePointAt(0) ?? 0) - (right[index]?.codePointAt(0) ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return left.length - right.length;
 }
 
+const utf8 = new TextEncoder();
+
 function artifactEntries(files: readonly SkillFile[]): string {
-  const sorted = [...files].sort((a, b) => compareCodePoints(a.path, b.path));
+  const sorted = [...files].sort(
+    (a, b) =>
+      compareCodePoints(a.path, b.path) || compareCodePoints(a.sha256, b.sha256) || a.mode - b.mode,
+  );
   return sorted
-    .map((file) => `${file.path.length}:${file.path}\0${file.sha256}\0${file.mode}`)
+    .map(
+      (file) =>
+        // UTF-8 byte length, matching how the string is hashed.
+        `${utf8.encode(file.path).length}:${file.path}\0${file.sha256}\0${file.mode}`,
+    )
     .join("\n");
 }
 
@@ -111,8 +128,9 @@ export function computeArtifactDigest(files: readonly SkillFile[], lineageId: st
 
 /**
  * Content identity of an artifact (SKILL.md + referenced files): the hash of
- * their canonical bytes as sorted (path, sha256, mode), without the lineage
- * (data-contracts: contentHash = 成果物ファイルの正準バイトのハッシュ).
+ * its canonical manifest - sorted (path, sha256, mode), UTF-8 byte-length
+ * prefixed - without the lineage (data-contracts: contentHash = 成果物ファイルの
+ * 正準バイトのハッシュ). `mode` is part of the manifest, as in artifactDigest.
  */
 export function computeContentHash(files: readonly SkillFile[]): string {
   return sha256(artifactEntries(files));

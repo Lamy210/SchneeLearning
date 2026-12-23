@@ -3,11 +3,15 @@ import { type CurrentSkillState, revalidateExecutableSkill } from "../../src/ski
 import {
   type ApprovalBinding,
   approvalBindingMismatch,
+  computeContentHash,
+  type SkillFile,
   type SkillVersionRecord,
 } from "../../src/skill/record.js";
 
 const NOW = "2026-12-23T00:00:00.000Z";
 const NOW_MS = Date.parse(NOW);
+const ARTIFACT: SkillFile[] = [{ path: "SKILL.md", sha256: "e".repeat(64), mode: 0o600 }];
+const CONTENT_HASH = computeContentHash(ARTIFACT);
 
 function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
   return {
@@ -18,7 +22,7 @@ function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord
     status: "active",
     statusVersion: 5,
     approvalEpoch: 2,
-    contentHash: "a".repeat(64),
+    contentHash: CONTENT_HASH,
     manifestDigest: "b".repeat(64),
     classification: "D1",
     risk: "R1",
@@ -59,13 +63,13 @@ function current(overrides: Partial<CurrentSkillState> = {}): CurrentSkillState 
 const delivered = {
   id: "sk_a",
   version: 3,
-  contentHash: "a".repeat(64),
+  contentHash: CONTENT_HASH,
   manifestDigest: "b".repeat(64),
   approvalEpoch: 2,
 };
 
 const authorized = () => true;
-const skillFileHash = delivered.contentHash;
+const artifactFiles = ARTIFACT;
 
 describe("executable skill revalidation (SKL-012)", () => {
   it("allows a current, approved and authorized skill", () => {
@@ -74,7 +78,7 @@ describe("executable skill revalidation (SKL-012)", () => {
         delivered,
         current: current(),
         isAuthorized: authorized,
-        skillFileHash,
+        artifactFiles,
         now: NOW,
       }),
     ).toEqual({ ok: true, reasons: [] });
@@ -86,7 +90,7 @@ describe("executable skill revalidation (SKL-012)", () => {
         delivered,
         current: undefined,
         isAuthorized: authorized,
-        skillFileHash,
+        artifactFiles,
       }),
     ).toEqual({ ok: false, reasons: ["skill is no longer in the registry"] });
   });
@@ -104,7 +108,7 @@ describe("executable skill revalidation (SKL-012)", () => {
         }),
       }),
       isAuthorized: authorized,
-      skillFileHash,
+      artifactFiles,
       now: NOW,
     });
     expect(result.ok).toBe(false);
@@ -125,7 +129,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       current: current({ record: record({ id: "sk_other" }) }),
       isAuthorized: authorized,
       governanceState: "revoked",
-      skillFileHash,
+      artifactFiles,
       now: NOW,
     });
     expect(result.reasons).toEqual(
@@ -138,7 +142,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current({ approval: undefined }),
       isAuthorized: authorized,
-      skillFileHash,
+      artifactFiles,
       now: NOW,
     });
     expect(missing.reasons).toContain("missing approval");
@@ -147,7 +151,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current({ approval: approval({ expiresAt: "2026-12-01T00:00:00.000Z" }) }),
       isAuthorized: authorized,
-      skillFileHash,
+      artifactFiles,
       now: NOW,
     });
     expect(expired.reasons).toContain("approval expired");
@@ -156,7 +160,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current({ approval: approval({ subjectVersion: 2 }) }),
       isAuthorized: authorized,
-      skillFileHash,
+      artifactFiles,
       now: NOW,
     });
     expect(rebound.reasons).toContain("approval version");
@@ -168,7 +172,7 @@ describe("executable skill revalidation (SKL-012)", () => {
         approval: approval({ subjectVersion: 2, expiresAt: "2026-12-01T00:00:00.000Z" }),
       }),
       isAuthorized: authorized,
-      skillFileHash,
+      artifactFiles,
       now: "not-a-date",
     });
     expect(badClock.ok).toBe(false);
@@ -180,7 +184,7 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current(),
       isAuthorized: () => false,
-      skillFileHash: "d".repeat(64),
+      artifactFiles: [{ path: "SKILL.md", sha256: "d".repeat(64), mode: 0o600 }],
       now: NOW,
     });
     expect(result.ok).toBe(false);
@@ -193,10 +197,10 @@ describe("executable skill revalidation (SKL-012)", () => {
       delivered,
       current: current(),
       isAuthorized: authorized,
-      skillFileHash: undefined,
+      artifactFiles: undefined,
       now: NOW,
     });
-    expect(unreadable.reasons).toContain("skill file hash unavailable");
+    expect(unreadable.reasons).toContain("artifact unavailable");
   });
 });
 
