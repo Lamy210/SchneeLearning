@@ -24,6 +24,12 @@ import {
   tokenizeWords,
 } from "./text.js";
 
+/**
+ * BM25 column weights for doc_bm25, in declaration order (id is UNINDEXED,
+ * then title, body, tags): a title hit is a stronger signal than a body hit.
+ */
+export const BM25_COLUMN_WEIGHTS = [1, 3, 1, 2] as const;
+
 export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
   bm25: 1.0,
   trigram: 0.8,
@@ -324,7 +330,7 @@ export class SearchEngine {
         const rows = this.db
           .prepare(
             `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
-             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25), doc_bm25.id LIMIT ?`,
+             WHERE ${visible.sql} AND doc_bm25 MATCH ? ORDER BY bm25(doc_bm25, ${BM25_COLUMN_WEIGHTS.join(", ")}), doc_bm25.id LIMIT ?`,
           )
           .all(...visible.params, match, candidates) as { id: string }[];
         arms.push({ arm: "bm25", ids: rows.map((row) => row.id) });
