@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sortKeys } from "../shared/hash.js";
-import type { SkillHistoryEntry, SkillVersionRecord } from "./record.js";
+import { type SkillHistoryEntry, type SkillVersionRecord, skillIdSchema } from "./record.js";
 
 const sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/, "expected a sha256 hex digest");
 
@@ -37,7 +37,7 @@ export const skillHistoryEntrySchema = z.strictObject({
 
 /** Mirrors SkillVersionRecord (docs/specifications/data-contracts.md §8). */
 export const skillVersionRecordSchema = z.strictObject({
-  id: z.string().min(1),
+  id: skillIdSchema,
   lineageId: z.string().min(1),
   name: z.string().min(1),
   version: z.number().int().positive(),

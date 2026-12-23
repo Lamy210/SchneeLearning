@@ -111,6 +111,12 @@ describe("schnee.skill.json sidecar (SKL-001)", () => {
     expect(() => parseSkillSidecar(JSON.stringify(sidecar))).toThrow(/status/);
   });
 
+  it("rejects a skill id that could escape a directory join", () => {
+    const sidecar = JSON.parse(serializeSkillSidecar(record()));
+    sidecar.record.id = "../../victim";
+    expect(() => parseSkillSidecar(JSON.stringify(sidecar))).toThrow(/path separators/);
+  });
+
   it("rejects malformed JSON and wrong versions", () => {
     expect(() => parseSkillSidecar("{")).toThrow(
       new RegExp(SKILL_SIDECAR_FILE.replace(".", "\\.")),

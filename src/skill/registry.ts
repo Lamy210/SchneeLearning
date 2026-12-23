@@ -1,19 +1,22 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
 import {
   type ApprovalBinding,
   approvalBindingMismatch,
   type SkillVersionRecord,
+  skillIdSchema,
 } from "./record.js";
 import { renderSkillMd } from "./skill-md.js";
 
@@ -30,6 +33,9 @@ export class SkillRegistry {
   private readonly entries = new Map<string, RegistryEntry>();
 
   register(record: SkillVersionRecord, approval?: ApprovalBinding): void {
+    const id = skillIdSchema.safeParse(record.id);
+    if (!id.success)
+      throw new Error(`invalid skill id "${record.id}": ${id.error.issues[0]?.message}`);
     this.entries.set(`${record.id}@${record.version}`, {
       record,
       ...(approval ? { approval } : {}),
@@ -54,7 +60,8 @@ export class SkillRegistry {
 }
 
 const exportEntrySchema = z.object({
-  id: z.string().min(1),
+  // The id becomes a directory name during cleanup: no separators or dots.
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "skill ids cannot contain path separators"),
   version: z.number().int().nonnegative(),
   lineageId: z.string().min(1),
   contentHash: z.string().min(1),
@@ -141,9 +148,57 @@ export function selectExportableSkills(options: SelectExportableOptions): {
   return { exportable: [...byLineage.values()], skipped };
 }
 
+/**
+ * Resolves a path the way the OS would: components are walked left to right,
+ * existing ones are realpath'd (so `link/../x` follows the link first) and
+ * missing ones are kept as written. No lexical `..` folding happens before
+ * symlink resolution.
+ */
+function canonicalPath(path: string): string {
+  const absolute = isAbsolute(path) ? path : resolve(path);
+  let current: string = sep;
+  for (const part of absolute.split(sep)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    current = existsSync(next) ? realpathSync(next) : next;
+  }
+  return current;
+}
+
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * SKILL-041: an export target must be one of the client-configured
+ * directories (or inside one). Symlinks are resolved before comparing and the
+ * containment check is component-based (`relative`), so a shared prefix or the
+ * filesystem root are handled correctly.
+ *
+ * The check and the later write are not atomic (TOCTOU); the symlink guards at
+ * write time narrow the window, and the export directory is expected to be
+ * controlled by the client configuration.
+ */
+export function isAllowedExportDir(targetDir: string, allowedDirs: readonly string[]): boolean {
+  const target = canonicalPath(targetDir);
+  return allowedDirs.some((allowed) => isInside(canonicalPath(allowed), target));
+}
+
+/** A repository-controlled path could be a symlink pointing outside the target. */
+function isSymlink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+}
+
 export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions, "entries"> {
   registry: SkillRegistry;
   targetDir: string;
+  /** SKILL-041: explicit client-configured directories; the export fails outside them. */
+  allowedDirs?: readonly string[];
   /** Renders the SKILL.md body; defaults to a manifest summary. */
   renderSkill?: (record: SkillVersionRecord) => string;
   /** Compute the outcome without writing, removing or updating the manifest. */
@@ -162,7 +217,8 @@ export interface ExportOutcome {
 
 function readManifest(targetDir: string): SkillExportManifest | undefined {
   const path = join(targetDir, SKILL_MANIFEST_FILE);
-  if (!existsSync(path)) return undefined;
+  // A symlinked manifest could feed cleanup entries from outside the target.
+  if (!existsSync(path) || isSymlink(path)) return undefined;
   return exportManifestSchema.parse(JSON.parse(readFileSync(path, "utf8")));
 }
 
@@ -187,7 +243,21 @@ function defaultRender(record: SkillVersionRecord): string {
  * stay in a client load path). Foreign files are never overwritten.
  */
 export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOutcome {
+  if (
+    options.allowedDirs !== undefined &&
+    !isAllowedExportDir(options.targetDir, options.allowedDirs)
+  ) {
+    throw new Error(
+      `export target ${options.targetDir} is not one of the configured directories: ${options.allowedDirs.join(", ")}`,
+    );
+  }
   const now = options.now ?? new Date().toISOString();
+  const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
+  // Refused in a dry run too: the preview would otherwise pretend there is no manifest.
+  if (isSymlink(manifestPath) || isSymlink(`${manifestPath}.tmp`)) {
+    throw new Error(`${manifestPath} is a symbolic link; refusing to write the manifest`);
+  }
+  const targetRoot = canonicalPath(options.targetDir);
   const previous = readManifest(options.targetDir);
   const selection = selectExportableSkills({
     entries: options.registry.list(options.scopeKey),
@@ -212,6 +282,14 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   for (const { record, approval } of exportable) {
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (!isInside(targetRoot, canonicalPath(directory))) {
+      skipped.push({ id: record.id, reason: "outside the export directory" });
+      continue;
+    }
+    if (isSymlink(directory) || isSymlink(path)) {
+      skipped.push({ id: record.id, reason: "symbolic link in the export path" });
+      continue;
+    }
     let body: string;
     try {
       body = render(record);
@@ -255,6 +333,14 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     if (entries.some((entry) => entry.id === stale.id)) continue;
     const directory = join(options.targetDir, stale.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (!isInside(targetRoot, canonicalPath(directory))) {
+      skipped.push({ id: stale.id, reason: "outside the export directory; left in place" });
+      continue;
+    }
+    if (isSymlink(directory) || isSymlink(path)) {
+      skipped.push({ id: stale.id, reason: "symbolic link in the export path; left in place" });
+      continue;
+    }
     if (!existsSync(path)) continue;
     if (sha256(readFileSync(path, "utf8")) !== stale.fileHash) {
       skipped.push({ id: stale.id, reason: "stale file was modified; left in place" });
@@ -267,7 +353,6 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     removed.push(stale.id);
   }
 
-  const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
   if (!options.dryRun) {
     const manifest: SkillExportManifest = {
       schemaVersion: 1,

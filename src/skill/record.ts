@@ -1,4 +1,15 @@
+import { z } from "zod";
 import { canonicalJson, sha256 } from "../shared/hash.js";
+
+/**
+ * Skill ids name directories (`<target>/<id>/SKILL.md`), so they must stay
+ * separator-free. The canonical form is sk_<ULID> (data-contracts §8); this
+ * schema is the minimum every path-building caller can rely on.
+ */
+export const skillIdSchema = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "skill ids cannot contain path separators");
 
 export type SkillStatus =
   | "captured"

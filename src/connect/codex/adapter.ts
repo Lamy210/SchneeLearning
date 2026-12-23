@@ -27,7 +27,7 @@ import {
 
 /** Project skills directory read by Codex (official integration point). */
 export const CODEX_SKILLS_DIR = ".agents/skills";
-/** Personal skills directory read by Codex. */
+/** Personal skills directory read by Codex. Needs `~` expansion before use as an allowed dir. */
 export const CODEX_PERSONAL_SKILLS_DIR = "~/.codex/skills";
 /** Project hook configuration (also configurable under `[[hooks.*]]` in config.toml). */
 export const CODEX_HOOKS_FILE = ".codex/hooks.json";
@@ -293,6 +293,8 @@ export interface CodexSkillAdapterOptions {
   registry: SkillRegistry;
   scopeKey: string;
   isAuthorized: (record: SkillVersionRecord) => boolean;
+  /** Client-configured skills directories; exports outside them are refused (SKILL-041). */
+  allowedDirs: readonly string[];
   now?: string;
 }
 
@@ -328,6 +330,7 @@ export function createCodexSkillAdapter(
         scopeKey: options.scopeKey,
         targetDir: target.directory,
         isAuthorized: options.isAuthorized,
+        allowedDirs: options.allowedDirs,
         onlyIds: skills.map((skill) => skill.id),
         ...(target.dryRun !== undefined ? { dryRun: target.dryRun } : {}),
         now: now(),

@@ -24,7 +24,7 @@
 ## 4. エクスポートとロード
 
 - [x] 4.1 Activeかつ認可済みのSkillのみを、設定されたディレクトリへマニフェスト付きでエクスポートする。（`selectExportableSkills` / `exportActiveSkills` / `verifySkillExport`、tests/unit/skill-registry.test.ts）
-- [ ] 4.2 `--dry-run` と出力先の許可リスト。
+- [x] 4.2 `--dry-run` と出力先の許可リスト。（`exportActiveSkills` の `dryRun` / 必須 `allowedDirs`（Codex アダプター境界）、`isAllowedExportDir` は OS と同じ順序で symlink を解決して包含判定、マニフェスト id はパス区切り禁止。Skill エクスポートの CLI コマンドは未実装のためライブラリ層）
 - [x] 4.3 クライアントの再確認限界を文書化する。（docs/specifications/skill-lifecycle.md §8.2）
 - [ ] 4.4 管理型MCPロードを既定とし、ネイティブSkillsエクスポートを互換モードに分離する。
 - [x] 4.5 実行可能Skillのロード直前・実行直前の再検証を実装する。（`src/skill/load.ts` の `revalidateExecutableSkill`: 最新レコード・状態・版/内容/承認エポックの一致・承認束縛・失効・権限・成果物ハッシュを各段階で再確認、tests/unit/skill-load.test.ts）
