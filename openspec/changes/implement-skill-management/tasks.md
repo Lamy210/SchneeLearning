@@ -7,7 +7,7 @@
 
 ## 2. ライフサイクル
 
-- [ ] 2.1 遷移表をデータとして表現する（from、to、実行者、ガード、副作用）。
+- [x] 2.1 遷移表をデータとして表現する（from、to、実行者、ガード、副作用）。（`src/skill/lifecycle.ts` の `TRANSITION_RULES` / `TransitionRule`、`transition` は表のガードと副作用のみを実行）
 - [x] 2.2 `statusVersion` のCASと追記専用履歴で遷移を実装する。
 - [x] 2.3 禁止遷移と古い書き手を拒否する。
 - [x] 2.4 承認を版+ハッシュへ束縛する。
