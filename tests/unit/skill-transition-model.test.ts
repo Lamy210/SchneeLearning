@@ -27,7 +27,15 @@ const STATUSES: Record<SkillStatus, true> = {
   archived: true,
 };
 const ALL_STATUSES = Object.keys(STATUSES) as SkillStatus[];
-const ACTOR_TYPES: ActorType[] = ["system", "agent", "human", "security", "policy"];
+/** Exhaustive by construction: a new actor type fails the typecheck here. */
+const ACTORS: Record<ActorType, true> = {
+  system: true,
+  agent: true,
+  human: true,
+  security: true,
+  policy: true,
+};
+const ACTOR_TYPES = Object.keys(ACTORS) as ActorType[];
 
 function record(overrides: Partial<SkillVersionRecord> = {}): SkillVersionRecord {
   return {
@@ -89,7 +97,7 @@ function contextFor(rule: TransitionRule, skill: SkillVersionRecord): Transition
 
 /**
  * Effects the specification implies for a pair, written independently of the
- * table: approvals are invalidated exactly when a skill leaves the active set,
+ * table: approvals are invalidated when a skill enters quarantine or revocation,
  * and the reviewer is recorded on the review hand-off.
  */
 function expectedEffects(
