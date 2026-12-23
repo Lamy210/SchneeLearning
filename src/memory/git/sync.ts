@@ -12,6 +12,10 @@ export interface SyncOptions {
 
 export interface SyncResult {
   scanned: number;
+  /** Documents whose content and status were already indexed. */
+  unchanged: number;
+  /** Documents that were (re)indexed because their content or status changed. */
+  changed: number;
   indexedActive: number;
   indexedQuarantined: number;
   indexedRevoked: number;
@@ -33,6 +37,8 @@ export function syncGitKnowledgeToIndex(
   const repoScope = repositoryScopeKey(config);
   const result: SyncResult = {
     scanned: 0,
+    unchanged: 0,
+    changed: 0,
     indexedActive: 0,
     indexedQuarantined: 0,
     indexedRevoked: 0,
@@ -58,10 +64,10 @@ export function syncGitKnowledgeToIndex(
       }
 
       const status = searchIndexStatus(options.cwd, record);
-      const indexStatus =
+      const indexStatus: "active" | "revoked" | "quarantined" =
         status === "active" ? "active" : status === "revoked" ? "revoked" : "quarantined";
 
-      engine.upsertDocument({
+      const input = {
         id: record.id,
         kind: record.kind,
         scopeKey,
@@ -70,8 +76,15 @@ export function syncGitKnowledgeToIndex(
         tags: record.tags,
         status: indexStatus,
         ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
-      });
+      };
       syncedIds.add(record.id);
+      if (engine.isDocumentCurrent(input)) {
+        // Content hash unchanged: keep the index and its IDF untouched.
+        result.unchanged += 1;
+        continue;
+      }
+      engine.upsertDocument(input);
+      result.changed += 1;
 
       if (indexStatus === "active") result.indexedActive += 1;
       else if (indexStatus === "revoked") result.indexedRevoked += 1;
@@ -97,7 +110,10 @@ export function syncGitKnowledgeToIndex(
     }
   }
 
-  if (options.rebuild === true || result.scanned > 0) {
+  // A no-op sync keeps the IDF. After a change the updated document lost its
+  // feature row, so the features must be rebuilt (a deviation from
+  // search-engine.md §3.3, which asks for a rebuild only on a full rebuild).
+  if (options.rebuild === true || result.changed > 0) {
     engine.rebuildFeatures();
   }
 

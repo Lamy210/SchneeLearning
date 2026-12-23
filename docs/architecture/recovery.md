@@ -51,7 +51,7 @@ flowchart TD
 | 健康診断 | `schnee doctor` | DB整合性、Git照合、承認チェーン、インデックス、ジョブ滞留 |
 | DBバックアップ | `schnee backup --out <path>` | `schnee backup verify <path>` |
 | DB復元 | `schnee restore --db <path>` | `schnee doctor` |
-| Git再同期 | `schnee sync --rebuild` | 承認済み知識数、失効数 |
+| Git再同期 | `schnee sync --rebuild` | unchanged/changed、active/revoked 数（この実行で再索引した数） |
 | インデックス再構築 | `schnee index rebuild --all` | 件数、bench smoke |
 | ジョブ回収 | `schnee worker`（起動時に期限切れリースを回収） | dead letter 0、滞留減少 |
 | 監査検証 | `schnee gov verify-audit` | チェーン一致、未解決警告 |

@@ -9,7 +9,7 @@
 ## 2. 索引
 
 - [x] 2.1 FTS5テーブルを作成: `doc_bm25`（unicode61、分割列）、`doc_trigram`（trigram）、`doc_meta`、`doc_exact`。
-- [ ] 2.2 内容ハッシュ単位の差分索引更新（追加/更新/失効）を実装する。
+- [x] 2.2 内容ハッシュ単位の差分索引更新（追加/更新/失効）を実装する。（`SearchEngine.isDocumentCurrent` で未変更をスキップ、`SyncResult.unchanged` / `changed`、IDF は変更時のみ再計算、tests/integration/git-sync.test.ts）
 - [ ] 2.3 Git+ローカルイベントからの `index rebuild` を実装する。
 - [x] 2.4 スコープ/状態列と必須フィルタビルダーを追加する。
 

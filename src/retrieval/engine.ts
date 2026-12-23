@@ -149,6 +149,40 @@ export class SearchEngine {
     }
   }
 
+  /**
+   * True when the stored document already has this content and status AND its
+   * derived rows are intact, so a sync can skip the re-index (the content hash
+   * covers text, tags, expiry and status). A crash between an upsert and
+   * rebuildFeatures leaves the document without feature rows; reporting it as
+   * not current lets the next sync heal it.
+   */
+  isDocumentCurrent(input: SearchDocumentInput): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT m.content_hash AS content_hash, m.status AS status,
+           EXISTS(SELECT 1 FROM doc_bm25_map WHERE id = m.id) AS has_bm25,
+           EXISTS(SELECT 1 FROM doc_trigram_map WHERE id = m.id) AS has_trigram,
+           EXISTS(SELECT 1 FROM doc_features f WHERE f.id = m.id AND f.content_hash = m.content_hash) AS has_features
+         FROM doc_meta m WHERE m.id = ?`,
+      )
+      .get(input.id) as
+      | {
+          content_hash: string;
+          status: string;
+          has_bm25: number;
+          has_trigram: number;
+          has_features: number;
+        }
+      | undefined;
+    return (
+      row?.content_hash === contentHash(input) &&
+      row.status === (input.status ?? "active") &&
+      row.has_bm25 === 1 &&
+      row.has_trigram === 1 &&
+      row.has_features === 1
+    );
+  }
+
   upsertDocument(input: SearchDocumentInput): void {
     // FTS row and map row must move together: a crash between them would
     // orphan a rowid that FTS5 later reuses. Not reentrant: callers must not

@@ -38,7 +38,7 @@ export async function runSync(options: SyncCommandOptions): Promise<void> {
       ...(options.rebuild === true ? { rebuild: true } : {}),
     });
     console.log(
-      `sync: scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} skipped=${result.skipped} purged=${result.purged}`,
+      `sync: scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} unchanged=${result.unchanged} changed=${result.changed} skipped=${result.skipped} purged=${result.purged}`,
     );
     const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
     if (model) {
