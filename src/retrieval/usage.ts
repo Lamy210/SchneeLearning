@@ -1,10 +1,24 @@
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { type AppendResult, appendEvent } from "../memory/local/events.js";
 import { canonicalJson, sha256 } from "../shared/hash.js";
 import type { SearchResponse } from "./engine.js";
 
 /** Event type of one search usage record (an extension type; learning ignores it). */
 export const SEARCH_USAGE_EVENT_TYPE = "retrieval.search";
+
+/** Stored payload shape; rows are validated on read. */
+const searchUsagePayloadSchema = z.object({
+  queryHash: z.string(),
+  hitIds: z.array(z.string()),
+  hits: z.number().int().nonnegative(),
+  noAnswer: z.boolean(),
+  truncated: z.boolean(),
+  tokensUsed: z.number().nonnegative(),
+  budgetTokens: z.number().positive().optional(),
+  arms: z.array(z.string()),
+  degraded: z.array(z.string()),
+});
 
 /**
  * Search usage for effectiveness measurement (RET-011): the knowledge ids,
@@ -75,11 +89,13 @@ export function recordSearchUsage(
   const contentHash = sha256(
     canonicalJson({
       queryHash: sample.queryHash,
+      sessionId: sessionId ?? null,
       hitIds: sample.hitIds,
       hits: sample.hits,
       noAnswer: sample.noAnswer,
       truncated: sample.truncated,
       tokensUsed: sample.tokensUsed,
+      budgetTokens: sample.budgetTokens ?? null,
       arms: sample.arms,
       degraded: sample.degraded,
     }),
@@ -130,8 +146,8 @@ export function readSearchUsage(
   const rows = db
     .prepare(
       `SELECT session_id, occurred_at, payload FROM events
-       WHERE type = ? AND scope_key = ? AND recorded_at >= ? AND recorded_at < ?
-       ORDER BY recorded_at, id`,
+       WHERE type = ? AND scope_key = ? AND occurred_at >= ? AND occurred_at < ?
+       ORDER BY occurred_at, id`,
     )
     .all(SEARCH_USAGE_EVENT_TYPE, filter.scopeKey, filter.from, filter.to) as {
     session_id: string | null;
@@ -139,17 +155,7 @@ export function readSearchUsage(
     payload: string;
   }[];
   return rows.map((row) => {
-    const payload = JSON.parse(row.payload) as {
-      queryHash: string;
-      hitIds: string[];
-      hits: number;
-      noAnswer: boolean;
-      truncated: boolean;
-      tokensUsed: number;
-      budgetTokens?: number;
-      arms: string[];
-      degraded: string[];
-    };
+    const payload = searchUsagePayloadSchema.parse(JSON.parse(row.payload));
     return {
       scopeKey: filter.scopeKey,
       at: row.occurred_at,

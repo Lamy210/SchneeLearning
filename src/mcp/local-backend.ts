@@ -29,9 +29,14 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
   const now = options.now ?? (() => new Date().toISOString());
   return {
     async search({ query, limit }) {
+      const searchOptions = {
+        scopeKey: options.scopeKey,
+        limit,
+        ...(options.budgetTokens !== undefined ? { budgetTokens: options.budgetTokens } : {}),
+      };
       const response = options.searchService
-        ? await options.searchService.search(query, { scopeKey: options.scopeKey, limit })
-        : options.engine.search(query, { scopeKey: options.scopeKey, limit });
+        ? await options.searchService.search(query, searchOptions)
+        : options.engine.search(query, searchOptions);
       if (options.recordUsage === true) {
         try {
           const result = recordSearchUsage(

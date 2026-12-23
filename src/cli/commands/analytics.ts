@@ -134,6 +134,7 @@ export function runAnalyticsReport(options: AnalyticsCommandOptions): AnalyticsR
       at: sample.at,
       hits: sample.hits,
       noAnswer: sample.noAnswer,
+      tokens: sample.tokensUsed,
     }));
     const metrics = aggregateAnalytics(db, { ...domain.input, searches }, { period, scopeKey });
     const { json, markdown } = buildAnalyticsReport({

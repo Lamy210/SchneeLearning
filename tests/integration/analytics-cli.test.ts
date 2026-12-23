@@ -6,6 +6,7 @@ import { runAnalyticsDashboard, runAnalyticsReport } from "../../src/cli/command
 import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
+import { recordSearchUsage } from "../../src/retrieval/usage.js";
 import { newId } from "../../src/shared/ids.js";
 import { knowledgeRecordSchema } from "../../src/shared/schemas.js";
 
@@ -92,6 +93,35 @@ describe("schnee analytics report", () => {
     expect(result.markdown).toContain("## 品質学習分析");
     expect(result.json).not.toContain("raw secret");
     expect(result.json).not.toContain("既存の知識");
+  });
+
+  it("counts recorded search usage", () => {
+    const databasePath = join(dir, ".schnee", "local", "schnee.db");
+    const db = openDatabase(databasePath);
+    try {
+      recordSearchUsage(
+        db,
+        {
+          scopeKey: SCOPE,
+          at: NOW,
+          queryHash: "a".repeat(64),
+          hitIds: ["kn_1"],
+          hits: 1,
+          noAnswer: false,
+          truncated: false,
+          tokensUsed: 42,
+          arms: ["bm25"],
+          degraded: [],
+        },
+        { client: "system" },
+      );
+    } finally {
+      db.close();
+    }
+    const result = runAnalyticsReport(options());
+    expect(result.metrics.search).toEqual(
+      expect.objectContaining({ runs: 1, hitRate: 1, tokens: 42 }),
+    );
   });
 
   it("writes JSON and Markdown to the output directory", () => {
