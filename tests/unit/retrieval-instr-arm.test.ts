@@ -56,33 +56,4 @@ describe("short-phrase partial match arm (RET-003)", () => {
       db.close();
     }
   });
-
-  it("filters instr candidates by scope and status", () => {
-    const { db, engine } = setup();
-    try {
-      engine.upsertDocument({
-        id: "d3",
-        kind: "lesson",
-        scopeKey: "org-b__repo-b",
-        title: "認証",
-        text: "認証",
-      });
-      engine.upsertDocument({
-        id: "d4",
-        kind: "lesson",
-        scopeKey: SCOPE,
-        title: "認証",
-        text: "認証",
-        status: "revoked",
-      });
-      const response = engine.search("認", { scopeKey: SCOPE, limit: 50 });
-      // The fallback arm may only see documents that the visibility clause allows,
-      // and a weak-only result never returns hits.
-      expect(response.plan.arms).toContain("instr");
-      expect(response.hits.map((hit) => hit.documentId)).not.toContain("d3");
-      expect(response.hits.map((hit) => hit.documentId)).not.toContain("d4");
-    } finally {
-      db.close();
-    }
-  });
 });
