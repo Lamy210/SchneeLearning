@@ -97,13 +97,25 @@ function compareCodePoints(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function artifactEntries(files: readonly SkillFile[]): string {
+  const sorted = [...files].sort((a, b) => compareCodePoints(a.path, b.path));
+  return sorted
+    .map((file) => `${file.path.length}:${file.path}\0${file.sha256}\0${file.mode}`)
+    .join("\n");
+}
+
 /** Skill artifact identity: root over sorted (path, sha256, mode) plus the lineage. */
 export function computeArtifactDigest(files: readonly SkillFile[], lineageId: string): string {
-  const sorted = [...files].sort((a, b) => compareCodePoints(a.path, b.path));
-  const entries = sorted.map(
-    (file) => `${file.path.length}:${file.path}\0${file.sha256}\0${file.mode}`,
-  );
-  return sha256(`${lineageId}\n${entries.join("\n")}`);
+  return sha256(`${lineageId}\n${artifactEntries(files)}`);
+}
+
+/**
+ * Content identity of an artifact (SKILL.md + referenced files): the hash of
+ * their canonical bytes as sorted (path, sha256, mode), without the lineage
+ * (data-contracts: contentHash = 成果物ファイルの正準バイトのハッシュ).
+ */
+export function computeContentHash(files: readonly SkillFile[]): string {
+  return sha256(artifactEntries(files));
 }
 
 export interface ManifestGovernance {

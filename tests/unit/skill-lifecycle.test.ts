@@ -9,6 +9,7 @@ import {
 import {
   type ApprovalBinding,
   computeArtifactDigest,
+  computeContentHash,
   computeManifestDigest,
   type SkillVersionRecord,
 } from "../../src/skill/record.js";
@@ -204,6 +205,17 @@ describe("skill store", () => {
 });
 
 describe("skill manifest", () => {
+  it("hashes the canonical artifact content without the lineage", () => {
+    const files = [
+      { path: "SKILL.md", sha256: "a", mode: 420 },
+      { path: "scripts/run.ts", sha256: "b", mode: 420 },
+    ];
+    expect(computeContentHash(files)).toBe(computeContentHash([...files].reverse()));
+    expect(computeContentHash(files)).not.toBe(computeContentHash(files.slice(0, 1)));
+    // The artifact digest is the same content bound to a lineage.
+    expect(computeArtifactDigest(files, "lin_1")).not.toBe(computeArtifactDigest(files, "lin_2"));
+  });
+
   it("is deterministic and independent of file order", () => {
     const a = computeArtifactDigest(
       [
