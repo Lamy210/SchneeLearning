@@ -28,6 +28,7 @@ import { runDoctor } from "./commands/doctor.js";
 import { runEval } from "./commands/eval.js";
 import { runGovStatus, runGovWatermarkAdvance } from "./commands/gov.js";
 import { runHooksInstall, runHooksPreflight } from "./commands/hooks.js";
+import { runIndexRebuild } from "./commands/index-rebuild.js";
 import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
 import { runMemoryCommit } from "./commands/memory-commit.js";
@@ -156,6 +157,35 @@ pruneCommand.action(() => {
     console.log(
       `cutoffs: events ${result.cutoffs.events}, raw sessions ${result.cutoffs.rawSessions}`,
     );
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const indexCommand = program.command("index").description("search index maintenance");
+
+const indexRebuildCommand = indexCommand
+  .command("rebuild")
+  .description("rebuild the search index from Git records")
+  .option("--all", "rebuild the whole index from this repository's Git", false)
+  .option("--scope-key <key>", "scope to rebuild")
+  .option("--cwd <path>", "working directory", process.cwd());
+indexRebuildCommand.action(() => {
+  const options = indexRebuildCommand.opts<{ all: boolean; scopeKey?: string; cwd: string }>();
+  try {
+    const result = runIndexRebuild({
+      cwd: resolve(options.cwd),
+      all: options.all === true,
+      ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
+    });
+    console.log(
+      `index rebuild: cleared=${result.cleared} scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} unchanged=${result.unchanged} changed=${result.changed} skipped=${result.skipped} purged=${result.purged}`,
+    );
+    if (result.errors.length > 0) {
+      for (const error of result.errors) console.error(`${error.path}: ${error.message}`);
+      process.exitCode = 1;
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
