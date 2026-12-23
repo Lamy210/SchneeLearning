@@ -44,6 +44,7 @@
 | `exact` | SQLiteの通常インデックス（B-tree）による完全一致 | 識別子、パス、ルールID、エラーコード、SHA、Skill ID、知識ID | P0 |
 | `bm25` | FTS5（`unicode61`、日本語は事前分割テキスト列） | 自然言語 | P0 |
 | `trigram` | FTS5（`trigram`） | 日本語、部分一致、コード片 | P0 |
+| `instr` | 部分一致走査（他アームが 0 件のときのみ） | 3文字未満のトークン | P0 |
 | `feature` | Feature Hashing + コサイン類似度（線形スキャン） | 表記揺れ、短クエリ、語彙外、テキスト近似 | P0 |
 | `dictionary` | 用語辞書によるクエリ拡張（JA↔EN） | 技術用語、略語 | P0 |
 | `dense` | multilingual-e5-small（Transformers.js）384次元 | 言語横断の意味検索 | P1 |
@@ -186,6 +187,7 @@ k = 60（既定）
 | --- | --- | --- |
 | bm25 | 1.0 | 汎用の基準 |
 | trigram | 0.8 | CJK・部分一致、ノイズあり |
+| instr | 0.5 | 短語のフォールバック、弱い証拠 |
 | feature | 0.6 | 近似、意味なし |
 | dictionary | 0.6 | 拡張は弱め |
 | dense（P1） | 1.0 | 意味一致、言語で重みを調整 |

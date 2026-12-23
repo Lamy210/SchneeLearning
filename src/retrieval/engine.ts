@@ -116,6 +116,47 @@ export interface SearchOptions {
 
 const FEATURE_MIN_SIMILARITY = 0.08;
 
+/** Particles and function words that would only produce noise from a substring scan. */
+const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "do",
+  "for",
+  "if",
+  "in",
+  "is",
+  "it",
+  "no",
+  "not",
+  "of",
+  "on",
+  "or",
+  "so",
+  "to",
+  "up",
+  "we",
+  "の",
+  "は",
+  "を",
+  "に",
+  "が",
+  "で",
+  "と",
+  "も",
+  "や",
+  "へ",
+  "て",
+  "た",
+  "だ",
+  "な",
+]);
+
 /**
  * Arms whose match counts as evidence of relevance (SRCH-038). Anything not
  * listed - the trigram substring arm and future arms - is weak until
@@ -423,25 +464,33 @@ export class SearchEngine {
       }
     }
 
-    // Short tokens cannot use the trigram index: a bounded substring scan
-    // covers 1-2 character queries (CJK words are often that short).
-    const shortTokens = [
-      ...new Set(
-        [...analyze(raw), ...segmentJapanese(raw)]
-          .map((token) => normalizeForMatching(token))
-          .filter((token) => [...token].length > 0 && [...token].length < 3),
-      ),
-    ];
+    // Short tokens cannot use the trigram index. The substring scan is only a
+    // fallback - it runs when no other arm produced anything - so a common word
+    // or a particle never pays for a full scan.
+    const hasArmEvidence = arms.some((list) => list.ids.length > 0);
+    const shortTokens = hasArmEvidence
+      ? []
+      : [
+          ...new Set(
+            [...analyze(raw), ...segmentJapanese(raw)]
+              .map((token) => normalizeForMatching(token))
+              .filter((token) => {
+                const length = [...token].length;
+                return length > 0 && length < 3 && !SHORT_STOPWORDS.has(token);
+              }),
+          ),
+        ];
     if (shortTokens.length > 0 && armEnabled("instr")) {
       try {
-        const clauses = shortTokens.map(() => "instr(doc_bm25.body, ?) > 0").join(" OR ");
+        const clauses = shortTokens.map(() => "instr(doc_bm25.body, ?) > 0");
+        // More matched short tokens first, then the deterministic id order.
         const rows = this.db
           .prepare(
             `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
-             WHERE ${visible.sql} AND (${clauses})
-             ORDER BY doc_bm25.id LIMIT ?`,
+             WHERE ${visible.sql} AND (${clauses.join(" OR ")})
+             ORDER BY (${clauses.join(" + ")}) DESC, doc_bm25.id LIMIT ?`,
           )
-          .all(...visible.params, ...shortTokens, candidates) as { id: string }[];
+          .all(...visible.params, ...shortTokens, ...shortTokens, candidates) as { id: string }[];
         arms.push({ arm: "instr", ids: rows.map((row) => row.id) });
       } catch {
         degraded.push("instr");

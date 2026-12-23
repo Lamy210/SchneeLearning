@@ -70,7 +70,12 @@ export function selectAdaptivePlan(
   options: SelectAdaptiveOptions = {},
 ): AdaptivePlan {
   const bounds = options.bounds ?? DEFAULT_BOUNDS;
-  const baselineWeights = options.baselineWeights ?? { bm25: 1, trigram: 0.8, feature: 0.6 };
+  const baselineWeights = options.baselineWeights ?? {
+    bm25: 1,
+    trigram: 0.8,
+    feature: 0.6,
+    instr: 0.5,
+  };
   const baselineCandidates = options.baselineMaxCandidates ?? 100;
   const baseline: AdaptivePlan = {
     klass,
