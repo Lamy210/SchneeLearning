@@ -329,6 +329,46 @@ describe("export allowlist (SKILL-041)", () => {
     expect(isAllowedExportDir(join(real, "sub"), [link])).toBe(true);
   });
 
+  it("rejects everything with an empty allowlist", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    expect(isAllowedExportDir(join(dir, "skills"), [])).toBe(false);
+  });
+
+  it("does not let a symlink plus .. escape the allowed directory", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "allowed");
+    const outside = join(dir, "outside");
+    mkdirSync(allowed);
+    mkdirSync(outside);
+    symlinkSync(outside, join(allowed, "link"));
+    // Raw string: `..` must apply after resolving `link`, like the OS does.
+    expect(isAllowedExportDir(`${allowed}/link/../x`, [allowed])).toBe(false);
+    expect(isAllowedExportDir(`${allowed}/link/x`, [allowed])).toBe(false);
+  });
+
+  it("skips a skill directory that is a symbolic link", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    const outside = join(dir, "outside");
+    mkdirSync(allowed);
+    mkdirSync(outside);
+    symlinkSync(outside, join(allowed, "sk_1"));
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: allowed,
+      isAuthorized: () => true,
+      allowedDirs: [allowed],
+      now: NOW,
+    });
+    expect(outcome.written).toEqual([]);
+    expect(outcome.skipped).toEqual([
+      expect.objectContaining({ id: "sk_1", reason: expect.stringMatching(/symbolic link/) }),
+    ]);
+    expect(existsSync(join(outside, SKILL_ENTRY_FILE))).toBe(false);
+  });
+
   it("refuses an export outside the allowlist before writing", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
     const allowed = join(dir, "skills");

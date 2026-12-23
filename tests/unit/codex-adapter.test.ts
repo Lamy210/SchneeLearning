@@ -276,10 +276,12 @@ describe("Codex skill bridge", () => {
 
   it("lists and exports only active, approved skills with a manifest", async () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-codex-skills-"));
+    const target = join(dir, ".agents", "skills");
     const skills = createCodexSkillAdapter({
       registry: registryWithPending(),
       scopeKey: SCOPE,
       isAuthorized: () => true,
+      allowedDirs: [target],
       now: NOW,
     });
     const adapter = createCodexAdapter({
@@ -291,7 +293,6 @@ describe("Codex skill bridge", () => {
 
     expect((await adapter.skills.listAvailable(SCOPE)).map((skill) => skill.id)).toEqual(["sk_1"]);
 
-    const target = join(dir, ".agents", "skills");
     const result = await adapter.skills.exportSkills(
       [{ id: "sk_1", lineageId: "lin_1", name: "cache-fix", version: 1, capabilities: [] }],
       { directory: target },
@@ -311,6 +312,7 @@ describe("Codex skill bridge", () => {
       registry: registryWithPending(),
       scopeKey: SCOPE,
       isAuthorized: () => true,
+      allowedDirs: [target],
       now: NOW,
     });
     const descriptor = {
@@ -327,5 +329,23 @@ describe("Codex skill bridge", () => {
 
     const preview = await skills.exportSkills([descriptor], { directory: target, dryRun: true });
     expect(preview.written).toEqual([]);
+  });
+
+  it("refuses to export outside the configured directories", async () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-codex-skills-"));
+    const allowed = join(dir, "allowed");
+    const skills = createCodexSkillAdapter({
+      registry: registryWithPending(),
+      scopeKey: SCOPE,
+      isAuthorized: () => true,
+      allowedDirs: [allowed],
+      now: NOW,
+    });
+    await expect(
+      skills.exportSkills(
+        [{ id: "sk_1", lineageId: "lin_1", name: "cache-fix", version: 1, capabilities: [] }],
+        { directory: join(dir, "outside") },
+      ),
+    ).rejects.toThrow(/not one of the configured directories/);
   });
 });

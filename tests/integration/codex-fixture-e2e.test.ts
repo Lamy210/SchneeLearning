@@ -253,10 +253,12 @@ describe("Codex fixture E2E (CLNT-CX-037)", () => {
         approval({ subjectId: "sk_unauthorized" }),
       );
 
+      const target = join(cwd, ".agents", "skills");
       const skills = createCodexSkillAdapter({
         registry,
         scopeKey: scope,
         isAuthorized: (item) => item.id !== "sk_unauthorized",
+        allowedDirs: [target],
         now: NOW,
       });
       const adapter = createCodexAdapter({
@@ -268,7 +270,6 @@ describe("Codex fixture E2E (CLNT-CX-037)", () => {
       const listed = await adapter.skills.listAvailable(scope);
       expect(listed.map((skill) => skill.id)).toEqual(["sk_compiled"]);
 
-      const target = join(cwd, ".agents", "skills");
       const exported = await adapter.skills.exportSkills(listed, { directory: target });
       expect(exported.written).toEqual(["sk_compiled"]);
       // The exported manifest entry is bound to the skill compiled from the

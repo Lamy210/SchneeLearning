@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -8,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
 import {
@@ -143,32 +144,43 @@ export function selectExportableSkills(options: SelectExportableOptions): {
 }
 
 /**
- * Resolves a path against the filesystem: symlinks in the existing prefix are
- * followed, a not-yet-created suffix is appended unchanged.
+ * Resolves a path the way the OS would: components are walked left to right,
+ * existing ones are realpath'd (so `link/../x` follows the link first) and
+ * missing ones are kept as written. No lexical `..` folding happens before
+ * symlink resolution.
  */
 function canonicalPath(path: string): string {
-  let current = resolve(path);
-  const missing: string[] = [];
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) break;
-    missing.unshift(basename(current));
-    current = parent;
+  const absolute = isAbsolute(path) ? path : resolve(path);
+  let current: string = sep;
+  for (const part of absolute.split(sep)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    current = existsSync(next) ? realpathSync(next) : next;
   }
-  const base = existsSync(current) ? realpathSync(current) : current;
-  return join(base, ...missing);
+  return current;
 }
 
 /**
  * SKILL-041: an export target must be one of the client-configured
- * directories (or inside one). Symlinks are resolved before comparing.
+ * directories (or inside one). Symlinks are resolved before comparing and the
+ * containment check is component-based (`relative`), so a shared prefix or the
+ * filesystem root are handled correctly.
  */
 export function isAllowedExportDir(targetDir: string, allowedDirs: readonly string[]): boolean {
   const target = canonicalPath(targetDir);
   return allowedDirs.some((allowed) => {
-    const root = canonicalPath(allowed);
-    return target === root || target.startsWith(`${root}${sep}`);
+    const rel = relative(canonicalPath(allowed), target);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
   });
+}
+
+/** A repository-controlled path could be a symlink pointing outside the target. */
+function isSymlink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 }
 
 export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions, "entries"> {
@@ -219,6 +231,14 @@ function defaultRender(record: SkillVersionRecord): string {
  * stay in a client load path). Foreign files are never overwritten.
  */
 export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOutcome {
+  if (
+    options.allowedDirs !== undefined &&
+    !isAllowedExportDir(options.targetDir, options.allowedDirs)
+  ) {
+    throw new Error(
+      `export target ${options.targetDir} is not one of the configured directories: ${options.allowedDirs.join(", ")}`,
+    );
+  }
   const now = options.now ?? new Date().toISOString();
   const previous = readManifest(options.targetDir);
   const selection = selectExportableSkills({
@@ -234,14 +254,6 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   const skipped = onlyIds
     ? selection.skipped.filter((entry) => onlyIds.has(entry.id))
     : selection.skipped;
-  if (
-    options.allowedDirs !== undefined &&
-    !isAllowedExportDir(options.targetDir, options.allowedDirs)
-  ) {
-    throw new Error(
-      `export target ${options.targetDir} is not one of the configured directories: ${options.allowedDirs.join(", ")}`,
-    );
-  }
   if (!options.dryRun) mkdirSync(options.targetDir, { recursive: true, mode: 0o700 });
 
   const render = options.renderSkill ?? defaultRender;
@@ -252,6 +264,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   for (const { record, approval } of exportable) {
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (isSymlink(directory) || isSymlink(path)) {
+      skipped.push({ id: record.id, reason: "symbolic link in the export path" });
+      continue;
+    }
     let body: string;
     try {
       body = render(record);
@@ -295,6 +311,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     if (entries.some((entry) => entry.id === stale.id)) continue;
     const directory = join(options.targetDir, stale.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (isSymlink(directory) || isSymlink(path)) {
+      skipped.push({ id: stale.id, reason: "symbolic link in the export path; left in place" });
+      continue;
+    }
     if (!existsSync(path)) continue;
     if (sha256(readFileSync(path, "utf8")) !== stale.fileHash) {
       skipped.push({ id: stale.id, reason: "stale file was modified; left in place" });
@@ -316,6 +336,9 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
       entries,
     };
     const temporary = `${manifestPath}.tmp`;
+    if (isSymlink(manifestPath) || isSymlink(temporary)) {
+      throw new Error(`${manifestPath} is a symbolic link; refusing to write the manifest`);
+    }
     writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
     renameSync(temporary, manifestPath);
   }
