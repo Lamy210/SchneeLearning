@@ -3,8 +3,10 @@ import {
   isAllowedTransition,
   MemorySkillStore,
   replaceActive,
+  TRANSITION_RULES,
   type TransitionContext,
   transition,
+  transitionRule,
 } from "../../src/skill/lifecycle.js";
 import {
   type ApprovalBinding,
@@ -201,6 +203,22 @@ describe("skill store", () => {
     if (!a.ok || !b.ok) throw new Error("expected transitions");
     expect(store.save(a.record, snapshotA.statusVersion)).toBe(true);
     expect(store.save(b.record, snapshotB.statusVersion)).toBe(false);
+  });
+});
+
+describe("transition table", () => {
+  it("lists each pair once with actors, guards and effects", () => {
+    const pairs = TRANSITION_RULES.map((rule) => `${rule.from}->${rule.to}`);
+    expect(new Set(pairs).size).toBe(pairs.length);
+    expect(transitionRule("pending_approval", "active")).toEqual(
+      expect.objectContaining({
+        actors: ["human", "agent", "policy"],
+        guards: ["actorIsApprover", "r2HumanActor", "approval"],
+      }),
+    );
+    expect(transitionRule("active", "revoked")?.effects).toEqual(["invalidateApprovals"]);
+    expect(transitionRule("revoked", "active")).toBeUndefined();
+    expect(isAllowedTransition("revoked", "active")).toBe(false);
   });
 });
 

@@ -42,42 +42,162 @@ export type TransitionResult =
       reason: string;
     };
 
-const ALLOWED: Readonly<Record<SkillStatus, readonly SkillStatus[]>> = {
-  captured: ["candidate", "quarantined"],
-  candidate: ["validating"],
-  validating: ["pending_review", "candidate", "rejected"],
-  pending_review: ["pending_approval", "candidate"],
-  pending_approval: ["active", "rejected"],
-  active: ["quarantined", "superseded", "deprecated", "revoked"],
-  quarantined: ["candidate", "active", "revoked"],
-  superseded: ["archived"],
-  deprecated: ["revoked", "quarantined", "archived"],
-  revoked: ["archived"],
-  rejected: ["archived"],
-  archived: [],
-};
+export type TransitionFailure = Extract<TransitionResult, { ok: false }>;
 
-export function isAllowedTransition(from: SkillStatus, to: SkillStatus): boolean {
-  return (ALLOWED[from] ?? []).includes(to);
+/** Guards a transition rule can require, executed in table order. */
+export type TransitionGuardId =
+  | "actorIsApprover"
+  | "r2HumanActor"
+  | "approval"
+  | "reviewerDiffersFromGenerator"
+  | "replacementActive";
+
+/** Side effects a transition rule applies to the next record. */
+export type TransitionEffectId = "recordReviewer" | "invalidateApprovals";
+
+/**
+ * One row of the transition table: from, to, who may perform it, the guards
+ * that must pass and the side effects on the record. This is the single
+ * source for `isAllowedTransition` and `transition`.
+ */
+export interface TransitionRule {
+  from: SkillStatus;
+  to: SkillStatus;
+  /** Actor types allowed to perform it; omitted means any actor. */
+  actors?: readonly ActorType[];
+  guards?: readonly TransitionGuardId[];
+  effects?: readonly TransitionEffectId[];
 }
 
-const ACTOR_RULES: Partial<Record<string, readonly ActorType[]>> = {
-  "pending_review->pending_approval": ["human", "agent"],
-  "pending_approval->active": ["human", "agent", "policy"],
-  "active->quarantined": ["system", "security", "human"],
-  "active->revoked": ["system", "security", "human"],
-  "active->superseded": ["system", "human"],
-  "active->deprecated": ["human"],
-  "quarantined->active": ["human"],
-  "quarantined->revoked": ["system", "security", "human"],
-  "deprecated->revoked": ["system", "security", "human"],
+const ACTIVATION_GUARDS: readonly TransitionGuardId[] = [
+  "actorIsApprover",
+  "r2HumanActor",
+  "approval",
+];
+
+export const TRANSITION_RULES: readonly TransitionRule[] = [
+  { from: "captured", to: "candidate" },
+  { from: "captured", to: "quarantined", effects: ["invalidateApprovals"] },
+  { from: "candidate", to: "validating" },
+  { from: "validating", to: "pending_review" },
+  { from: "validating", to: "candidate" },
+  { from: "validating", to: "rejected" },
+  {
+    from: "pending_review",
+    to: "pending_approval",
+    actors: ["human", "agent"],
+    guards: ["reviewerDiffersFromGenerator"],
+    effects: ["recordReviewer"],
+  },
+  { from: "pending_review", to: "candidate" },
+  {
+    from: "pending_approval",
+    to: "active",
+    actors: ["human", "agent", "policy"],
+    guards: ACTIVATION_GUARDS,
+  },
+  { from: "pending_approval", to: "rejected" },
+  {
+    from: "active",
+    to: "quarantined",
+    actors: ["system", "security", "human"],
+    effects: ["invalidateApprovals"],
+  },
+  {
+    from: "active",
+    to: "superseded",
+    actors: ["system", "human"],
+    guards: ["replacementActive"],
+  },
+  { from: "active", to: "deprecated", actors: ["human"] },
+  {
+    from: "active",
+    to: "revoked",
+    actors: ["system", "security", "human"],
+    effects: ["invalidateApprovals"],
+  },
+  { from: "quarantined", to: "candidate" },
+  { from: "quarantined", to: "active", actors: ["human"], guards: ACTIVATION_GUARDS },
+  {
+    from: "quarantined",
+    to: "revoked",
+    actors: ["system", "security", "human"],
+    effects: ["invalidateApprovals"],
+  },
+  { from: "superseded", to: "archived" },
+  { from: "deprecated", to: "archived" },
+  { from: "deprecated", to: "quarantined", effects: ["invalidateApprovals"] },
+  {
+    from: "deprecated",
+    to: "revoked",
+    actors: ["system", "security", "human"],
+    effects: ["invalidateApprovals"],
+  },
+  { from: "revoked", to: "archived" },
+  { from: "rejected", to: "archived" },
+];
+
+const RULES_BY_PAIR = new Map(TRANSITION_RULES.map((rule) => [`${rule.from}->${rule.to}`, rule]));
+if (RULES_BY_PAIR.size !== TRANSITION_RULES.length) {
+  throw new Error("duplicate transition rule");
+}
+
+export function transitionRule(from: SkillStatus, to: SkillStatus): TransitionRule | undefined {
+  return RULES_BY_PAIR.get(`${from}->${to}`);
+}
+
+export function isAllowedTransition(from: SkillStatus, to: SkillStatus): boolean {
+  return RULES_BY_PAIR.has(`${from}->${to}`);
+}
+
+const GUARDS: Readonly<
+  Record<
+    TransitionGuardId,
+    (
+      record: SkillVersionRecord,
+      ctx: TransitionContext,
+      now: string,
+    ) => TransitionFailure | undefined
+  >
+> = {
+  actorIsApprover: (_record, ctx) =>
+    ctx.approval && ctx.approval.approverPrincipalId !== ctx.actor.id
+      ? { ok: false, code: "separation", reason: "actor must be the recorded approver" }
+      : undefined,
+  r2HumanActor: (record, ctx) =>
+    record.risk === "R2" && ctx.actor.type !== "human"
+      ? { ok: false, code: "separation", reason: "R2 activation requires a human actor" }
+      : undefined,
+  approval: (record, ctx, now) => validateApproval(record, ctx.approval, now),
+  reviewerDiffersFromGenerator: (record, ctx) =>
+    ctx.actor.id === record.generatedByPrincipalId
+      ? { ok: false, code: "separation", reason: "reviewer must differ from generator" }
+      : undefined,
+  replacementActive: (_record, ctx) =>
+    !ctx.replacementId || ctx.replacementStatus !== "active"
+      ? { ok: false, code: "dependency", reason: "replacement must be active before superseding" }
+      : undefined,
+};
+
+const EFFECTS: Readonly<
+  Record<
+    TransitionEffectId,
+    (next: SkillVersionRecord, previous: SkillVersionRecord, ctx: TransitionContext) => void
+  >
+> = {
+  recordReviewer: (next, _previous, ctx) => {
+    next.lastReviewerId = ctx.actor.id;
+  },
+  invalidateApprovals: (next, previous) => {
+    next.approvalEpoch = previous.approvalEpoch + 1;
+  },
 };
 
 function validateApproval(
   record: SkillVersionRecord,
   approval: ApprovalBinding | undefined,
   now: string,
-): TransitionResult | undefined {
+): TransitionFailure | undefined {
   if (!approval) {
     return { ok: false, code: "approval", reason: "approval is required" };
   }
@@ -132,50 +252,24 @@ export function transition(
   if (record.statusVersion !== expectedStatusVersion) {
     return { ok: false, code: "stale", reason: "statusVersion changed" };
   }
-  if (!isAllowedTransition(record.status, to)) {
+  const rule = transitionRule(record.status, to);
+  if (!rule) {
     return { ok: false, code: "illegal", reason: `${record.status} -> ${to} is not allowed` };
   }
-  const requiredActors = ACTOR_RULES[`${record.status}->${to}`];
-  if (requiredActors && !requiredActors.includes(ctx.actor.type)) {
+  if (rule.actors && !rule.actors.includes(ctx.actor.type)) {
     return {
       ok: false,
       code: "separation",
       reason: `actor ${ctx.actor.type} may not perform ${record.status}->${to}`,
     };
   }
-  if (to === "active" && ctx.approval && ctx.approval.approverPrincipalId !== ctx.actor.id) {
-    return { ok: false, code: "separation", reason: "actor must be the recorded approver" };
-  }
-  if (to === "active" && record.risk === "R2" && ctx.actor.type !== "human") {
-    return { ok: false, code: "separation", reason: "R2 activation requires a human actor" };
-  }
-
-  if (to === "active") {
-    const invalid = validateApproval(record, ctx.approval, now);
+  for (const guard of rule.guards ?? []) {
+    const invalid = GUARDS[guard](record, ctx, now);
     if (invalid) return invalid;
-  }
-
-  if (record.status === "pending_review" && to === "pending_approval") {
-    if (ctx.actor.id === record.generatedByPrincipalId) {
-      return { ok: false, code: "separation", reason: "reviewer must differ from generator" };
-    }
-  }
-
-  if (record.status === "active" && to === "superseded") {
-    if (!ctx.replacementId || ctx.replacementStatus !== "active") {
-      return {
-        ok: false,
-        code: "dependency",
-        reason: "replacement must be active before superseding",
-      };
-    }
   }
 
   const next: SkillVersionRecord = {
     ...record,
-    ...(record.status === "pending_review" && to === "pending_approval"
-      ? { lastReviewerId: ctx.actor.id }
-      : {}),
     status: to,
     statusVersion: record.statusVersion + 1,
     history: [
@@ -191,9 +285,7 @@ export function transition(
       },
     ],
   };
-  if (to === "quarantined" || to === "revoked") {
-    next.approvalEpoch = record.approvalEpoch + 1;
-  }
+  for (const effect of rule.effects ?? []) EFFECTS[effect](next, record, ctx);
   return { ok: true, record: next };
 }
 
