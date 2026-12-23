@@ -1,6 +1,6 @@
 import type { QueryClass } from "./planner.js";
 
-export const DEFAULT_ALLOWED_ARMS = ["bm25", "trigram", "feature"] as const;
+export const DEFAULT_ALLOWED_ARMS = ["bm25", "trigram", "feature", "instr"] as const;
 
 export interface AdaptiveBounds {
   minWeight: number;

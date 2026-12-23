@@ -37,6 +37,7 @@ export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
   bm25: 1.0,
   trigram: 0.8,
   feature: 0.6,
+  instr: 0.5,
   dense: 1.0,
 };
 
@@ -419,6 +420,31 @@ export class SearchEngine {
         arms.push({ arm: "trigram", ids: rows.map((row) => row.id) });
       } catch {
         degraded.push("trigram");
+      }
+    }
+
+    // Short tokens cannot use the trigram index: a bounded substring scan
+    // covers 1-2 character queries (CJK words are often that short).
+    const shortTokens = [
+      ...new Set(
+        [...analyze(raw), ...segmentJapanese(raw)]
+          .map((token) => normalizeForMatching(token))
+          .filter((token) => [...token].length > 0 && [...token].length < 3),
+      ),
+    ];
+    if (shortTokens.length > 0 && armEnabled("instr")) {
+      try {
+        const clauses = shortTokens.map(() => "instr(doc_bm25.body, ?) > 0").join(" OR ");
+        const rows = this.db
+          .prepare(
+            `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
+             WHERE ${visible.sql} AND (${clauses})
+             ORDER BY doc_bm25.id LIMIT ?`,
+          )
+          .all(...visible.params, ...shortTokens, candidates) as { id: string }[];
+        arms.push({ arm: "instr", ids: rows.map((row) => row.id) });
+      } catch {
+        degraded.push("instr");
       }
     }
 
