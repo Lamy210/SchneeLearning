@@ -31,6 +31,7 @@ const weightsSchema = z
     trigram: z.number().nonnegative().default(0.8),
     feature: z.number().nonnegative().default(0.6),
     dictionary: z.number().nonnegative().default(0.6),
+    instr: z.number().nonnegative().default(0.5),
     dense: z.number().nonnegative().default(1.0),
   })
   .prefault({});

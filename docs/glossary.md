@@ -17,7 +17,7 @@
 | 失効（Revocation） | 承認より優先される無効化。削除ではなく状態変更で履歴を保つ。 | ADR-0015 |
 | 承認（Approval） | 内容のガバナンス射影に束縛された、追記専用の記録。 | `data-contracts.md` §9 |
 | 監査チェーン | `prevHash` で連結された承認・失効記録。 |
-| アーム（Arm） | 検索方式の単位（exact / bm25 / trigram / feature / dictionary / dense）。 | `search-engine.md` §3 |
+| アーム（Arm） | 検索方式の単位（exact / bm25 / trigram / instr / feature / dictionary / dense）。 | `search-engine.md` §3 |
 | RRF | Reciprocal Rank Fusion。アームの順位を `w/(k+rank)` で融合する。生スコアは加算しない。 | ADR-0020 |
 | noAnswer | 関連知識が閾値未満のときに返す判定。空の文脈を注入しない。 | `SRCH-038` |
 | 正準リゾルバー | 矛盾・競合の統一解決順序。失効の事前適用から始まる。 | `learning-engine.md` §6.2 |

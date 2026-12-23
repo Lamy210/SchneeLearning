@@ -1,6 +1,6 @@
 import type { QueryClass } from "./planner.js";
 
-export const DEFAULT_ALLOWED_ARMS = ["bm25", "trigram", "feature"] as const;
+export const DEFAULT_ALLOWED_ARMS = ["bm25", "trigram", "feature", "instr"] as const;
 
 export interface AdaptiveBounds {
   minWeight: number;
@@ -70,7 +70,12 @@ export function selectAdaptivePlan(
   options: SelectAdaptiveOptions = {},
 ): AdaptivePlan {
   const bounds = options.bounds ?? DEFAULT_BOUNDS;
-  const baselineWeights = options.baselineWeights ?? { bm25: 1, trigram: 0.8, feature: 0.6 };
+  const baselineWeights = options.baselineWeights ?? {
+    bm25: 1,
+    trigram: 0.8,
+    feature: 0.6,
+    instr: 0.5,
+  };
   const baselineCandidates = options.baselineMaxCandidates ?? 100;
   const baseline: AdaptivePlan = {
     klass,

@@ -37,6 +37,7 @@ export const DEFAULT_ARM_WEIGHTS: Readonly<Record<string, number>> = {
   bm25: 1.0,
   trigram: 0.8,
   feature: 0.6,
+  instr: 0.5,
   dense: 1.0,
 };
 
@@ -115,9 +116,50 @@ export interface SearchOptions {
 
 const FEATURE_MIN_SIMILARITY = 0.08;
 
+/** Particles and function words that would only produce noise from a substring scan. */
+const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
+  // Only one- and two-character words can reach this filter.
+  "a",
+  "an",
+  "as",
+  "at",
+  "be",
+  "by",
+  "do",
+  "if",
+  "in",
+  "is",
+  "it",
+  "no",
+  "of",
+  "on",
+  "or",
+  "so",
+  "to",
+  "up",
+  "we",
+  "の",
+  "は",
+  "を",
+  "に",
+  "が",
+  "で",
+  "と",
+  "も",
+  "や",
+  "へ",
+  "て",
+  "た",
+  "だ",
+  "な",
+  "か",
+  "ね",
+  "よ",
+]);
+
 /**
  * Arms whose match counts as evidence of relevance (SRCH-038). Anything not
- * listed - the trigram substring arm and future arms - is weak until
+ * listed - the trigram and instr substring arms and future arms - is weak until
  * calibrated, and dense only counts when a similarity floor was applied.
  * Exact matches are always evidence. This is a provisional heuristic: no
  * calibration study exists yet (search-engine.md §6.4), and RRF scores are
@@ -419,6 +461,43 @@ export class SearchEngine {
         arms.push({ arm: "trigram", ids: rows.map((row) => row.id) });
       } catch {
         degraded.push("trigram");
+      }
+    }
+
+    // Short tokens cannot use the trigram index. The substring scan is only a
+    // fallback - it runs when bm25 and trigram produced nothing (feature and
+    // exact run later or separately) - so a common word or a particle never
+    // pays for a full scan.
+    if (armEnabled("instr") && !arms.some((list) => list.ids.length > 0)) {
+      const shortTokens = [
+        ...new Set(
+          [...analyze(raw), ...segmentJapanese(raw)]
+            .map((token) => normalizeForMatching(token))
+            .filter((token) => {
+              const length = [...token].length;
+              return length > 0 && length < 3 && !SHORT_STOPWORDS.has(token);
+            }),
+        ),
+      ];
+      if (shortTokens.length > 0) {
+        try {
+          const clauses = shortTokens.map(() => "instr(doc_bm25.body, ?) > 0");
+          // More matched short tokens first, then the deterministic id order.
+          // Parenthesized: + binds tighter than > otherwise.
+          const score = clauses.map((clause) => `(${clause})`).join(" + ");
+          const rows = this.db
+            .prepare(
+              `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
+               WHERE ${visible.sql} AND (${clauses.join(" OR ")})
+               ORDER BY (${score}) DESC, doc_bm25.id LIMIT ?`,
+            )
+            .all(...visible.params, ...shortTokens, ...shortTokens, candidates) as {
+            id: string;
+          }[];
+          arms.push({ arm: "instr", ids: rows.map((row) => row.id) });
+        } catch {
+          degraded.push("instr");
+        }
       }
     }
 
