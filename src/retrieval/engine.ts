@@ -15,7 +15,7 @@ import {
 } from "./feature-hash.js";
 import { type RankedList, reciprocalRankFusion } from "./fuse.js";
 import { planQuery } from "./planner.js";
-import { mmrSelect, rerankIds } from "./rerank.js";
+import { mmrRelevance, mmrSelect, rerankIds } from "./rerank.js";
 import {
   analyze,
   detectLanguage,
@@ -474,20 +474,15 @@ export class SearchEngine {
         ];
       }
       if (options.mmr === true) {
-        // MMR runs after reranking and on normalized relevance (RET-008): raw
-        // RRF scores are ~0.01-0.03 while similarity is 0..1.
-        const relevance = new Map(ranked);
+        // MMR runs after reranking and supersedes that order (the reranked
+        // list is the pool, so it still decides ties). Relevance is normalized
+        // and keeps the exact tier (RET-008, RET-007).
         const windowIds = selected.slice(0, windowSize);
-        const scores = windowIds.map((id) => relevance.get(id) ?? 0);
-        const min = Math.min(...scores);
-        const max = Math.max(...scores);
-        const normalize = (value: number): number =>
-          max === min ? 1 : (value - min) / (max - min);
+        const relevance = mmrRelevance(windowIds, new Map(ranked), new Set(exactRank.keys()));
         const diverse = mmrSelect(
           windowIds.map((id) => ({
             id,
-            // Exact matches keep their priority tier (RET-007).
-            relevance: exactRank.has(id) ? 1 : normalize(relevance.get(id) ?? 0),
+            relevance: relevance.get(id) ?? 0,
             text: titles.get(id) ?? "",
           })),
           {

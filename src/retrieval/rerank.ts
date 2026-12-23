@@ -86,15 +86,35 @@ function tokens(text: string): Set<string> {
   );
 }
 
-/** Token Jaccard similarity in [0, 1]; empty texts are dissimilar. */
-export function textSimilarity(left: MmrCandidate, right: MmrCandidate): number {
-  const a = tokens(left.text);
-  const b = tokens(right.text);
+function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   const union = a.size + b.size;
   if (union === 0) return 0;
   let intersection = 0;
   for (const token of a) if (b.has(token)) intersection += 1;
   return intersection / (union - intersection);
+}
+
+/** Token Jaccard similarity in [0, 1]; empty texts are dissimilar. */
+export function textSimilarity(left: MmrCandidate, right: MmrCandidate): number {
+  return jaccard(tokens(left.text), tokens(right.text));
+}
+
+/**
+ * Relevance used by MMR: min-max normalized RRF scores over the window, with
+ * exact matches pinned to 1 so the exact tier stays a strong preference
+ * (RET-007). Normalization is required because RRF scores are ~0.01 while
+ * similarity is 0..1.
+ */
+export function mmrRelevance(
+  ids: readonly string[],
+  relevance: ReadonlyMap<string, number>,
+  exactIds: ReadonlySet<string>,
+): Map<string, number> {
+  const scores = ids.map((id) => relevance.get(id) ?? 0);
+  const min = Math.min(...scores);
+  const max = Math.max(...scores);
+  const normalize = (value: number): number => (max === min ? 1 : (value - min) / (max - min));
+  return new Map(ids.map((id) => [id, exactIds.has(id) ? 1 : normalize(relevance.get(id) ?? 0)]));
 }
 
 /**
@@ -109,7 +129,18 @@ export function mmrSelect(candidates: readonly MmrCandidate[], options: MmrOptio
   const k = Number.isFinite(kInput)
     ? Math.min(candidates.length, Math.max(0, Math.floor(kInput)))
     : candidates.length;
-  const similarity = options.similarity ?? textSimilarity;
+  // Token sets are computed once per candidate: MMR compares every pair.
+  const tokenCache = new Map<string, Set<string>>();
+  const cachedTokens = (candidate: MmrCandidate): Set<string> => {
+    const cached = tokenCache.get(candidate.id);
+    if (cached) return cached;
+    const set = tokens(candidate.text);
+    tokenCache.set(candidate.id, set);
+    return set;
+  };
+  const similarity =
+    options.similarity ??
+    ((left: MmrCandidate, right: MmrCandidate) => jaccard(cachedTokens(left), cachedTokens(right)));
   const pool = [...candidates];
   const selected: MmrCandidate[] = [];
   while (selected.length < k && pool.length > 0) {

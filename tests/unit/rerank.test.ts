@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mmrSelect, rerankIds, textSimilarity } from "../../src/retrieval/rerank.js";
+import { mmrRelevance, mmrSelect, rerankIds, textSimilarity } from "../../src/retrieval/rerank.js";
 
 const titles = new Map([
   ["d1", "cache"],
@@ -95,5 +95,21 @@ describe("MMR diversification (RET-008)", () => {
     expect(
       textSimilarity({ id: "x", relevance: 0, text: "" }, { id: "y", relevance: 0, text: "" }),
     ).toBe(0);
+  });
+});
+
+describe("MMR relevance", () => {
+  it("normalizes RRF scores to 0..1 and pins exact matches", () => {
+    const relevance = new Map([
+      ["a", 0],
+      ["b", 2],
+      ["c", 4],
+    ]);
+    const normalized = mmrRelevance(["a", "b", "c"], relevance, new Set());
+    expect([...normalized.values()]).toEqual([0, 0.5, 1]);
+    // A single candidate normalizes to 1 instead of dividing by zero.
+    expect(mmrRelevance(["a"], new Map([["a", 0.01]]), new Set()).get("a")).toBe(1);
+    // Exact matches keep the top tier even with a low fused score.
+    expect(mmrRelevance(["a", "c"], relevance, new Set(["a"])).get("a")).toBe(1);
   });
 });

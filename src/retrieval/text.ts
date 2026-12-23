@@ -18,10 +18,15 @@ export function detectLanguage(input: string): "ja" | "en" | "mixed" | "unknown"
   return "unknown";
 }
 
+let cachedSegmenter: Intl.Segmenter | undefined | null = null;
+
 function japaneseSegmenter(): Intl.Segmenter | undefined {
-  const Segmenter = Intl.Segmenter;
-  if (typeof Segmenter !== "function") return undefined;
-  return new Segmenter("ja", { granularity: "word" });
+  if (cachedSegmenter === null) {
+    const Segmenter = Intl.Segmenter;
+    cachedSegmenter =
+      typeof Segmenter === "function" ? new Segmenter("ja", { granularity: "word" }) : undefined;
+  }
+  return cachedSegmenter;
 }
 
 /** Word-like Japanese segments; falls back to bigrams of non-space runs. */

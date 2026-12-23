@@ -25,7 +25,7 @@ function ids(
 }
 
 describe("retrieval reranking and MMR (RET-008)", () => {
-  it("keeps the hit set and every fused score when reranking", () => {
+  it("does not change the hit set or fused scores when reranking", () => {
     const db = database();
     try {
       const engine = new SearchEngine(db);
