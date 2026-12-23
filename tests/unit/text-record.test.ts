@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeText, textRecord, textSpans } from "../../src/retrieval/text-record.js";
+import { textRecordSchema } from "../../src/shared/schemas.js";
 
 describe("TextRecord", () => {
   it("keeps the original untouched and normalizes only for matching", () => {
@@ -34,6 +35,40 @@ describe("TextRecord", () => {
     }
     // The final span ends at the end of the original.
     expect(spans.at(-1)?.end).toBe(input.length);
+  });
+
+  it("treats the long-vowel mark and non-Latin scripts as not-English", () => {
+    expect(textSpans("コーヒー").map((span) => span.lang)).toEqual(["ja"]);
+    expect(textSpans("한국어").every((span) => span.lang !== "en")).toBe(true);
+  });
+
+  it("counts surrogate pairs as UTF-16 offsets", () => {
+    const spans = textSpans("😀キャッシュ");
+    expect(spans[0]).toEqual({ start: 0, end: 2, lang: "other" });
+    expect(spans[1]).toEqual({ start: 2, end: 7, lang: "ja" });
+  });
+
+  it("handles an unclosed fence, full-width space and empty input", () => {
+    expect(normalizeText("```ts\nconst ＣＡＣＨＥ = 1;")).toContain("const ＣＡＣＨＥ = 1;");
+    expect(normalizeText("ＡＢＣ　ＤＥＦ")).toBe("abc def");
+    expect(textRecord("")).toEqual({
+      original: "",
+      normalized: "",
+      language: "unknown",
+      spans: [],
+      segments: [],
+      translations: [],
+      aliases: [],
+      termRefs: [],
+    });
+  });
+
+  it("matches the persisted schema and isolates caller arrays", () => {
+    const aliases = ["cache"];
+    const record = textRecord("キャッシュ", { aliases });
+    aliases.push("mutated");
+    expect(record.aliases).toEqual(["cache"]);
+    expect(textRecordSchema.parse(record)).toEqual(record);
   });
 
   it("classifies pure inputs", () => {

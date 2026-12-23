@@ -35,7 +35,8 @@ export interface TextRecordOptions {
   termRefs?: string[];
 }
 
-const CODE_FENCE = /```[\s\S]*?```|`[^`\n]*`/g;
+// Fenced blocks may be unclosed (they run to EOF) and may use tildes.
+const CODE_FENCE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g;
 
 /** Tokens that are code, an identifier, a path or a diagnostic id, not prose. */
 function isCodeLike(token: string): boolean {
@@ -46,24 +47,28 @@ function isCodeLike(token: string): boolean {
     /_/.test(core) ||
     (/\d/.test(core) && /\p{L}/u.test(core)) ||
     /\p{Ll}\p{Lu}/u.test(core) ||
+    /\p{L}\.\p{L}/u.test(core) ||
+    /\p{Lu}{2,}\p{Lu}\p{Ll}/u.test(core) ||
     /\.(ts|js|json|md|sh|py|sql|yml|yaml)$/i.test(core)
   );
 }
 
-function normalizeToken(token: string): string {
-  const nfkc = token.normalize("NFKC");
-  // Identifiers keep their case; prose is case-folded for matching.
-  return isCodeLike(nfkc) ? nfkc : nfkc.toLowerCase();
-}
-
 function normalizeProse(value: string): string {
-  return value.replace(/\S+/g, normalizeToken);
+  // NFKC covers the whole slice (full-width spaces included); identifiers keep
+  // their case, prose is case-folded for matching.
+  return value
+    .normalize("NFKC")
+    .replace(/\S+/g, (token) => (isCodeLike(token) ? token : token.toLowerCase()));
 }
 
 /**
  * Matching form of the text: NFKC and case folding for prose, while fenced
  * code, inline code and identifier-like tokens are left as written (SKL-001
  * text rule: the original is preserved, normalization is a second view).
+ *
+ * Unlike `normalizeForMatching` (the FTS input, which lowercases everything
+ * including code), this keeps code-like tokens intact; use it when the
+ * original must remain addressable.
  */
 export function normalizeText(input: string): string {
   const parts: string[] = [];
@@ -71,6 +76,9 @@ export function normalizeText(input: string): string {
   for (const match of input.matchAll(CODE_FENCE)) {
     const index = match.index ?? 0;
     parts.push(normalizeProse(input.slice(last, index)));
+    // Code is kept byte-for-byte: NFKC could rewrite identifiers. A full-width
+    // identifier inside a fence then does not match its ASCII form in this
+    // view; the exact arm uses the original.
     parts.push(match[0]);
     last = index + match[0].length;
   }
@@ -78,9 +86,14 @@ export function normalizeText(input: string): string {
   return parts.join("");
 }
 
+const JAPANESE_CHAR = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/u;
+const LATIN_CHAR = /\p{Script=Latin}/u;
+
 function classifyChar(char: string): "ja" | "en" | "other" {
-  if (/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(char)) return "ja";
-  if (/\p{Letter}/u.test(char)) return "en";
+  if (JAPANESE_CHAR.test(char)) return "ja";
+  // Only Latin letters are English: the long-vowel mark ー and other scripts
+  // (Hangul, Greek, Cyrillic) are "other" and extend the previous span.
+  if (LATIN_CHAR.test(char)) return "en";
   return "other";
 }
 
@@ -110,7 +123,8 @@ export function textSpans(input: string): TextSpan[] {
   return spans;
 }
 
-function uniqueSortedByAppearance(values: readonly string[]): string[] {
+/** First occurrence wins, order is kept (Japanese segments first, then English tokens). */
+function uniqueInOrder(values: readonly string[]): string[] {
   return [...new Set(values.filter((value) => value.length > 0))];
 }
 
@@ -128,9 +142,9 @@ export function textRecord(input: string, options: TextRecordOptions = {}): Text
     normalized: normalizeText(input),
     language,
     spans: textSpans(input),
-    segments: uniqueSortedByAppearance(segments),
-    translations: options.translations ?? [],
-    aliases: options.aliases ?? [],
-    termRefs: options.termRefs ?? [],
+    segments: uniqueInOrder(segments),
+    translations: (options.translations ?? []).map((entry) => ({ ...entry })),
+    aliases: [...(options.aliases ?? [])],
+    termRefs: [...(options.termRefs ?? [])],
   };
 }
