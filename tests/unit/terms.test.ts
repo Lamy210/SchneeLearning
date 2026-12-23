@@ -120,6 +120,33 @@ describe("term dictionary (RET-005)", () => {
     expect(sameEntry.terms).toHaveLength(1);
   });
 
+  it("matches Latin terms adjacent to Japanese and keeps token semantics", () => {
+    const dictionary = loadTermDictionary(TERMS);
+    expect(expandQuery("SQLiteの設定", dictionary).doNotTranslate).toEqual(["SQLite"]);
+    expect(expandQuery("cacheの設定", dictionary).expanded).toContain("キャッシュ");
+    expect(expandQuery("認証auth", dictionary).matched).toHaveLength(1);
+    // Whole Latin runs: no match inside another word or after a diacritic.
+    expect(expandQuery("über", dictionary).matched).toEqual([]);
+    expect(expandQuery("author", dictionary).matched).toEqual([]);
+    expect(expandQuery("auth_token", dictionary).matched.map((entry) => entry.canonical)).toEqual([
+      "認証",
+    ]);
+  });
+
+  it("rejects empty flow-list items but allows a trailing comma", () => {
+    const withComma = parseTermsYaml(
+      "terms:\n  - canonical: x\n    ja: [a, b,]\n    en: []\n    abbreviations: []\n    doNotTranslate: false\n",
+    );
+    expect(withComma[0]?.ja).toEqual(["a", "b"]);
+    for (const list of ["[a, , b]", "[,]", '["", a]']) {
+      expect(() =>
+        parseTermsYaml(
+          `terms:\n  - canonical: x\n    ja: ${list}\n    en: []\n    abbreviations: []\n    doNotTranslate: false\n`,
+        ),
+      ).toThrow(/empty item/);
+    }
+  });
+
   it("rejects a surface form claimed by two entries", () => {
     const duplicated = `terms:
   - canonical: cache

@@ -96,7 +96,13 @@ function splitFlowItems(inner: string): string[] {
   }
   if (quote !== undefined) throw new Error(`unterminated quoted value in list: ${inner}`);
   items.push(current);
-  return items.map(parseScalar).filter((item) => item.length > 0);
+  // A single trailing comma is valid YAML; any other empty item is malformed.
+  if ((items.at(-1) ?? "").trim() === "") items.pop();
+  return items.map((item) => {
+    const parsed = parseScalar(item);
+    if (parsed.length === 0) throw new Error(`empty item in YAML list: ${inner}`);
+    return parsed;
+  });
 }
 
 function parseFlowList(raw: string): string[] {
@@ -214,7 +220,9 @@ export interface ExpandedQuery {
 }
 
 function queryTokens(folded: string): Set<string> {
-  return new Set(folded.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 0));
+  // Latin and digit runs are their own tokens even when glued to Japanese
+  // ("SQLiteの設定" contains "sqlite").
+  return new Set(folded.match(/[\p{Script=Latin}\p{N}]+/gu) ?? []);
 }
 
 /**
@@ -225,7 +233,7 @@ function queryTokens(folded: string): Set<string> {
 function matches(tokens: ReadonlySet<string>, foldedQuery: string, form: string): boolean {
   const needle = fold(form);
   if (needle === "") return false;
-  if (/^[a-z0-9]+$/.test(needle)) return tokens.has(needle);
+  if (/^[\p{Script=Latin}\p{N}]+$/u.test(needle)) return tokens.has(needle);
   return foldedQuery.includes(needle);
 }
 
