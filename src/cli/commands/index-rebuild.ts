@@ -9,7 +9,11 @@ import { repositoryScopeKey } from "../../shared/scope.js";
 
 export interface IndexRebuildOptions {
   cwd: string;
-  /** Rebuild every scope, not just the repository scope. */
+  /**
+   * Rebuild the whole local index. Rows of scopes that this repository's Git
+   * no longer contains are removed, so the index mirrors the configured
+   * repository.
+   */
   all?: boolean;
   scopeKey?: string;
 }
@@ -18,77 +22,67 @@ export interface IndexRebuildResult extends SyncResult {
   cleared: number;
 }
 
-const SEARCH_TABLES = [
-  "doc_bm25",
-  "doc_trigram",
-  "doc_exact",
-  "doc_feature_raw",
-  "doc_features",
-] as const;
+/** Tables keyed by document id (doc_meta is cleared last). */
+const DOC_TABLES = ["doc_exact", "doc_feature_raw", "doc_features"] as const;
 
-/** Drops the search index rows of a scope (or all scopes) before a rebuild. */
+/**
+ * Drops the search index rows of a scope (or all scopes) in one transaction.
+ * FTS rows are deleted by their mapped rowid; rows without a map entry (legacy
+ * corruption) are swept too. Dense vectors stay keyed by id: they are never
+ * returned without doc_meta and a later sync with a configured model
+ * invalidates stale ones.
+ */
 export function clearSearchIndex(db: DatabaseSync, scopeKey?: string): number {
-  const ids =
-    scopeKey === undefined
-      ? undefined
-      : (
-          db.prepare("SELECT id FROM doc_meta WHERE scope_key = ?").all(scopeKey) as {
-            id: string;
-          }[]
-        ).map((row) => row.id);
-  if (ids !== undefined && ids.length === 0) return 0;
-  const remove = db.prepare("DELETE FROM doc_bm25 WHERE rowid = ?");
-  const removeTrigram = db.prepare("DELETE FROM doc_trigram WHERE rowid = ?");
-  const mapRows =
-    ids === undefined
-      ? (db.prepare("SELECT id, fts_rowid FROM doc_bm25_map").all() as {
-          id: string;
-          fts_rowid: number;
-        }[])
-      : (db
-          .prepare(
-            `SELECT id, fts_rowid FROM doc_bm25_map WHERE id IN (${ids.map(() => "?").join(",")})`,
-          )
-          .all(...ids) as { id: string; fts_rowid: number }[]);
-  const trigramRows =
-    ids === undefined
-      ? (db.prepare("SELECT id, fts_rowid FROM doc_trigram_map").all() as {
-          id: string;
-          fts_rowid: number;
-        }[])
-      : (db
-          .prepare(
-            `SELECT id, fts_rowid FROM doc_trigram_map WHERE id IN (${ids.map(() => "?").join(",")})`,
-          )
-          .all(...ids) as { id: string; fts_rowid: number }[]);
-  const scopeClause = ids === undefined ? "" : ` WHERE id IN (${ids.map(() => "?").join(",")})`;
-  const params = ids ?? [];
-  // Dense vectors stay keyed by id: stale ones are dropped on the next sync.
+  const where =
+    scopeKey === undefined ? "" : " WHERE id IN (SELECT id FROM doc_meta WHERE scope_key = ?)";
+  const params = scopeKey === undefined ? [] : [scopeKey];
   return withTransaction(db, () => {
-    for (const row of mapRows) remove.run(row.fts_rowid);
-    for (const row of trigramRows) removeTrigram.run(row.fts_rowid);
-    db.prepare(`DELETE FROM doc_bm25_map${scopeClause}`).run(...params);
-    db.prepare(`DELETE FROM doc_trigram_map${scopeClause}`).run(...params);
-    for (const table of SEARCH_TABLES.slice(2)) {
-      db.prepare(`DELETE FROM ${table}${scopeClause}`).run(...params);
-    }
-    return Number(db.prepare(`DELETE FROM doc_meta${scopeClause}`).run(...params).changes);
+    // Unmapped FTS rows are corruption: sweep them before the mapped ones.
+    db.prepare(
+      "DELETE FROM doc_bm25 WHERE rowid NOT IN (SELECT fts_rowid FROM doc_bm25_map)",
+    ).run();
+    db.prepare(
+      "DELETE FROM doc_trigram WHERE rowid NOT IN (SELECT fts_rowid FROM doc_trigram_map)",
+    ).run();
+    db.prepare(
+      `DELETE FROM doc_bm25 WHERE rowid IN (SELECT fts_rowid FROM doc_bm25_map${where})`,
+    ).run(...params);
+    db.prepare(
+      `DELETE FROM doc_trigram WHERE rowid IN (SELECT fts_rowid FROM doc_trigram_map${where})`,
+    ).run(...params);
+    db.prepare(`DELETE FROM doc_bm25_map${where}`).run(...params);
+    db.prepare(`DELETE FROM doc_trigram_map${where}`).run(...params);
+    for (const table of DOC_TABLES) db.prepare(`DELETE FROM ${table}${where}`).run(...params);
+    // feature_meta (IDF) is rewritten by the rebuildFeatures of the re-sync.
+    return Number(db.prepare(`DELETE FROM doc_meta${where}`).run(...params).changes);
   });
 }
 
 /**
- * Rebuilds the search index from Git records: clears the scope (or all
- * scopes) and re-syncs every record, so a corrupted or partial index is
- * replaced by the source of truth (SRCH-013).
+ * Rebuilds the search index from Git records: clears the index and re-syncs
+ * every record of the repository scope, so a corrupted, partial or stale index
+ * is replaced by the source of truth (SRCH-013). Local events reach Git
+ * through the learning pipeline, so Git is the rebuild source.
  */
 export function runIndexRebuild(options: IndexRebuildOptions): IndexRebuildResult {
   const databasePath = localDatabasePath(options.cwd);
   if (!existsSync(databasePath)) {
     throw new Error(`database not found: ${databasePath} (run schnee init)`);
   }
+  if (options.all === true && options.scopeKey !== undefined) {
+    throw new Error("--all and --scope-key are mutually exclusive");
+  }
   const config = loadConfig(options.cwd);
-  const scopeKey = options.scopeKey ?? repositoryScopeKey(config);
-  if (options.all !== true && scopeKey === undefined) {
+  const repoScope = repositoryScopeKey(config);
+  const scopeKey = options.scopeKey ?? repoScope;
+  if (scopeKey !== undefined) {
+    const allowed = [repoScope, config.organizationId].filter((value): value is string => !!value);
+    if (!allowed.includes(scopeKey)) {
+      throw new Error(
+        `scope ${scopeKey} is not in the configured grants (${allowed.join(", ") || "none"})`,
+      );
+    }
+  } else if (options.all !== true) {
     throw new Error("scopeKey required or set organizationId/repositoryId in config");
   }
   const db = openDatabase(databasePath);
@@ -105,7 +99,7 @@ export function runIndexRebuild(options: IndexRebuildOptions): IndexRebuildResul
     const result = syncGitKnowledgeToIndex(db, engine, {
       cwd: options.cwd,
       rebuild: true,
-      ...(options.all !== true && scopeKey !== undefined ? { scopeKey } : {}),
+      ...(scopeKey !== undefined ? { scopeKey } : {}),
     });
     return { ...result, cleared };
   } finally {

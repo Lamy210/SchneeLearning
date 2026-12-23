@@ -180,8 +180,12 @@ indexRebuildCommand.action(() => {
       ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
     });
     console.log(
-      `index rebuild: cleared=${result.cleared} scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} purged=${result.purged}`,
+      `index rebuild: cleared=${result.cleared} scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} unchanged=${result.unchanged} changed=${result.changed} skipped=${result.skipped} purged=${result.purged}`,
     );
+    if (result.errors.length > 0) {
+      for (const error of result.errors) console.error(`${error.path}: ${error.message}`);
+      process.exitCode = 1;
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
