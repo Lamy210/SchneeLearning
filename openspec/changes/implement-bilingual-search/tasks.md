@@ -1,8 +1,8 @@
 ## 1. テキスト処理
 
-- [ ] 1.1 `TextRecord`（原文、正規化、言語、セグメント、翻訳、別名、用語参照）を実装する。
+- [x] `TextRecord`（原文、正規化、言語、セグメント、翻訳、別名、用語参照）を実装する。（`src/retrieval/text-record.ts` の `textRecord`: original/normalized/language/spans/segments/translations/aliases/termRefs、tests/unit/text-record.test.ts）
 - [x] 1.2 日本語分割（`Intl.Segmenter` + bigramフォールバック）、英語単語分割、CamelCase/snake_caseの二重表現を実装する。
-- [ ] 1.3 識別子/コードフェンスの保持と、照合のみのNFKCを実装する。
+- [x] 1.3 識別子/コードフェンスの保持と、照合のみのNFKCを実装する。（`original` は不変、`normalizeText` は NFKC + 小文字化を自然言語にのみ適用し、コードフェンス・インラインコード・識別子/パス/診断ID は保持）
 - [ ] 1.4 用語辞書ローダー（YAML、`doNotTranslate`）を実装する。
 - [ ] 1.5 日本語、英語、混在、識別子、エラーコード、全角入力のゴールデンテストを追加する。
 
