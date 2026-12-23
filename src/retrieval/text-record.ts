@@ -112,7 +112,8 @@ function uniqueInOrder(values: readonly string[]): string[] {
 
 /** Builds the TextRecord of an input, keeping the original untouched. */
 export function textRecord(input: string, options: TextRecordOptions = {}): TextRecord {
-  const language = detectLanguage(input);
+  // Full-width Latin (ＣＡＣＨＥ) is English once NFKC-normalized.
+  const language = detectLanguage(input.normalize("NFKC"));
   const segments =
     language === "en"
       ? tokenizeWords(input)
