@@ -16,16 +16,16 @@
 
 ## 3. 外部Skill
 
-- [ ] 3.1 取込（URL、コミット、ライセンス、ハッシュ）→ 検疫。
+- [x] 3.1 取込（URL、コミット、ライセンス、ハッシュ）→ 検疫。（`installExternalSkill`: https 限定・同一オリジン・パス検査・ライセンス許可リスト・ハッシュ照合・常に Quarantined、tests/unit/external-skill-registry.test.ts）
 - [x] 3.2 静的解析: スクリプト、ネットワーク、動的コマンド、トラバーサル、難読化、`allowed-tools`。（`src/skill/static-analysis.ts` の `analyzeSkillContent`、取込・キャッシュ読込時に添付、tests/unit/skill-static-analysis.test.ts）
-- [ ] 3.3 上流をピン留めし、明示更新時に再レビューを要求する。
+- [x] 3.3 上流をピン留めし、明示更新時に再レビューを要求する。（`updatePinnedSkill`: `explicit` が無ければ現状維持、更新時は `reviewRequired: true` で再検疫、`external-cache` は version 単位で保存）
 - [ ] 3.4 人間承認と最小権限付与。
 
 ## 4. エクスポートとロード
 
-- [ ] 4.1 Activeかつ認可済みのSkillのみを、設定されたディレクトリへマニフェスト付きでエクスポートする。
+- [x] 4.1 Activeかつ認可済みのSkillのみを、設定されたディレクトリへマニフェスト付きでエクスポートする。（`selectExportableSkills` / `exportActiveSkills` / `verifySkillExport`、tests/unit/skill-registry.test.ts）
 - [ ] 4.2 `--dry-run` と出力先の許可リスト。
-- [ ] 4.3 クライアントの再確認限界を文書化する。
+- [x] 4.3 クライアントの再確認限界を文書化する。（docs/specifications/skill-lifecycle.md §8.2）
 - [ ] 4.4 管理型MCPロードを既定とし、ネイティブSkillsエクスポートを互換モードに分離する。
 - [x] 4.5 実行可能Skillのロード直前・実行直前の再検証を実装する。（`src/skill/load.ts` の `revalidateExecutableSkill`: 最新レコード・状態・版/内容/承認エポックの一致・承認束縛・失効・権限・成果物ハッシュを各段階で再確認、tests/unit/skill-load.test.ts）
 
