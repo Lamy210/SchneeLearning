@@ -42,6 +42,7 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
       config.retrieval.weights,
       60,
       adaptive.store ? { config: adaptive.store.current() } : undefined,
+      config.retrieval.bm25ColumnWeights,
     );
     const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
     const searchService = model

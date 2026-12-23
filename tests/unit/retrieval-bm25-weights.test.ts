@@ -11,33 +11,56 @@ function database(): DatabaseSync {
   return db;
 }
 
+// Without column weights the short body match wins; the title weight flips it.
+const titleDocument = {
+  id: "sk_title",
+  kind: "lesson",
+  scopeKey: SCOPE,
+  title: "needle alpha beta gamma",
+  text: "",
+};
+const bodyDocument = {
+  id: "sk_body",
+  kind: "lesson",
+  scopeKey: SCOPE,
+  title: "unrelated",
+  text: "needle",
+};
+
+function bm25Rank(engine: SearchEngine, id: string): number | undefined {
+  const response = engine.search("needle", { scopeKey: SCOPE, limit: 5 });
+  return response.hits.find((hit) => hit.documentId === id)?.arms.find((arm) => arm.arm === "bm25")
+    ?.rank;
+}
+
 describe("BM25 column weights (RET-003)", () => {
-  it("ranks a title match above a body match", () => {
+  it("boosts a title match over a body match", () => {
     const db = database();
     try {
+      expect(BM25_COLUMN_WEIGHTS).toEqual([1, 3, 1, 2]);
       const engine = new SearchEngine(db);
-      engine.upsertDocument({
-        id: "sk_body",
-        kind: "lesson",
-        scopeKey: SCOPE,
-        title: "unrelated",
-        text: `needle ${"filler ".repeat(20)}`,
-      });
-      engine.upsertDocument({
-        id: "sk_title",
-        kind: "lesson",
-        scopeKey: SCOPE,
-        title: "needle",
-        text: "filler ".repeat(20),
-      });
-      const response = engine.search("needle", { scopeKey: SCOPE, limit: 5 });
-      const bm25Rank = (id: string) =>
-        response.hits.find((hit) => hit.documentId === id)?.arms.find((arm) => arm.arm === "bm25")
-          ?.rank;
-      expect(bm25Rank("sk_title")).toBe(1);
-      expect(bm25Rank("sk_body")).toBe(2);
-      // One weight per declared column: id (UNINDEXED), title, body, tags.
-      expect(BM25_COLUMN_WEIGHTS).toHaveLength(4);
+      engine.upsertDocument(titleDocument);
+      engine.upsertDocument(bodyDocument);
+      expect(bm25Rank(engine, "sk_title")).toBe(1);
+      expect(bm25Rank(engine, "sk_body")).toBe(2);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("uses the configured column weights", () => {
+    const db = database();
+    try {
+      // Same corpus, no title boost: the order reverses, proving the weights
+      // are what decide the ranking.
+      const engine = new SearchEngine(db, undefined, 60, undefined, [1, 1, 1, 1]);
+      engine.upsertDocument(titleDocument);
+      engine.upsertDocument(bodyDocument);
+      expect(bm25Rank(engine, "sk_body")).toBe(1);
+      expect(bm25Rank(engine, "sk_title")).toBe(2);
+      expect(() => new SearchEngine(db, undefined, 60, undefined, [1, 2])).toThrow(
+        /per doc_bm25 column/,
+      );
     } finally {
       db.close();
     }

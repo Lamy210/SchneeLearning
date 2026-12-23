@@ -50,6 +50,8 @@ export const configSchema = z.object({
       limit: z.number().int().min(1).max(100).default(10),
       budgetTokens: z.number().int().positive().default(2000),
       weights: weightsSchema,
+      /** BM25 column weights for doc_bm25 (id, title, body, tags). */
+      bm25ColumnWeights: z.array(z.number().nonnegative()).length(4).default([1, 3, 1, 2]),
       embeddings: z
         .object({
           /** The dense arm is off unless explicitly enabled (DENSE-001). */

@@ -76,7 +76,13 @@ export function runWorkerOnce(options: RunWorkerOnceOptions): WorkerProcessResul
   try {
     migrate(db);
     recoverExpiredJobs(db);
-    const engine = new SearchEngine(db, config.retrieval.weights);
+    const engine = new SearchEngine(
+      db,
+      config.retrieval.weights,
+      60,
+      undefined,
+      config.retrieval.bm25ColumnWeights,
+    );
     const owner = options.owner ?? `worker-${process.pid}`;
     const job = leaseJob(db, owner);
     if (!job) return { processed: false };

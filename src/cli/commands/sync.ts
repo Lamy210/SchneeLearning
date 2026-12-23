@@ -26,7 +26,13 @@ export async function runSync(options: SyncCommandOptions): Promise<void> {
   const db = openDatabase(databasePath);
   try {
     migrate(db);
-    const engine = new SearchEngine(db, config.retrieval.weights);
+    const engine = new SearchEngine(
+      db,
+      config.retrieval.weights,
+      60,
+      undefined,
+      config.retrieval.bm25ColumnWeights,
+    );
     const result = syncGitKnowledgeToIndex(db, engine, {
       cwd: options.cwd,
       ...(options.rebuild === true ? { rebuild: true } : {}),
