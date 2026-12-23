@@ -75,7 +75,7 @@ describe("index rebuild (SRCH-013)", () => {
     expect(() => runIndexRebuild({ cwd, all: true, scopeKey: "org-a__repo-a" })).toThrow(
       /mutually exclusive/,
     );
-    expect(() => runIndexRebuild({ cwd, scopeKey: "org-z__repo-z" })).toThrow(/configured grants/);
+    expect(() => runIndexRebuild({ cwd, scopeKey: "org-z__repo-z" })).toThrow(/configured scope/);
     // A malformed record is reported, not silently dropped.
     const badPath = knowledgeRecordPath(cwd, "lesson", newId("kn"), 1);
     mkdirSync(join(badPath, ".."), { recursive: true });

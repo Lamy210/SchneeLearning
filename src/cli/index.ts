@@ -168,7 +168,7 @@ const indexCommand = program.command("index").description("search index maintena
 const indexRebuildCommand = indexCommand
   .command("rebuild")
   .description("rebuild the search index from Git records")
-  .option("--all", "rebuild every scope", false)
+  .option("--all", "rebuild the whole index from this repository's Git", false)
   .option("--scope-key <key>", "scope to rebuild")
   .option("--cwd <path>", "working directory", process.cwd());
 indexRebuildCommand.action(() => {

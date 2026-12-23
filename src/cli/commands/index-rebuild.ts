@@ -28,7 +28,8 @@ const DOC_TABLES = ["doc_exact", "doc_feature_raw", "doc_features"] as const;
 /**
  * Drops the search index rows of a scope (or all scopes) in one transaction.
  * FTS rows are deleted by their mapped rowid; rows without a map entry (legacy
- * corruption) are swept too. Dense vectors stay keyed by id: they are never
+ * corruption) are swept globally, even for a scoped clear - a repair that the
+ * next sync of the other scope heals. Dense vectors stay keyed by id: they are never
  * returned without doc_meta and a later sync with a configured model
  * invalidates stale ones.
  */
@@ -76,11 +77,11 @@ export function runIndexRebuild(options: IndexRebuildOptions): IndexRebuildResul
   const repoScope = repositoryScopeKey(config);
   const scopeKey = options.scopeKey ?? repoScope;
   if (scopeKey !== undefined) {
-    const allowed = [repoScope, config.organizationId].filter((value): value is string => !!value);
-    if (!allowed.includes(scopeKey)) {
-      throw new Error(
-        `scope ${scopeKey} is not in the configured grants (${allowed.join(", ") || "none"})`,
-      );
+    // Only the scope the sync can actually rebuild: the repository scope when
+    // configured (the sync filters to it), otherwise the organization.
+    const allowed = repoScope ?? config.organizationId;
+    if (allowed === undefined || scopeKey !== allowed) {
+      throw new Error(`scope ${scopeKey} is not the configured scope (${allowed ?? "none"})`);
     }
   } else if (options.all !== true) {
     throw new Error("scopeKey required or set organizationId/repositoryId in config");
