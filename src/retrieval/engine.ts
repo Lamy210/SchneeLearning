@@ -77,6 +77,11 @@ export interface SearchResponse {
     adaptive?: { version: number; applied: boolean; reason: string; clamped: string[] };
   };
   hits: SearchHit[];
+  /**
+   * True when the top ranked match is not supported by a strong arm; hits is
+   * empty then. Decided on the ranked candidates, so a concurrent revocation
+   * or a tight token budget can still leave hits empty.
+   */
   noAnswer: boolean;
   truncated: boolean;
 }
@@ -512,8 +517,20 @@ export class SearchEngine {
       if (!strongArms.has(list.arm)) continue;
       for (const id of list.ids) strongIds.add(id);
     }
-    const topId = selected[0];
-    const hasStrongEvidence = topId !== undefined && strongIds.has(topId);
+    // An unfloored dense arm ranks every document, so a dense-only hit cannot
+    // take the top slot away from a genuinely supported match.
+    const denseIds = new Set<string>();
+    const otherArmIds = new Set<string>();
+    if (!strongArms.has("dense")) {
+      for (const list of arms) {
+        const target = list.arm === "dense" ? denseIds : otherArmIds;
+        for (const id of list.ids) target.add(id);
+      }
+    }
+    const topId = strongArms.has("dense")
+      ? selected[0]
+      : selected.find((id) => !denseIds.has(id) || otherArmIds.has(id) || exactRank.has(id));
+    const topMatchSupported = topId !== undefined && strongIds.has(topId);
 
     const ordered: [string, number][] = selected
       .slice(0, limit)
@@ -584,9 +601,9 @@ export class SearchEngine {
       },
       // SRCH-038: no-answer when the top match is not supported by a strong
       // arm. The context is empty then, so nothing is injected.
-      hits: hasStrongEvidence ? hits : [],
-      noAnswer: !hasStrongEvidence,
-      truncated: hasStrongEvidence && truncated,
+      hits: topMatchSupported ? hits : [],
+      noAnswer: !topMatchSupported,
+      truncated: topMatchSupported && truncated,
     };
   }
 }
