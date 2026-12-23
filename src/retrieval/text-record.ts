@@ -1,33 +1,14 @@
+import type { z } from "zod";
+import type { textRecordSchema } from "../shared/schemas.js";
 import { detectLanguage, segmentJapanese, tokenizeWords } from "./text.js";
 
-export interface TranslationRecord {
-  lang: "ja" | "en";
-  text: string;
-  provenance: "human" | "dictionary" | "llm";
-  confidence: number;
-  createdAt: string;
-}
-
-export interface TextSpan {
-  /** Offsets in the original string, in UTF-16 code units. */
-  start: number;
-  end: number;
-  lang: "ja" | "en" | "other";
-}
-
-/** Language-aware text representation (data-contracts §3, search-engine §4.1). */
-export interface TextRecord {
-  /** Immutable source text: code, identifiers, paths and diagnostic ids are kept. */
-  original: string;
-  /** NFKC + case fold for natural language only; code-like tokens keep their form. */
-  normalized: string;
-  language: "ja" | "en" | "mixed" | "unknown";
-  spans: TextSpan[];
-  segments: string[];
-  translations: TranslationRecord[];
-  aliases: string[];
-  termRefs: string[];
-}
+/**
+ * Language-aware text representation (data-contracts §3, search-engine §4.1).
+ * The types are derived from the persisted schema so they cannot drift.
+ */
+export type TextRecord = z.infer<typeof textRecordSchema>;
+export type TextSpan = TextRecord["spans"][number];
+export type TranslationRecord = TextRecord["translations"][number];
 
 export interface TextRecordOptions {
   translations?: TranslationRecord[];
@@ -36,7 +17,8 @@ export interface TextRecordOptions {
 }
 
 // Fenced blocks may be unclosed (they run to EOF) and may use tildes.
-const CODE_FENCE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g;
+// Fences only open at the start of a line (CommonMark); inline code is separate.
+const CODE_FENCE = /(?<=^|\n)(?:```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))|`[^`\n]*`/g;
 
 /** Tokens that are code, an identifier, a path or a diagnostic id, not prose. */
 function isCodeLike(token: string): boolean {
@@ -47,8 +29,8 @@ function isCodeLike(token: string): boolean {
     /_/.test(core) ||
     (/\d/.test(core) && /\p{L}/u.test(core)) ||
     /\p{Ll}\p{Lu}/u.test(core) ||
-    /\p{L}\.\p{L}/u.test(core) ||
-    /\p{Lu}{2,}\p{Lu}\p{Ll}/u.test(core) ||
+    /\p{Script=Latin}\.\p{Script=Latin}/u.test(core) ||
+    /\p{Lu}{3,}\p{Ll}/u.test(core) ||
     /\.(ts|js|json|md|sh|py|sql|yml|yaml)$/i.test(core)
   );
 }

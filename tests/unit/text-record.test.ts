@@ -69,6 +69,29 @@ describe("TextRecord", () => {
     aliases.push("mutated");
     expect(record.aliases).toEqual(["cache"]);
     expect(textRecordSchema.parse(record)).toEqual(record);
+    const withTranslation = textRecord("キャッシュ", {
+      translations: [
+        {
+          lang: "en",
+          text: "cache",
+          provenance: "dictionary",
+          confidence: 0.9,
+          createdAt: "2026-12-20T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(textRecordSchema.parse(withTranslation)).toEqual(withTranslation);
+  });
+
+  it("pins the code-like decisions", () => {
+    expect(normalizeText("Intl.Segmenter HTTPResponse")).toBe("Intl.Segmenter HTTPResponse");
+    // A Japanese word after a dot is prose, not a dotted identifier.
+    expect(normalizeText("Test.です")).toBe("test.です");
+  });
+
+  it("keeps tilde fences and only treats a line-start fence as code", () => {
+    expect(normalizeText("~~~ts\nconst ＣＡＣＨＥ = 1;\n~~~")).toContain("const ＣＡＣＨＥ = 1;");
+    expect(normalizeText("approx ~~~ value ＣＡＣＨＥ")).toBe("approx ~~~ value cache");
   });
 
   it("classifies pure inputs", () => {
