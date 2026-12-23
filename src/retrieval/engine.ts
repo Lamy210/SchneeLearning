@@ -149,6 +149,18 @@ export class SearchEngine {
     }
   }
 
+  /**
+   * True when the stored document already has this content and status, so a
+   * sync can skip the re-index (the content hash covers text, tags, expiry and
+   * status).
+   */
+  isDocumentCurrent(input: SearchDocumentInput): boolean {
+    const row = this.db
+      .prepare("SELECT content_hash, status FROM doc_meta WHERE id = ?")
+      .get(input.id) as { content_hash: string; status: string } | undefined;
+    return row?.content_hash === contentHash(input) && row.status === (input.status ?? "active");
+  }
+
   upsertDocument(input: SearchDocumentInput): void {
     // FTS row and map row must move together: a crash between them would
     // orphan a rowid that FTS5 later reuses. Not reentrant: callers must not

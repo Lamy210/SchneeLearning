@@ -107,6 +107,23 @@ describe("schnee sync", () => {
 
     const search = engine.search("source of truth", { scopeKey: SCOPE });
     expect(search.hits.map((hit) => hit.documentId)).toContain(KN_ID);
+
+    // A second sync skips the unchanged document (same content hash).
+    const again = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string });
+    expect(again).toEqual(expect.objectContaining({ scanned: 1, unchanged: 1, changed: 0 }));
+    // A drifted index row is repaired: the content hash differs.
+    engine.upsertDocument({
+      id: KN_ID,
+      kind: "lesson",
+      scopeKey: SCOPE,
+      title: "drift",
+      text: "drift",
+    });
+    const repaired = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string });
+    expect(repaired).toEqual(expect.objectContaining({ unchanged: 0, changed: 1 }));
+    expect(
+      engine.search("source of truth", { scopeKey: SCOPE }).hits.map((hit) => hit.documentId),
+    ).toContain(KN_ID);
     db.close();
   });
 
