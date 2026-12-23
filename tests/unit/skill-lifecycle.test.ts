@@ -9,6 +9,7 @@ import {
 import {
   type ApprovalBinding,
   computeArtifactDigest,
+  computeContentHash,
   computeManifestDigest,
   type SkillVersionRecord,
 } from "../../src/skill/record.js";
@@ -204,6 +205,47 @@ describe("skill store", () => {
 });
 
 describe("skill manifest", () => {
+  it("pins the canonical encoding", () => {
+    const files = [
+      { path: "SKILL.md", sha256: "a".repeat(64), mode: 0o644 },
+      { path: "scripts/run.ts", sha256: "b".repeat(64), mode: 0o755 },
+    ];
+    expect(computeContentHash(files)).toBe(
+      "8edcdf7152987b1f61ad6b8c0e8c1aec7fa2e59e339d68cbb5417e7ce2141989",
+    );
+    const [first, second] = files;
+    if (!first || !second) throw new Error("fixture");
+    // mode is part of the identity
+    expect(computeContentHash([{ ...first, mode: 0o600 }, second])).not.toBe(
+      computeContentHash(files),
+    );
+    // Without the length prefix these two artifacts would encode identically:
+    // "a\0b\01\nc\0d\02" is both two entries and one crafted path.
+    const twoFiles = [
+      { path: "a", sha256: "b", mode: 1 },
+      { path: "c", sha256: "d", mode: 2 },
+    ];
+    const crafted = [{ path: "a\u0000b\u00001\nc", sha256: "d", mode: 2 }];
+    expect(computeContentHash(twoFiles)).not.toBe(computeContentHash(crafted));
+    // Duplicate paths still have a total order.
+    const duplicateA = [
+      { path: "x", sha256: "b", mode: 1 },
+      { path: "x", sha256: "a", mode: 2 },
+    ];
+    expect(computeContentHash(duplicateA)).toBe(computeContentHash([...duplicateA].reverse()));
+  });
+
+  it("hashes the canonical artifact content without the lineage", () => {
+    const files = [
+      { path: "SKILL.md", sha256: "a", mode: 420 },
+      { path: "scripts/run.ts", sha256: "b", mode: 420 },
+    ];
+    expect(computeContentHash(files)).toBe(computeContentHash([...files].reverse()));
+    expect(computeContentHash(files)).not.toBe(computeContentHash(files.slice(0, 1)));
+    // The artifact digest is the same content bound to a lineage.
+    expect(computeArtifactDigest(files, "lin_1")).not.toBe(computeArtifactDigest(files, "lin_2"));
+  });
+
   it("is deterministic and independent of file order", () => {
     const a = computeArtifactDigest(
       [

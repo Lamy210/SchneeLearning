@@ -1,6 +1,8 @@
 import {
   type ApprovalBinding,
   approvalBindingMismatch,
+  computeContentHash,
+  type SkillFile,
   type SkillVersionRecord,
 } from "./record.js";
 
@@ -35,13 +37,11 @@ export interface RevalidateSkillOptions {
    */
   governanceState?: "approved" | "revoked" | "none";
   /**
-   * sha256 of the delivered SKILL.md bytes - the input that produced
-   * `record.contentHash` - or undefined when the artifact cannot be read
-   * (which blocks: an unverified artifact must not execute). Known limitation:
-   * contentHash is defined over all artifact files, but only SKILL.md is
-   * covered here until the multi-file canonicalization is stored.
+   * The delivered artifact files (path, sha256 of the bytes, mode), the input
+   * of `record.contentHash`, or undefined when they cannot be read (which
+   * blocks: an unverified artifact must not execute).
    */
-  skillFileHash: string | undefined;
+  artifactFiles: readonly SkillFile[] | undefined;
   now?: string;
 }
 
@@ -81,9 +81,9 @@ export function revalidateExecutableSkill(options: RevalidateSkillOptions): Reva
     reasons.push("approval epoch changed");
   }
   if (options.governanceState === "revoked") reasons.push("revoked by governance");
-  if (options.skillFileHash === undefined) {
-    reasons.push("skill file hash unavailable");
-  } else if (options.skillFileHash !== record.contentHash) {
+  if (options.artifactFiles === undefined) {
+    reasons.push("artifact unavailable");
+  } else if (computeContentHash(options.artifactFiles) !== record.contentHash) {
     reasons.push("artifact on disk does not match the approved content");
   }
   if (!approval) {

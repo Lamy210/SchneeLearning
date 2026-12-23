@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { sha256 } from "../shared/hash.js";
-import { computeArtifactDigest, computeManifestDigest, type SkillVersionRecord } from "./record.js";
+import {
+  computeArtifactDigest,
+  computeContentHash,
+  computeManifestDigest,
+  type SkillVersionRecord,
+} from "./record.js";
 import { analyzeSkillContent, type StaticAnalysisResult } from "./static-analysis.js";
 
 /** Licenses an imported skill may carry; anything else is refused (REG-004). */
@@ -252,10 +257,9 @@ export function toQuarantinedSkillRecord(
   options: QuarantinedRecordOptions,
 ): SkillVersionRecord {
   const risk = options.risk ?? "R2";
-  const artifactDigest = computeArtifactDigest(
-    [{ path: "SKILL.md", sha256: installed.provenance.contentHash, mode: 0o600 }],
-    options.lineageId,
-  );
+  const files = [{ path: "SKILL.md", sha256: installed.provenance.contentHash, mode: 0o600 }];
+  const contentHash = computeContentHash(files);
+  const artifactDigest = computeArtifactDigest(files, options.lineageId);
   const manifestDigest = computeManifestDigest(
     artifactDigest,
     {
@@ -279,7 +283,7 @@ export function toQuarantinedSkillRecord(
     status: "quarantined",
     statusVersion: 1,
     approvalEpoch: 0,
-    contentHash: installed.provenance.contentHash,
+    contentHash,
     manifestDigest,
     classification: "D1",
     risk,
@@ -295,7 +299,7 @@ export function toQuarantinedSkillRecord(
         at: options.now,
         to: "quarantined",
         version: 1,
-        contentHash: installed.provenance.contentHash,
+        contentHash,
         actor: { type: "system", id: "external-registry" },
         reason: `imported from ${installed.provenance.catalogUrl}`,
       },

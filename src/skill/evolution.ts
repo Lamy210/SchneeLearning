@@ -4,6 +4,7 @@ import { type KnowledgeRecord, knowledgeRecordSchema } from "../shared/schemas.j
 import { scrubSecrets } from "../shared/scrub.js";
 import {
   computeArtifactDigest,
+  computeContentHash,
   computeManifestDigest,
   type SkillHistoryEntry,
   type SkillStatus,
@@ -273,14 +274,12 @@ export async function compileSkill(
   const appliesWhen = uniqueSorted(inputs.flatMap((item) => item.appliesWhen ?? []));
   const notAppliesWhen = uniqueSorted(inputs.flatMap((item) => item.notAppliesWhen ?? []));
   const body = renderTemplate(options.name, inputs, llmResult);
-  const contentHash = sha256(body);
+  const files = [{ path: "SKILL.md", sha256: sha256(body), mode: 0o600 }];
+  const contentHash = computeContentHash(files);
   const risk = options.risk ?? "R1";
   const classification = options.classification ?? "D1";
   const manifestDigest = computeManifestDigest(
-    computeArtifactDigest(
-      [{ path: "SKILL.md", sha256: contentHash, mode: 0o600 }],
-      options.lineageId,
-    ),
+    computeArtifactDigest(files, options.lineageId),
     {
       scopeKey: options.scopeKey,
       classification,
