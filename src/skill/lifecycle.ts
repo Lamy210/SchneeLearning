@@ -69,13 +69,13 @@ export interface TransitionRule {
   effects?: readonly TransitionEffectId[];
 }
 
-const ACTIVATION_GUARDS: readonly TransitionGuardId[] = [
+const ACTIVATION_GUARDS: readonly TransitionGuardId[] = Object.freeze([
   "actorIsApprover",
   "r2HumanActor",
   "approval",
-];
+]);
 
-export const TRANSITION_RULES: readonly TransitionRule[] = [
+const RULES: TransitionRule[] = [
   { from: "captured", to: "candidate" },
   { from: "captured", to: "quarantined", effects: ["invalidateApprovals"] },
   { from: "candidate", to: "validating" },
@@ -137,9 +137,16 @@ export const TRANSITION_RULES: readonly TransitionRule[] = [
   { from: "rejected", to: "archived" },
 ];
 
-const RULES_BY_PAIR = new Map(TRANSITION_RULES.map((rule) => [`${rule.from}->${rule.to}`, rule]));
-if (RULES_BY_PAIR.size !== TRANSITION_RULES.length) {
-  throw new Error("duplicate transition rule");
+/** The transition table: rows are frozen so runtime code cannot desync it from the lookup. */
+export const TRANSITION_RULES: readonly TransitionRule[] = Object.freeze(
+  RULES.map((rule) => Object.freeze(rule)),
+);
+
+const RULES_BY_PAIR = new Map<string, TransitionRule>();
+for (const rule of TRANSITION_RULES) {
+  const pair = `${rule.from}->${rule.to}`;
+  if (RULES_BY_PAIR.has(pair)) throw new Error(`duplicate transition rule: ${pair}`);
+  RULES_BY_PAIR.set(pair, rule);
 }
 
 export function transitionRule(from: SkillStatus, to: SkillStatus): TransitionRule | undefined {
@@ -160,10 +167,14 @@ const GUARDS: Readonly<
     ) => TransitionFailure | undefined
   >
 > = {
-  actorIsApprover: (_record, ctx) =>
-    ctx.approval && ctx.approval.approverPrincipalId !== ctx.actor.id
+  actorIsApprover: (_record, ctx) => {
+    if (!ctx.approval) {
+      return { ok: false, code: "approval", reason: "approval is required" };
+    }
+    return ctx.approval.approverPrincipalId !== ctx.actor.id
       ? { ok: false, code: "separation", reason: "actor must be the recorded approver" }
-      : undefined,
+      : undefined;
+  },
   r2HumanActor: (record, ctx) =>
     record.risk === "R2" && ctx.actor.type !== "human"
       ? { ok: false, code: "separation", reason: "R2 activation requires a human actor" }

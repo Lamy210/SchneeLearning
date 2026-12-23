@@ -220,6 +220,56 @@ describe("transition table", () => {
     expect(transitionRule("revoked", "active")).toBeUndefined();
     expect(isAllowedTransition("revoked", "active")).toBe(false);
   });
+
+  it("keeps the security invariants of the table", () => {
+    const expected = [
+      "active->deprecated",
+      "active->quarantined",
+      "active->revoked",
+      "active->superseded",
+      "candidate->validating",
+      "captured->candidate",
+      "captured->quarantined",
+      "deprecated->archived",
+      "deprecated->quarantined",
+      "deprecated->revoked",
+      "pending_approval->active",
+      "pending_approval->rejected",
+      "pending_review->candidate",
+      "pending_review->pending_approval",
+      "quarantined->active",
+      "quarantined->candidate",
+      "quarantined->revoked",
+      "rejected->archived",
+      "revoked->archived",
+      "superseded->archived",
+      "validating->candidate",
+      "validating->pending_review",
+      "validating->rejected",
+    ];
+    const pairs = TRANSITION_RULES.map((rule) => `${rule.from}->${rule.to}`);
+    expect(new Set(pairs)).toEqual(new Set(expected));
+    for (const rule of TRANSITION_RULES) {
+      const label = `${rule.from}->${rule.to}`;
+      const guards = rule.guards ?? [];
+      const effects = rule.effects ?? [];
+      if (rule.to === "active") {
+        expect(guards, label).toEqual(
+          expect.arrayContaining(["actorIsApprover", "r2HumanActor", "approval"]),
+        );
+      }
+      // Approvals are invalidated exactly when a skill leaves the active set.
+      expect(effects.includes("invalidateApprovals"), label).toBe(
+        rule.to === "quarantined" || rule.to === "revoked",
+      );
+    }
+    expect(transitionRule("pending_review", "pending_approval")?.effects).toEqual([
+      "recordReviewer",
+    ]);
+    // Rows are frozen: nothing can desync the exported table from the lookup.
+    expect(Object.isFrozen(TRANSITION_RULES)).toBe(true);
+    expect(Object.isFrozen(TRANSITION_RULES[0])).toBe(true);
+  });
 });
 
 describe("skill manifest", () => {
