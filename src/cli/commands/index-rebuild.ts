@@ -67,12 +67,12 @@ export function clearSearchIndex(db: DatabaseSync, scopeKey?: string): number {
   return withTransaction(db, () => {
     for (const row of mapRows) remove.run(row.fts_rowid);
     for (const row of trigramRows) removeTrigram.run(row.fts_rowid);
-    db.prepare("DELETE FROM doc_bm25_map" + scopeClause).run(...params);
-    db.prepare("DELETE FROM doc_trigram_map" + scopeClause).run(...params);
+    db.prepare(`DELETE FROM doc_bm25_map${scopeClause}`).run(...params);
+    db.prepare(`DELETE FROM doc_trigram_map${scopeClause}`).run(...params);
     for (const table of SEARCH_TABLES.slice(2)) {
-      db.prepare(`DELETE FROM ${table}` + scopeClause).run(...params);
+      db.prepare(`DELETE FROM ${table}${scopeClause}`).run(...params);
     }
-    return Number(db.prepare("DELETE FROM doc_meta" + scopeClause).run(...params).changes);
+    return Number(db.prepare(`DELETE FROM doc_meta${scopeClause}`).run(...params).changes);
   });
 }
 
