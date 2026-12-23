@@ -296,19 +296,74 @@ describe("local MCP backend", () => {
       engine,
       scopeKey: "org-a__repo-a",
       recordUsage: true,
-      clientId: "test",
+      sessionId: "ses_test",
+      budgetTokens: 2000,
       now: () => NOW,
     });
     await backend.search({ query: "cache", limit: 5 });
-    const row = db.prepare("SELECT type, payload FROM events").get() as {
+    const row = db.prepare("SELECT type, session_id, payload FROM events").get() as {
       type: string;
+      session_id: string;
       payload: string;
     };
     expect(row.type).toBe("retrieval.search");
-    // Metadata only: the query text is not stored.
-    expect(row.payload).not.toContain("cache");
-    expect(JSON.parse(row.payload)).toEqual(
-      expect.objectContaining({ hits: expect.any(Number), noAnswer: expect.any(Boolean) }),
-    );
+    expect(row.session_id).toBe("ses_test");
+    const payload = JSON.parse(row.payload) as Record<string, unknown>;
+    expect(payload.hitIds).toEqual(["kn_a"]);
+    expect(payload.tokensUsed).toBeGreaterThan(0);
+    expect(payload.budgetTokens).toBe(2000);
+    expect(payload.arms).toEqual([...(payload.arms as string[])].sort());
+    // Only the hash of the query is stored, never the text.
+    expect(Object.keys(payload)).not.toContain("query");
+    expect(payload.queryHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("does not record usage by default", async () => {
+    db = openDatabase(":memory:");
+    migrate(db);
+    const engine = new SearchEngine(db);
+    engine.upsertDocument({
+      id: "kn_a",
+      kind: "lesson",
+      scopeKey: "org-a__repo-a",
+      title: "cache key",
+      text: "cache key",
+    });
+    const backend = createLocalBackend({
+      db,
+      engine,
+      scopeKey: "org-a__repo-a",
+      now: () => NOW,
+    });
+    await backend.search({ query: "cache", limit: 5 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
+  });
+
+  it("keeps answering when the usage log fails", async () => {
+    db = openDatabase(":memory:");
+    migrate(db);
+    const engine = new SearchEngine(db);
+    engine.upsertDocument({
+      id: "kn_a",
+      kind: "lesson",
+      scopeKey: "org-a__repo-a",
+      title: "cache key",
+      text: "cache key",
+    });
+    const broken = {
+      prepare: () => {
+        throw new Error("disk full");
+      },
+    } as unknown as DatabaseSync;
+    const backend = createLocalBackend({
+      db: broken,
+      engine,
+      scopeKey: "org-a__repo-a",
+      recordUsage: true,
+      now: () => NOW,
+    });
+    expect(
+      (await backend.search({ query: "cache", limit: 5 })).hits.map((hit) => hit.documentId),
+    ).toEqual(["kn_a"]);
   });
 });

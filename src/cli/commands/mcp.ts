@@ -52,7 +52,8 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
       db,
       engine,
       recordUsage: true,
-      clientId: "mcp",
+      sessionId: `ses_mcp_${process.pid}`,
+      budgetTokens: config.retrieval.budgetTokens,
       ...(searchService ? { searchService } : {}),
       scopeKey: `${config.organizationId}__${config.repositoryId}`,
     });

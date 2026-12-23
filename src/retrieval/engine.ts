@@ -85,6 +85,8 @@ export interface SearchResponse {
    */
   noAnswer: boolean;
   truncated: boolean;
+  /** Context tokens the returned hits use (0 for an empty result). */
+  tokensUsed: number;
 }
 
 export interface DenseSearchInput {
@@ -328,6 +330,7 @@ export class SearchEngine {
         hits: [],
         noAnswer: true,
         truncated: false,
+        tokensUsed: 0,
       };
     }
 
@@ -605,6 +608,7 @@ export class SearchEngine {
       hits: topMatchSupported ? hits : [],
       noAnswer: !topMatchSupported,
       truncated: topMatchSupported && truncated,
+      tokensUsed: topMatchSupported ? used : 0,
     };
   }
 }

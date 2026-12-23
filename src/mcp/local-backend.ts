@@ -13,8 +13,10 @@ export interface LocalBackendOptions {
   scopeKey: string;
   /** Records a retrieval.search event per search (metadata only, no query text). */
   recordUsage?: boolean;
-  /** Client name stored in usage events. */
-  clientId?: string;
+  /** Session recorded in usage events; MCP has no per-conversation identity. */
+  sessionId?: string;
+  /** Context budget recorded with the usage sample. */
+  budgetTokens?: number;
   now?: () => string;
 }
 
@@ -31,11 +33,29 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
         ? await options.searchService.search(query, { scopeKey: options.scopeKey, limit })
         : options.engine.search(query, { scopeKey: options.scopeKey, limit });
       if (options.recordUsage === true) {
-        recordSearchUsage(
-          options.db,
-          searchUsageSample(response, { scopeKey: options.scopeKey, at: now() }),
-          { client: options.clientId ?? "mcp" },
-        );
+        try {
+          const result = recordSearchUsage(
+            options.db,
+            searchUsageSample(response, {
+              scopeKey: options.scopeKey,
+              at: now(),
+              ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+              ...(options.budgetTokens !== undefined ? { budgetTokens: options.budgetTokens } : {}),
+            }),
+            {
+              client: "system",
+              ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+            },
+          );
+          if (result.status === "conflict") {
+            console.error("usage: a different search was recorded for the same key");
+          }
+        } catch (error) {
+          // The usage log must never take search down.
+          console.error(
+            `usage: could not record search (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
       }
       const hits: McpSearchHit[] = response.hits.map((hit) => ({
         documentId: hit.documentId,
