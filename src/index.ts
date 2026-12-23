@@ -79,6 +79,7 @@ export * from "./retrieval/planner.js";
 export * from "./retrieval/rerank.js";
 export * from "./retrieval/service.js";
 export * from "./retrieval/text.js";
+export * from "./retrieval/text-record.js";
 export * from "./retrieval/usage.js";
 export * from "./session/import.js";
 export * from "./session/snapshot.js";
