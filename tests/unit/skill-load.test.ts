@@ -202,6 +202,51 @@ describe("executable skill revalidation (SKL-012)", () => {
     });
     expect(unreadable.reasons).toContain("artifact unavailable");
   });
+
+  it("checks execution capabilities against explicit grants", () => {
+    const skillWithScripts = record({ capabilities: ["run-scripts"] });
+    const grant = {
+      grantId: "gr_1",
+      subjectId: skillWithScripts.id,
+      subjectVersion: skillWithScripts.version,
+      manifestDigest: skillWithScripts.manifestDigest,
+      capabilities: ["run-scripts" as const],
+      granteePrincipalId: "agent-7",
+      grantedByPrincipalId: "human-1",
+      grantedAt: "2026-12-20T00:00:00.000Z",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    };
+    const base = {
+      delivered,
+      current: { record: skillWithScripts, approval: approval() },
+      isAuthorized: authorized,
+      artifactFiles: ARTIFACT,
+      now: NOW,
+    };
+    const execution = {
+      principalId: "agent-7",
+      requested: ["run-scripts"],
+      grants: [grant],
+      isGrantorAuthorized: () => true,
+    };
+    expect(revalidateExecutableSkill({ ...base, execution })).toEqual({ ok: true, reasons: [] });
+    expect(
+      revalidateExecutableSkill({ ...base, execution: { ...execution, principalId: "agent-8" } })
+        .reasons,
+    ).toContain("capability run-scripts is not granted");
+    expect(
+      revalidateExecutableSkill({
+        ...base,
+        execution: { ...execution, grants: [{ ...grant, expiresAt: "2026-12-01T00:00:00.000Z" }] },
+      }).reasons,
+    ).toContain("capability run-scripts is not granted");
+    expect(
+      revalidateExecutableSkill({
+        ...base,
+        execution: { ...execution, grants: [{ ...grant, capabilities: ["network"] }] },
+      }).reasons,
+    ).toContain("capability run-scripts is not granted");
+  });
 });
 
 describe("approval binding", () => {

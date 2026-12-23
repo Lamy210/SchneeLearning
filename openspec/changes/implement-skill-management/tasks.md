@@ -19,7 +19,7 @@
 - [x] 3.1 取込（URL、コミット、ライセンス、ハッシュ）→ 検疫。（`installExternalSkill`: https 限定・同一オリジン・パス検査・ライセンス許可リスト・ハッシュ照合・常に Quarantined、tests/unit/external-skill-registry.test.ts）
 - [x] 3.2 静的解析: スクリプト、ネットワーク、動的コマンド、トラバーサル、難読化、`allowed-tools`。（`src/skill/static-analysis.ts` の `analyzeSkillContent`、取込・キャッシュ読込時に添付、tests/unit/skill-static-analysis.test.ts）
 - [x] 3.3 上流をピン留めし、明示更新時に再レビューを要求する。（`updatePinnedSkill`: `explicit` が無ければ現状維持、更新時は `reviewRequired: true` で再検疫、`external-cache` は version 単位で保存）
-- [ ] 3.4 人間承認と最小権限付与。
+- [x] 3.4 人間承認と最小権限付与。（人間承認は `src/skill/lifecycle.ts` の承認ガード: Active 化は人間必須、R2 は human proof と独立レビュアー。権限は `src/skill/grants.ts` の `CapabilityGrant` / `effectiveCapabilities` / `canExecute` で既定なし・明示付与のみ・manifest 束縛・期限付き・語彙限定、tests/unit/skill-grants.test.ts）
 
 ## 4. エクスポートとロード
 
