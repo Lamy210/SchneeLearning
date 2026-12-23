@@ -56,7 +56,8 @@ export class SkillRegistry {
 }
 
 const exportEntrySchema = z.object({
-  id: z.string().min(1),
+  // The id becomes a directory name during cleanup: no separators or dots.
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "skill ids cannot contain path separators"),
   version: z.number().int().nonnegative(),
   lineageId: z.string().min(1),
   contentHash: z.string().min(1),
@@ -164,18 +165,24 @@ function canonicalPath(path: string): string {
   return current;
 }
 
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
 /**
  * SKILL-041: an export target must be one of the client-configured
  * directories (or inside one). Symlinks are resolved before comparing and the
  * containment check is component-based (`relative`), so a shared prefix or the
  * filesystem root are handled correctly.
+ *
+ * The check and the later write are not atomic (TOCTOU); the symlink guards at
+ * write time narrow the window, and the export directory is expected to be
+ * controlled by the client configuration.
  */
 export function isAllowedExportDir(targetDir: string, allowedDirs: readonly string[]): boolean {
   const target = canonicalPath(targetDir);
-  return allowedDirs.some((allowed) => {
-    const rel = relative(canonicalPath(allowed), target);
-    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-  });
+  return allowedDirs.some((allowed) => isInside(canonicalPath(allowed), target));
 }
 
 /** A repository-controlled path could be a symlink pointing outside the target. */
@@ -206,7 +213,8 @@ export interface ExportOutcome {
 
 function readManifest(targetDir: string): SkillExportManifest | undefined {
   const path = join(targetDir, SKILL_MANIFEST_FILE);
-  if (!existsSync(path)) return undefined;
+  // A symlinked manifest could feed cleanup entries from outside the target.
+  if (!existsSync(path) || isSymlink(path)) return undefined;
   return exportManifestSchema.parse(JSON.parse(readFileSync(path, "utf8")));
 }
 
@@ -240,6 +248,11 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     );
   }
   const now = options.now ?? new Date().toISOString();
+  const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
+  if (!options.dryRun && (isSymlink(manifestPath) || isSymlink(`${manifestPath}.tmp`))) {
+    throw new Error(`${manifestPath} is a symbolic link; refusing to write the manifest`);
+  }
+  const targetRoot = canonicalPath(options.targetDir);
   const previous = readManifest(options.targetDir);
   const selection = selectExportableSkills({
     entries: options.registry.list(options.scopeKey),
@@ -311,6 +324,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     if (entries.some((entry) => entry.id === stale.id)) continue;
     const directory = join(options.targetDir, stale.id);
     const path = join(directory, SKILL_ENTRY_FILE);
+    if (!isInside(targetRoot, canonicalPath(directory))) {
+      skipped.push({ id: stale.id, reason: "outside the export directory; left in place" });
+      continue;
+    }
     if (isSymlink(directory) || isSymlink(path)) {
       skipped.push({ id: stale.id, reason: "symbolic link in the export path; left in place" });
       continue;
@@ -327,7 +344,6 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     removed.push(stale.id);
   }
 
-  const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
   if (!options.dryRun) {
     const manifest: SkillExportManifest = {
       schemaVersion: 1,
@@ -336,9 +352,6 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
       entries,
     };
     const temporary = `${manifestPath}.tmp`;
-    if (isSymlink(manifestPath) || isSymlink(temporary)) {
-      throw new Error(`${manifestPath} is a symbolic link; refusing to write the manifest`);
-    }
     writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
     renameSync(temporary, manifestPath);
   }

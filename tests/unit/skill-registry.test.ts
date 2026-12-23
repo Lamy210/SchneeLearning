@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { sha256 } from "../../src/shared/hash.js";
 import type { ApprovalBinding, SkillVersionRecord } from "../../src/skill/record.js";
 import {
   exportActiveSkills,
@@ -367,6 +368,76 @@ describe("export allowlist (SKILL-041)", () => {
       expect.objectContaining({ id: "sk_1", reason: expect.stringMatching(/symbolic link/) }),
     ]);
     expect(existsSync(join(outside, SKILL_ENTRY_FILE))).toBe(false);
+  });
+
+  it("accepts a sibling whose name merely starts with two dots", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    mkdirSync(allowed);
+    expect(isAllowedExportDir(join(allowed, "..foo"), [allowed])).toBe(true);
+  });
+
+  it("rejects a manifest with a traversal id and never deletes outside", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    const victim = join(dir, "victim");
+    mkdirSync(allowed);
+    mkdirSync(victim);
+    writeFileSync(join(victim, SKILL_ENTRY_FILE), "precious");
+    writeFileSync(
+      join(allowed, SKILL_MANIFEST_FILE),
+      JSON.stringify({
+        schemaVersion: 1,
+        scopeKey: SCOPE,
+        generatedAt: NOW,
+        entries: [
+          {
+            id: "../../victim",
+            version: 1,
+            lineageId: "lin_1",
+            contentHash: "a".repeat(64),
+            manifestDigest: "b".repeat(64),
+            approvalId: "ap_1",
+            fileHash: sha256("precious"),
+            exportedAt: NOW,
+          },
+        ],
+      }),
+    );
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    expect(() =>
+      exportActiveSkills({
+        registry,
+        scopeKey: SCOPE,
+        targetDir: allowed,
+        isAuthorized: () => true,
+        allowedDirs: [allowed],
+        now: NOW,
+      }),
+    ).toThrow(/path separators/);
+    expect(readFileSync(join(victim, SKILL_ENTRY_FILE), "utf8")).toBe("precious");
+  });
+
+  it("refuses a symlinked manifest before writing skills", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const allowed = join(dir, "skills");
+    const outside = join(dir, "outside.json");
+    mkdirSync(allowed);
+    writeFileSync(outside, "{}");
+    symlinkSync(outside, join(allowed, SKILL_MANIFEST_FILE));
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    expect(() =>
+      exportActiveSkills({
+        registry,
+        scopeKey: SCOPE,
+        targetDir: allowed,
+        isAuthorized: () => true,
+        allowedDirs: [allowed],
+        now: NOW,
+      }),
+    ).toThrow(/symbolic link/);
+    expect(existsSync(join(allowed, "sk_1"))).toBe(false);
+    expect(readFileSync(outside, "utf8")).toBe("{}");
   });
 
   it("refuses an export outside the allowlist before writing", () => {
