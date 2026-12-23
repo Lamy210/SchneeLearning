@@ -115,9 +115,17 @@ describe("MCP server", () => {
       method: "tools/call",
       params: { name: "search", arguments: { query: "x" } },
     });
-    expect(timedOut).toEqual(
-      expect.objectContaining({ result: expect.objectContaining({ isError: true }) }),
-    );
+    expect(JSON.stringify(timedOut)).toContain("timed out");
+    expect(JSON.stringify(timedOut)).toContain("isError");
+    expect(timedOut).not.toHaveProperty("error");
+
+    const knowledgeTimeout = await createMcpServer({ backend: hanging, timeoutMs: 10 }).handle({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_knowledge", arguments: { id: "kn_1" } },
+    });
+    expect(JSON.stringify(knowledgeTimeout)).toContain("timed out");
 
     const failing: McpBackend = {
       search: async () => {
@@ -135,6 +143,17 @@ describe("MCP server", () => {
     });
     expect(JSON.stringify(failed)).toContain("index unavailable");
     expect(JSON.stringify(failed)).toContain("isError");
+    const throwingSearch: McpBackend = {
+      ...failing,
+      getKnowledge: async () => null,
+    };
+    const searchFailed = await createMcpServer({ backend: throwingSearch }).handle({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "search", arguments: { query: "x" } },
+    });
+    expect(JSON.stringify(searchFailed)).toContain("search failed");
   });
 
   it("rejects client-supplied scope and malformed arguments", async () => {

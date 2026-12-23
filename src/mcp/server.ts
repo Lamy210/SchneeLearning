@@ -108,7 +108,10 @@ export interface McpServerOptions {
   backend: McpBackend;
   serverInfo?: { name: string; version: string };
   instructions?: string;
-  /** Per-tool-call limit; a timed-out call returns a degraded tool result. */
+  /**
+   * Per-tool-call limit; a timed-out call returns a degraded tool result. It
+   * bounds the await, not the work: a synchronous backend cannot be preempted.
+   */
   timeoutMs?: number;
 }
 
@@ -129,7 +132,12 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
   }
 }
 
-function degraded(message: string): { content: { type: string; text: string }[]; isError: true } {
+interface McpToolResult {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+}
+
+function degraded(message: string): McpToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
@@ -149,6 +157,11 @@ function failure(id: string | number | null, code: number, message: string): Jso
 /** Creates the MCP server. Tools enforce scope and validity through the backend. */
 export function createMcpServer(options: McpServerOptions): McpServer {
   const info = options.serverInfo ?? { name: "schneelearning", version: "0.0.0" };
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+  // setTimeout silently clamps out-of-range values to 1ms.
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    throw new Error(`timeoutMs must be an integer between 1 and 2147483647, got ${timeoutMs}`);
+  }
 
   async function toolCall(params: unknown): Promise<JsonRpcResponse["result"] | JsonRpcError> {
     const call = toolCallSchema.safeParse(params);
@@ -156,7 +169,6 @@ export function createMcpServer(options: McpServerOptions): McpServer {
       return { code: INVALID_PARAMS, message: "invalid tool call" };
     }
     const args = call.data.arguments ?? {};
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
     if (call.data.name === "search") {
       const parsed = searchArgsSchema.safeParse(args);
       if (!parsed.success) return { code: INVALID_PARAMS, message: "invalid search arguments" };
