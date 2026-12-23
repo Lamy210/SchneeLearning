@@ -23,6 +23,33 @@ import { renderSkillMd } from "./skill-md.js";
 export const SKILL_MANIFEST_FILE = "schnee-skills.json";
 export const SKILL_ENTRY_FILE = "SKILL.md";
 
+/**
+ * How the client receives skills (SKL-012): managed MCP load can revalidate
+ * before load and execution; a native Agent Skills export cannot.
+ */
+export type SkillDelivery = "managed" | "native-compat";
+
+/**
+ * Capabilities a client that cannot revalidate may receive. Anything else -
+ * scripts, network, agents, unknown values (DATA-AC-03) - is refused.
+ */
+const COMPAT_SAFE_CAPABILITIES: ReadonlySet<string> = new Set(["read-files"]);
+
+/**
+ * Why a skill cannot be delivered to a client that cannot revalidate
+ * (SKL-012), or undefined when it is safe. R2 always needs the managed path.
+ */
+export function nativeCompatBlocker(record: SkillVersionRecord): string | undefined {
+  if (record.risk === "R2") return "client cannot revalidate; R2 skill refused";
+  const unsafe = [...new Set(record.capabilities)]
+    .filter((capability) => !COMPAT_SAFE_CAPABILITIES.has(capability))
+    .sort();
+  if (unsafe.length > 0) {
+    return `client cannot revalidate; capabilities refused: ${unsafe.join(", ")}`;
+  }
+  return undefined;
+}
+
 export interface RegistryEntry {
   record: SkillVersionRecord;
   approval?: ApprovalBinding;
@@ -203,6 +230,14 @@ export interface ExportActiveSkillsOptions extends Omit<SelectExportableOptions,
   renderSkill?: (record: SkillVersionRecord) => string;
   /** Compute the outcome without writing, removing or updating the manifest. */
   dryRun?: boolean;
+  /**
+   * Delivery mode; defaults to "managed" (MCP load with revalidation). In
+   * "native-compat" mode the client cannot revalidate, so skills that are not
+   * read-only (or are R2) are skipped and reported instead of being exported
+   * (`nativeCompatBlocker`). A custom renderSkill must not emit executable
+   * content or allowed-tools in that mode.
+   */
+  delivery?: SkillDelivery;
   /** Restrict the export to these skill ids; stale cleanup still applies. */
   onlyIds?: readonly string[];
 }
@@ -252,6 +287,10 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
     );
   }
   const now = options.now ?? new Date().toISOString();
+  const delivery = options.delivery ?? "managed";
+  if (delivery !== "managed" && delivery !== "native-compat") {
+    throw new Error(`unknown delivery mode: ${String(delivery)}`);
+  }
   const manifestPath = join(options.targetDir, SKILL_MANIFEST_FILE);
   // Refused in a dry run too: the preview would otherwise pretend there is no manifest.
   if (isSymlink(manifestPath) || isSymlink(`${manifestPath}.tmp`)) {
@@ -280,6 +319,13 @@ export function exportActiveSkills(options: ExportActiveSkillsOptions): ExportOu
   const removed: string[] = [];
 
   for (const { record, approval } of exportable) {
+    if (delivery === "native-compat") {
+      const blocker = nativeCompatBlocker(record);
+      if (blocker) {
+        skipped.push({ id: record.id, reason: blocker });
+        continue;
+      }
+    }
     const directory = join(options.targetDir, record.id);
     const path = join(directory, SKILL_ENTRY_FILE);
     if (!isInside(targetRoot, canonicalPath(directory))) {

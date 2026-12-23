@@ -17,6 +17,7 @@ import {
   isAllowedExportDir,
   SKILL_ENTRY_FILE,
   SKILL_MANIFEST_FILE,
+  type SkillDelivery,
   SkillRegistry,
   selectExportableSkills,
   verifySkillExport,
@@ -306,6 +307,167 @@ describe("skill export", () => {
     });
     expect(removalPreview.removed).toEqual(["sk_1"]);
     expect(existsSync(join(target, "sk_1", SKILL_ENTRY_FILE))).toBe(true);
+  });
+});
+
+describe("delivery modes (SKL-012)", () => {
+  function setup() {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([
+      { record: record(), approval: approval() },
+      {
+        record: record({ id: "sk_exec", lineageId: "lin_exec", capabilities: ["run-scripts"] }),
+        approval: approval({ subjectId: "sk_exec" }),
+      },
+      {
+        record: record({ id: "sk_r2", lineageId: "lin_r2", risk: "R2" }),
+        approval: approval({ subjectId: "sk_r2", risk: "R2" }),
+      },
+    ]);
+    return { target, registry };
+  }
+
+  it("defaults to managed delivery", () => {
+    const { target, registry } = setup();
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      now: NOW,
+    });
+    expect([...outcome.written].sort()).toEqual(["sk_1", "sk_exec", "sk_r2"]);
+  });
+
+  it("refuses executable and R2 skills when the client cannot revalidate", () => {
+    const { target, registry } = setup();
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "native-compat",
+      now: NOW,
+    });
+    expect(outcome.written).toEqual(["sk_1"]);
+    expect(outcome.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "sk_exec",
+          reason: expect.stringMatching(/cannot revalidate/),
+        }),
+        expect.objectContaining({
+          id: "sk_r2",
+          reason: expect.stringMatching(/cannot revalidate/),
+        }),
+      ]),
+    );
+    expect(existsSync(join(target, "sk_exec"))).toBe(false);
+    expect(existsSync(join(target, "sk_r2"))).toBe(false);
+  });
+});
+
+describe("native compat capability policy (SKL-012)", () => {
+  function capabilityEntry(capability: string, id: string) {
+    return {
+      record: record({ id, lineageId: `lin_${id}`, capabilities: [capability] }),
+      approval: approval({ subjectId: id }),
+    };
+  }
+
+  it("allows read-only capabilities and refuses the rest, including unknown ones", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([
+      capabilityEntry("read-files", "sk_read"),
+      capabilityEntry("spawn-agents", "sk_agents"),
+      capabilityEntry("network", "sk_net"),
+      capabilityEntry("future-capability", "sk_future"),
+    ]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "native-compat",
+      now: NOW,
+    });
+    expect(outcome.written).toEqual(["sk_read"]);
+    expect(outcome.skipped.map((entry) => entry.id).sort()).toEqual([
+      "sk_agents",
+      "sk_future",
+      "sk_net",
+    ]);
+  });
+
+  it("removes a managed export when switching to compat", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, ".agents", "skills");
+    const registry = registryWith([capabilityEntry("run-scripts", "sk_exec")]);
+    const first = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      now: NOW,
+    });
+    expect(first.written).toEqual(["sk_exec"]);
+    const second = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "native-compat",
+      now: NOW,
+    });
+    expect(second.written).toEqual([]);
+    expect(second.removed).toEqual(["sk_exec"]);
+    expect(existsSync(join(target, "sk_exec"))).toBe(false);
+    const manifest = JSON.parse(readFileSync(join(target, SKILL_MANIFEST_FILE), "utf8")) as {
+      entries: { id: string }[];
+    };
+    expect(manifest.entries).toEqual([]);
+  });
+
+  it("does not write in a compat dry run", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    const outcome = exportActiveSkills({
+      registry,
+      scopeKey: SCOPE,
+      targetDir: target,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "native-compat",
+      dryRun: true,
+      now: NOW,
+    });
+    expect(outcome.written).toEqual(["sk_1"]);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("rejects an unknown delivery value", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-skills-"));
+    const target = join(dir, "skills");
+    const registry = registryWith([{ record: record(), approval: approval() }]);
+    expect(() =>
+      exportActiveSkills({
+        registry,
+        scopeKey: SCOPE,
+        targetDir: target,
+        isAuthorized: () => true,
+        allowedDirs: [target],
+        delivery: "native" as unknown as SkillDelivery,
+        now: NOW,
+      }),
+    ).toThrow(/unknown delivery mode/);
   });
 });
 

@@ -7,6 +7,8 @@ import type { RedactionReport } from "../../shared/schemas.js";
 import type { SkillVersionRecord } from "../../skill/record.js";
 import {
   exportActiveSkills,
+  nativeCompatBlocker,
+  type SkillDelivery,
   type SkillRegistry,
   selectExportableSkills,
 } from "../../skill/registry.js";
@@ -295,6 +297,12 @@ export interface CodexSkillAdapterOptions {
   isAuthorized: (record: SkillVersionRecord) => boolean;
   /** Client-configured skills directories; exports outside them are refused (SKILL-041). */
   allowedDirs: readonly string[];
+  /**
+   * How skills reach the client. Codex reads native SKILL.md files, so the
+   * default is "native-compat" (no revalidation); "managed" requires an MCP
+   * load path that revalidates (SKL-012).
+   */
+  delivery?: SkillDelivery;
   now?: string;
 }
 
@@ -310,19 +318,22 @@ export function createCodexSkillAdapter(
   const now = () => options.now ?? new Date().toISOString();
   return {
     async listAvailable(scopeKey) {
+      const delivery = options.delivery ?? "native-compat";
       const { exportable } = selectExportableSkills({
         entries: options.registry.list(scopeKey),
         scopeKey,
         isAuthorized: options.isAuthorized,
         now: now(),
       });
-      return exportable.map(({ record }) => ({
-        id: record.id,
-        lineageId: record.lineageId,
-        name: record.name,
-        version: record.version,
-        capabilities: record.capabilities,
-      }));
+      return exportable
+        .filter(({ record }) => delivery === "managed" || !nativeCompatBlocker(record))
+        .map(({ record }) => ({
+          id: record.id,
+          lineageId: record.lineageId,
+          name: record.name,
+          version: record.version,
+          capabilities: record.capabilities,
+        }));
     },
     async exportSkills(skills, target) {
       const outcome = exportActiveSkills({
@@ -331,6 +342,7 @@ export function createCodexSkillAdapter(
         targetDir: target.directory,
         isAuthorized: options.isAuthorized,
         allowedDirs: options.allowedDirs,
+        delivery: options.delivery ?? "native-compat",
         onlyIds: skills.map((skill) => skill.id),
         ...(target.dryRun !== undefined ? { dryRun: target.dryRun } : {}),
         now: now(),

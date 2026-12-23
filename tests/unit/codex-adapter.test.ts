@@ -348,4 +348,51 @@ describe("Codex skill bridge", () => {
       ),
     ).rejects.toThrow(/not one of the configured directories/);
   });
+
+  it("hides and refuses executable skills for a native-compat client", async () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-codex-skills-"));
+    const target = join(dir, ".agents", "skills");
+    const registry = new SkillRegistry();
+    registry.register(record(), approval());
+    registry.register(
+      record({ id: "sk_exec", lineageId: "lin_exec", capabilities: ["run-scripts"] }),
+      approval({ subjectId: "sk_exec" }),
+    );
+    const compat = createCodexSkillAdapter({
+      registry,
+      scopeKey: SCOPE,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      now: NOW,
+    });
+    expect((await compat.listAvailable(SCOPE)).map((skill) => skill.id)).toEqual(["sk_1"]);
+    const outcome = await compat.exportSkills(
+      [
+        {
+          id: "sk_exec",
+          lineageId: "lin_exec",
+          name: "cache-fix",
+          version: 1,
+          capabilities: ["run-scripts"],
+        },
+      ],
+      { directory: target },
+    );
+    expect(outcome.written).toEqual([]);
+    expect(outcome.skipped).toEqual(["sk_exec"]);
+    expect(existsSync(join(target, "sk_exec"))).toBe(false);
+
+    const managed = createCodexSkillAdapter({
+      registry,
+      scopeKey: SCOPE,
+      isAuthorized: () => true,
+      allowedDirs: [target],
+      delivery: "managed",
+      now: NOW,
+    });
+    expect((await managed.listAvailable(SCOPE)).map((skill) => skill.id)).toEqual([
+      "sk_1",
+      "sk_exec",
+    ]);
+  });
 });
