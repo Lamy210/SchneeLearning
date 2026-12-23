@@ -15,6 +15,7 @@ import {
 } from "./feature-hash.js";
 import { type RankedList, reciprocalRankFusion } from "./fuse.js";
 import { planQuery } from "./planner.js";
+import { mmrSelect, rerankIds } from "./rerank.js";
 import {
   analyze,
   detectLanguage,
@@ -96,6 +97,12 @@ export interface SearchOptions {
   budgetTokens?: number;
   /** Enables the dense arm for this query (DENSE-001). Omitted when unavailable. */
   dense?: DenseSearchInput;
+  /** Heuristic reordering of the top candidates; scores are never rewritten (RET-008). */
+  rerank?: boolean;
+  /** MMR diversification over the top candidates (RET-008). */
+  mmr?: boolean;
+  /** MMR relevance/diversity balance, 1 = pure relevance. */
+  mmrLambda?: number;
 }
 
 const FEATURE_MIN_SIMILARITY = 0.08;
@@ -433,18 +440,55 @@ export class SearchEngine {
     const fusionWeights = { ...effectiveWeights, dense: this.weights.dense ?? 1 };
     const fused = reciprocalRankFusion(arms, fusionWeights, this.k);
     for (const id of exactRank.keys()) if (!fused.has(id)) fused.set(id, 0);
-    const ordered = [...fused.entries()]
-      .sort(([idA, scoreA], [idB, scoreB]) => {
-        const tierA = exactRank.has(idA) ? 0 : 1;
-        const tierB = exactRank.has(idB) ? 0 : 1;
-        if (tierA !== tierB) return tierA - tierB;
-        if (scoreB !== scoreA) return scoreB - scoreA;
-        const rankA = exactRank.get(idA) ?? Number.POSITIVE_INFINITY;
-        const rankB = exactRank.get(idB) ?? Number.POSITIVE_INFINITY;
-        if (rankA !== rankB) return rankA - rankB;
-        return compareIds(idA, idB);
-      })
-      .slice(0, limit);
+    const ranked = [...fused.entries()].sort(([idA, scoreA], [idB, scoreB]) => {
+      const tierA = exactRank.has(idA) ? 0 : 1;
+      const tierB = exactRank.has(idB) ? 0 : 1;
+      if (tierA !== tierB) return tierA - tierB;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      const rankA = exactRank.get(idA) ?? Number.POSITIVE_INFINITY;
+      const rankB = exactRank.get(idB) ?? Number.POSITIVE_INFINITY;
+      if (rankA !== rankB) return rankA - rankB;
+      return compareIds(idA, idB);
+    });
+    let selected = ranked.map(([id]) => id);
+    if (options.rerank === true || options.mmr === true) {
+      // Only the head can be reordered; titles are read for that window.
+      const windowSize = Math.min(selected.length, Math.max(limit * 3, 24));
+      const window = selected.slice(0, windowSize);
+      const titles = new Map<string, string>();
+      const titleStatement = this.db.prepare("SELECT title FROM doc_meta WHERE id = ?");
+      for (const id of window) {
+        const row = titleStatement.get(id) as { title: string } | undefined;
+        if (row) titles.set(id, row.title);
+      }
+      if (options.rerank === true) {
+        const queryTerms = new Set(
+          [...analyze(raw), ...segmentJapanese(raw)].map((term) => term.toLowerCase()),
+        );
+        selected = [
+          ...rerankIds(window, queryTerms, { titles, exactIds: new Set(exactRank.keys()) }),
+          ...selected.slice(windowSize),
+        ];
+      }
+      if (options.mmr === true) {
+        const relevance = new Map(ranked);
+        const diverse = mmrSelect(
+          window.map((id) => ({
+            id,
+            relevance: relevance.get(id) ?? 0,
+            text: titles.get(id) ?? "",
+          })),
+          {
+            k: windowSize,
+            ...(options.mmrLambda !== undefined ? { lambda: options.mmrLambda } : {}),
+          },
+        );
+        selected = [...diverse, ...selected.slice(windowSize)];
+      }
+    }
+    const ordered: [string, number][] = selected
+      .slice(0, limit)
+      .map((id) => [id, fused.get(id) ?? 0]);
 
     const armRanks = new Map<string, { arm: string; rank: number }[]>();
     for (const list of arms) {

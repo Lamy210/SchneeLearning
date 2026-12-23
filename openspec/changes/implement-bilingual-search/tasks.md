@@ -27,7 +27,7 @@
 - [ ] 4.1 理由を記録するクエリ分類・言語判定。
 - [x] 4.2 アームごとの候補上限と文書IDによる重複排除。
 - [x] 4.3 重み付きRRF（k=60）、完全一致の優先候補保証とタイブレークを実装する。
-- [ ] 4.4 ヒューリスティック再ランキング（スコア書き換えなし）とMMRを実装する。
+- [x] 4.4 ヒューリスティック再ランキング（スコア書き換えなし）とMMRを実装する。（`src/retrieval/rerank.ts` の `rerankIds` / `mmrSelect`、`SearchOptions.rerank` / `mmr` / `mmrLambda`、tests/unit/rerank.test.ts・retrieval-rerank.test.ts）
 
 ## 5. 制御
 
