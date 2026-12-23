@@ -456,9 +456,12 @@ export class SearchEngine {
       const windowSize = Math.min(selected.length, Math.max(limit * 3, 24));
       const window = selected.slice(0, windowSize);
       const titles = new Map<string, string>();
-      const titleStatement = this.db.prepare("SELECT title FROM doc_meta WHERE id = ?");
+      // Same visibility clause as every other query, for defense in depth.
+      const titleStatement = this.db.prepare(
+        `SELECT title FROM doc_meta m WHERE m.id = ? AND ${visible.sql}`,
+      );
       for (const id of window) {
-        const row = titleStatement.get(id) as { title: string } | undefined;
+        const row = titleStatement.get(id, ...visible.params) as { title: string } | undefined;
         if (row) titles.set(id, row.title);
       }
       if (options.rerank === true) {
@@ -471,11 +474,20 @@ export class SearchEngine {
         ];
       }
       if (options.mmr === true) {
+        // MMR runs after reranking and on normalized relevance (RET-008): raw
+        // RRF scores are ~0.01-0.03 while similarity is 0..1.
         const relevance = new Map(ranked);
+        const windowIds = selected.slice(0, windowSize);
+        const scores = windowIds.map((id) => relevance.get(id) ?? 0);
+        const min = Math.min(...scores);
+        const max = Math.max(...scores);
+        const normalize = (value: number): number =>
+          max === min ? 1 : (value - min) / (max - min);
         const diverse = mmrSelect(
-          window.map((id) => ({
+          windowIds.map((id) => ({
             id,
-            relevance: relevance.get(id) ?? 0,
+            // Exact matches keep their priority tier (RET-007).
+            relevance: exactRank.has(id) ? 1 : normalize(relevance.get(id) ?? 0),
             text: titles.get(id) ?? "",
           })),
           {

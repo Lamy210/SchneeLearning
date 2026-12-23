@@ -25,15 +25,29 @@ describe("heuristic reranking (RET-008)", () => {
     });
     expect(reranked[0]).toBe("d2");
     expect(reranked.indexOf("d1")).toBeGreaterThan(reranked.indexOf("d2"));
-    const fresh = rerankIds(["d3", "d1"], new Set(), {
-      titles,
-      exactIds: new Set(),
-      freshness: new Map([
-        ["d1", 0.2],
-        ["d3", 0.9],
-      ]),
-    });
-    expect(fresh[0]).toBe("d3");
+
+    // Without the evidence d1 wins by input order, so each signal is required
+    // to flip it.
+    expect(rerankIds(["d1", "d3"], new Set(), { titles, exactIds: new Set() })[0]).toBe("d1");
+    for (const evidence of [
+      {
+        freshness: new Map([
+          ["d1", 0.2],
+          ["d3", 0.9],
+        ]),
+      },
+      {
+        skillSuccessRate: new Map([
+          ["d1", 0.1],
+          ["d3", 0.8],
+        ]),
+      },
+      { scopeDistance: new Map([["d1", 1]]) },
+    ]) {
+      expect(
+        rerankIds(["d1", "d3"], new Set(), { titles, exactIds: new Set(), ...evidence })[0],
+      ).toBe("d3");
+    }
   });
 
   it("ignores single-character terms and unknown evidence", () => {
@@ -58,6 +72,11 @@ describe("MMR diversification (RET-008)", () => {
   it("is pure relevance at lambda 1 and honours k", () => {
     expect(mmrSelect(candidates, { lambda: 1 })).toEqual(["a", "b", "c"]);
     expect(mmrSelect(candidates, { k: 2 })).toEqual(["a", "c"]);
+    expect(mmrSelect(candidates, { k: 99 })).toHaveLength(3);
+    expect(mmrSelect([])).toEqual([]);
+    // Non-finite options fall back to the defaults instead of disabling MMR.
+    expect(mmrSelect(candidates, { lambda: Number.NaN })).toEqual(["a", "c", "b"]);
+    expect(mmrSelect(candidates, { k: Number.NaN })).toHaveLength(3);
   });
 
   it("supports a custom similarity and measures text overlap", () => {
@@ -66,6 +85,13 @@ describe("MMR diversification (RET-008)", () => {
     if (!first || !second || !third) throw new Error("fixture");
     expect(textSimilarity(first, second)).toBe(1);
     expect(textSimilarity(first, third)).toBe(0);
+    // Japanese titles are segmented, not treated as one opaque token.
+    expect(
+      textSimilarity(
+        { id: "ja1", relevance: 0, text: "キャッシュの無効化範囲" },
+        { id: "ja2", relevance: 0, text: "キャッシュのバージョン管理" },
+      ),
+    ).toBeGreaterThan(0);
     expect(
       textSimilarity({ id: "x", relevance: 0, text: "" }, { id: "y", relevance: 0, text: "" }),
     ).toBe(0);

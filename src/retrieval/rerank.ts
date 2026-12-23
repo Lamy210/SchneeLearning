@@ -1,3 +1,5 @@
+import { segmentJapanese, tokenizeWords } from "./text.js";
+
 /** Evidence the deterministic reranker may use; absent evidence contributes 0. */
 export interface RerankEvidence {
   /** Document titles by id (used for the title-match signal). */
@@ -43,8 +45,8 @@ export function rerankIds(
 ): string[] {
   const terms = [...queryTerms].filter((term) => term.length > 1);
   const scored = ids.map((id, index) => {
-    const title = (evidence.titles.get(id) ?? "").toLowerCase();
-    const titleMatch = terms.some((term) => title.includes(term)) ? 1 : 0;
+    const titleTokens = tokens(evidence.titles.get(id) ?? "");
+    const titleMatch = terms.some((term) => titleTokens.has(term)) ? 1 : 0;
     const score =
       RERANK_WEIGHTS.exact * (evidence.exactIds.has(id) ? 1 : 0) +
       RERANK_WEIGHTS.title * titleMatch +
@@ -75,11 +77,11 @@ export interface MmrOptions {
   similarity?: (left: MmrCandidate, right: MmrCandidate) => number;
 }
 
+/** Language-aware tokens: word split for English, segmentation for Japanese. */
 function tokens(text: string): Set<string> {
   return new Set(
-    text
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
+    [...tokenizeWords(text), ...segmentJapanese(text)]
+      .map((token) => token.toLowerCase())
       .filter((token) => token.length > 1),
   );
 }
@@ -101,8 +103,12 @@ export function textSimilarity(left: MmrCandidate, right: MmrCandidate): number 
  * the input order, so the result is deterministic.
  */
 export function mmrSelect(candidates: readonly MmrCandidate[], options: MmrOptions = {}): string[] {
-  const lambda = Math.min(1, Math.max(0, options.lambda ?? 0.7));
-  const k = Math.min(candidates.length, Math.max(0, options.k ?? candidates.length));
+  const lambdaInput = options.lambda ?? 0.7;
+  const lambda = Number.isFinite(lambdaInput) ? Math.min(1, Math.max(0, lambdaInput)) : 0.7;
+  const kInput = options.k ?? candidates.length;
+  const k = Number.isFinite(kInput)
+    ? Math.min(candidates.length, Math.max(0, Math.floor(kInput)))
+    : candidates.length;
   const similarity = options.similarity ?? textSimilarity;
   const pool = [...candidates];
   const selected: MmrCandidate[] = [];
