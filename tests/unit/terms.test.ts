@@ -54,6 +54,72 @@ describe("term dictionary (RET-005)", () => {
     ).toThrow(/duplicate/);
   });
 
+  it("parses quoted scalars fail-closed", () => {
+    const terms = parseTermsYaml(
+      "terms: # header comment\r\n  - canonical: 'a #b'\r\n    ja: []\r\n    en: [\"a, b\", c]\r\n    abbreviations: []\r\n    doNotTranslate: false\r\n",
+    );
+    expect(terms[0]?.canonical).toBe("a #b");
+    expect(terms[0]?.en).toEqual(["a, b", "c"]);
+    expect(() =>
+      parseTermsYaml(
+        "terms:\n  - canonical: 'abc\n    ja: []\n    en: []\n    abbreviations: []\n    doNotTranslate: false\n",
+      ),
+    ).toThrow(/unterminated/);
+    expect(() =>
+      parseTermsYaml(
+        "terms:\n  - canonical: x\n    ja: [a\n    en: []\n    abbreviations: []\n    doNotTranslate: false\n",
+      ),
+    ).toThrow(/unterminated/);
+  });
+
+  it("rejects duplicate canonical entries and NFKC-equivalent forms", () => {
+    const duplicate = `terms:
+  - canonical: cache
+    ja: []
+    en: []
+    abbreviations: []
+    doNotTranslate: false
+  - canonical: Cache
+    ja: []
+    en: []
+    abbreviations: []
+    doNotTranslate: true
+`;
+    expect(() => loadTermDictionary(duplicate)).toThrow(/duplicate term entry/);
+    const nfkc = `terms:
+  - canonical: SQLite
+    ja: []
+    en: []
+    abbreviations: []
+    doNotTranslate: true
+  - canonical: other
+    ja: []
+    en: [ＳＱＬｉｔｅ]
+    abbreviations: []
+    doNotTranslate: false
+`;
+    expect(() => loadTermDictionary(nfkc)).toThrow(/listed by both/);
+  });
+
+  it("matches Japanese substrings and allows one form in several fields", () => {
+    const dictionary = loadTermDictionary(`terms:
+  - canonical: 認証
+    ja: [認証]
+    en: [auth]
+    abbreviations: []
+    doNotTranslate: false
+`);
+    expect(expandQuery("認証フロー", dictionary).matched).toHaveLength(1);
+    const sameEntry = loadTermDictionary(`terms:
+  - canonical: cache
+    ja: [cache]
+    en: [cache]
+    abbreviations: []
+    doNotTranslate: false
+`);
+    expect(sameEntry.terms).toHaveLength(1);
+  });
+
   it("rejects a surface form claimed by two entries", () => {
     const duplicated = `terms:
   - canonical: cache

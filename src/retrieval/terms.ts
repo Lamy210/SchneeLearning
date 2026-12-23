@@ -18,6 +18,8 @@ export interface TermDictionary {
   terms: TermEntry[];
   /** Case-folded surface form -> entry. */
   byTerm: Map<string, TermEntry>;
+  /** Case-folded surface forms per canonical term (precomputed for expansion). */
+  forms: Map<string, string[]>;
 }
 
 /** Surface forms of an entry that may appear in a query. */
@@ -34,30 +36,89 @@ function stripComment(value: string): string {
   return value.replace(/\s+#.*$/, "").trim();
 }
 
+function assertRest(quoted: string, rest: string): void {
+  if (rest.trim().length > 0 && !/^\s+#/.test(rest)) {
+    throw new Error(`unexpected content after ${quoted}: ${rest.trim()}`);
+  }
+}
+
 function parseScalar(raw: string): string {
-  const value = stripComment(raw);
+  const value = raw.trim();
   if (value.startsWith('"')) {
+    const match = /^"(?:[^"\\]|\\.)*"/.exec(value);
+    if (!match) throw new Error(`unterminated double-quoted value: ${value}`);
+    assertRest(match[0], value.slice(match[0].length));
     try {
-      const parsed = JSON.parse(value) as unknown;
-      if (typeof parsed === "string") return parsed;
+      return JSON.parse(match[0]) as string;
     } catch {
-      throw new Error(`invalid quoted value: ${value}`);
+      throw new Error(`invalid double-quoted value: ${match[0]}`);
     }
   }
-  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-    return value.slice(1, -1).replace(/''/g, "'");
+  if (value.startsWith("'")) {
+    const match = /^'(?:[^']|'')*'/.exec(value);
+    if (!match) throw new Error(`unterminated single-quoted value: ${value}`);
+    assertRest(match[0], value.slice(match[0].length));
+    return match[0].slice(1, -1).replace(/''/g, "'");
   }
-  return value;
+  return stripComment(value);
+}
+
+function splitFlowItems(inner: string): string[] {
+  const items: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index] as string;
+    if (quote !== undefined) {
+      current += char;
+      if (char === quote) {
+        if (quote === "'" && inner[index + 1] === "'") {
+          current += "'";
+          index += 1;
+        } else {
+          quote = undefined;
+        }
+      } else if (quote === '"' && char === "\\") {
+        current += inner[index + 1] ?? "";
+        index += 1;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === ",") {
+      items.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (quote !== undefined) throw new Error(`unterminated quoted value in list: ${inner}`);
+  items.push(current);
+  return items.map(parseScalar).filter((item) => item.length > 0);
 }
 
 function parseFlowList(raw: string): string[] {
-  const value = stripComment(raw);
-  if (!value.startsWith("[") || !value.endsWith("]")) {
-    throw new Error(`expected a YAML list, got: ${value}`);
+  const value = raw.trim();
+  if (!value.startsWith("[")) throw new Error(`expected a YAML list, got: ${value}`);
+  let quote: '"' | "'" | undefined;
+  for (let index = 1; index < value.length; index += 1) {
+    const char = value[index] as string;
+    if (quote !== undefined) {
+      if (char === quote) {
+        if (quote === "'" && value[index + 1] === "'") index += 1;
+        else quote = undefined;
+      } else if (quote === '"' && char === "\\") index += 1;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "]") {
+      assertRest("[...]", value.slice(index + 1));
+      return splitFlowItems(value.slice(1, index));
+    }
   }
-  const inner = value.slice(1, -1).trim();
-  if (inner === "") return [];
-  return inner.split(",").map((item) => parseScalar(item));
+  throw new Error(`unterminated YAML list: ${value}`);
 }
 
 /**
@@ -67,7 +128,10 @@ function parseFlowList(raw: string): string[] {
  * Anything else fails closed.
  */
 export function parseTermsYaml(content: string): TermEntry[] {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const lines = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
   const entries: Record<string, unknown>[] = [];
   let current: Record<string, unknown> | undefined;
   let inTerms = false;
@@ -76,7 +140,7 @@ export function parseTermsYaml(content: string): TermEntry[] {
     const line = lines[index] ?? "";
     if (line.trim() === "" || line.trim().startsWith("#")) continue;
     if (!inTerms) {
-      if (!/^terms\s*:\s*$/.test(line)) {
+      if (!/^terms\s*:$/.test(stripComment(line))) {
         throw new Error(`terms file must start with "terms:" (got: ${line.trim()})`);
       }
       inTerms = true;
@@ -118,19 +182,25 @@ export function parseTermsYaml(content: string): TermEntry[] {
 export function loadTermDictionary(content: string): TermDictionary {
   const terms = parseTermsYaml(content);
   const byTerm = new Map<string, TermEntry>();
+  const forms = new Map<string, string[]>();
+  const canonicals = new Set<string>();
   for (const entry of terms) {
-    for (const form of surfaceForms(entry)) {
-      const key = fold(form);
-      const existing = byTerm.get(key);
+    const canonical = fold(entry.canonical);
+    if (canonicals.has(canonical)) throw new Error(`duplicate term entry: ${entry.canonical}`);
+    canonicals.add(canonical);
+    const folded = surfaceForms(entry).map(fold);
+    forms.set(entry.canonical, folded);
+    for (const form of folded) {
+      const existing = byTerm.get(form);
       if (existing && existing.canonical !== entry.canonical) {
         throw new Error(
           `term "${form}" is listed by both ${existing.canonical} and ${entry.canonical}`,
         );
       }
-      byTerm.set(key, entry);
+      byTerm.set(form, entry);
     }
   }
-  return { terms, byTerm };
+  return { terms, byTerm, forms };
 }
 
 export interface ExpandedQuery {
@@ -143,16 +213,20 @@ export interface ExpandedQuery {
   matched: TermEntry[];
 }
 
-function appears(query: string, form: string): boolean {
-  const folded = fold(query);
+function queryTokens(folded: string): Set<string> {
+  return new Set(folded.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 0));
+}
+
+/**
+ * Latin forms match whole tokens (so `auth` does not match inside `author` or
+ * `über`, and `_` separates); forms with punctuation and non-Latin forms match
+ * as substrings.
+ */
+function matches(tokens: ReadonlySet<string>, foldedQuery: string, form: string): boolean {
   const needle = fold(form);
   if (needle === "") return false;
-  // Latin terms match whole words; Japanese/other terms match as substrings.
-  if (/^[a-z0-9._-]+$/.test(needle)) {
-    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(folded);
-  }
-  return folded.includes(needle);
+  if (/^[a-z0-9]+$/.test(needle)) return tokens.has(needle);
+  return foldedQuery.includes(needle);
 }
 
 /**
@@ -161,9 +235,12 @@ function appears(query: string, form: string): boolean {
  * reported and never expanded.
  */
 export function expandQuery(query: string, dictionary: TermDictionary): ExpandedQuery {
+  const foldedQuery = fold(query);
+  const tokens = queryTokens(foldedQuery);
   const matched: TermEntry[] = [];
   for (const entry of dictionary.terms) {
-    if (surfaceForms(entry).some((form) => appears(query, form))) matched.push(entry);
+    const forms = dictionary.forms.get(entry.canonical) ?? surfaceForms(entry).map(fold);
+    if (forms.some((form) => matches(tokens, foldedQuery, form))) matched.push(entry);
   }
   const doNotTranslate = matched
     .filter((entry) => entry.doNotTranslate)
@@ -172,7 +249,7 @@ export function expandQuery(query: string, dictionary: TermDictionary): Expanded
   for (const entry of matched) {
     if (entry.doNotTranslate) continue;
     for (const form of surfaceForms(entry)) {
-      if (!appears(query, form)) expanded.add(form);
+      if (!matches(tokens, foldedQuery, form)) expanded.add(form);
     }
   }
   return {
