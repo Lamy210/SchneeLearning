@@ -107,6 +107,13 @@ export interface SearchOptions {
 
 const FEATURE_MIN_SIMILARITY = 0.08;
 
+/**
+ * Arms whose match alone is not evidence of relevance (SRCH-038). A substring
+ * match from the trigram arm can hit unrelated text, so it needs support.
+ * The set is calibrated on dev and frozen on test; RRF scores are not used.
+ */
+const WEAK_ARMS: ReadonlySet<string> = new Set(["trigram"]);
+
 function normalizeExpiry(value: string | undefined): string | null {
   if (value === undefined) return null;
   const ms = Date.parse(value);
@@ -506,7 +513,6 @@ export class SearchEngine {
       });
     }
 
-    const hasEvidence = exactRank.size > 0 || arms.some((list) => list.ids.length > 0);
     const checkedAt = new Date().toISOString();
     const budget = options.budgetTokens ?? DEFAULT_CONTEXT_BUDGET;
     let used = 0;
@@ -537,6 +543,9 @@ export class SearchEngine {
       });
     }
 
+    const hasStrongEvidence = hits.some(
+      (hit) => exactRank.has(hit.documentId) || hit.arms.some((entry) => !WEAK_ARMS.has(entry.arm)),
+    );
     return {
       query: raw,
       plan: {
@@ -555,8 +564,11 @@ export class SearchEngine {
             }
           : {}),
       },
-      hits,
-      noAnswer: !hasEvidence,
+      // SRCH-038: no-answer unless some hit has evidence beyond a weak
+      // substring match (an exact match always counts). The context is empty
+      // when no-answer, so nothing is injected.
+      hits: hasStrongEvidence ? hits : [],
+      noAnswer: !hasStrongEvidence,
       truncated,
     };
   }
