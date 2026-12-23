@@ -10,7 +10,7 @@
 
 - [x] 2.1 FTS5テーブルを作成: `doc_bm25`（unicode61、分割列）、`doc_trigram`（trigram）、`doc_meta`、`doc_exact`。
 - [x] 2.2 内容ハッシュ単位の差分索引更新（追加/更新/失効）を実装する。（`SearchEngine.isDocumentCurrent` で未変更をスキップ、`SyncResult.unchanged` / `changed`、IDF は変更時のみ再計算、tests/integration/git-sync.test.ts）
-- [ ] 2.3 Git+ローカルイベントからの `index rebuild` を実装する。
+- [x] 2.3 Git+ローカルイベントからの `index rebuild` を実装する。（`schnee index rebuild [--all|--scope-key]`: `clearSearchIndex` で索引を破棄し Git 正本から再同期 + `rebuildFeatures`。ローカルイベントは学習パイプライン経由で Git 正本になる。tests/integration/index-rebuild.test.ts）
 - [x] 2.4 スコープ/状態列と必須フィルタビルダーを追加する。
 
 ## 3. アーム
