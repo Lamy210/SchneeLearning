@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseSkillMd, renderSkillMd } from "../../src/skill/skill-md.js";
+import type { SkillVersionRecord } from "../../src/skill/record.js";
+import { parseSkillSidecar, serializeSkillSidecar } from "../../src/skill/sidecar.js";
+import { parseSkillMd, renderSkillMd, type SkillFrontmatter } from "../../src/skill/skill-md.js";
 
 const STANDARD = `---
 name: pdf-processing
@@ -124,10 +126,65 @@ describe("SKILL.md format (SKL-001)", () => {
     }
   });
 
-  it("rejects invalid names with a clear error", () => {
-    for (const name of ["PDF", "-pdf", "pdf--x", "pdf-", "", "a".repeat(65)]) {
-      expect(() => parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`), name).toThrow(/name/);
+  it.each(["pdf-processing", "pdf", "a", "a1", "1", "x-1-y", "a".repeat(64)])(
+    "accepts the standard name %s",
+    (name) => {
+      expect(parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`).frontmatter.name).toBe(name);
+    },
+  );
+
+  it.each(["PDF", "-pdf", "pdf-", "pdf--x", "pdf_x", "pdf x", "日本語", "", "a".repeat(65)])(
+    "rejects the non-standard name %s",
+    (name) => {
+      expect(() => parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`)).toThrow(/name/);
+    },
+  );
+
+  it("keeps SchneeLearning control data out of SKILL.md and in the sidecar", () => {
+    const record: SkillVersionRecord = {
+      id: "sk_a",
+      lineageId: "lin_a",
+      name: "pdf-processing",
+      version: 1,
+      status: "active",
+      statusVersion: 1,
+      approvalEpoch: 2,
+      contentHash: "a".repeat(64),
+      manifestDigest: "b".repeat(64),
+      classification: "D1",
+      risk: "R1",
+      capabilities: ["run-scripts"],
+      scopeKey: "org-a__repo-a",
+      appliesWhen: ["pdf"],
+      notAppliesWhen: [],
+      requires: [],
+      conflictsWith: [],
+      generatedByPrincipalId: "agent-1",
+      history: [],
+    };
+    const skillMd = renderSkillMd(
+      { name: record.name, description: "Extract text from PDFs." },
+      "# PDF processing\n",
+    );
+    // Only standard keys survive a parse.
+    expect(Object.keys(parseSkillMd(skillMd).frontmatter).sort()).toEqual(["description", "name"]);
+    // Control fields are refused, not silently dropped.
+    expect(() =>
+      renderSkillMd(
+        {
+          name: record.name,
+          description: "d",
+          scopeKey: record.scopeKey,
+        } as unknown as SkillFrontmatter,
+        "",
+      ),
+    ).toThrow();
+    // No control value from the record leaks into SKILL.md.
+    for (const value of [record.id, record.scopeKey, record.manifestDigest]) {
+      expect(skillMd, value).not.toContain(value);
     }
+    // The sidecar carries the same record.
+    expect(parseSkillSidecar(serializeSkillSidecar(record))).toEqual(record);
   });
 
   it("rejects SchneeLearning control fields in SKILL.md", () => {

@@ -11,6 +11,7 @@ import {
   selectExportableSkills,
   verifySkillExport,
 } from "../../src/skill/registry.js";
+import { parseSkillMd } from "../../src/skill/skill-md.js";
 
 const SCOPE = "org-a__repo-a";
 const NOW = "2026-12-19T00:00:00.000Z";
@@ -161,7 +162,10 @@ describe("skill export", () => {
       now: NOW,
     });
     expect(outcome.written).toEqual(["sk_1"]);
-    expect(readFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "utf8")).toContain("cache-fix");
+    const exported = readFileSync(join(target, "sk_1", SKILL_ENTRY_FILE), "utf8");
+    expect(exported).toContain("cache-fix");
+    // The production renderer emits standard frontmatter only (SKL-001).
+    expect(Object.keys(parseSkillMd(exported).frontmatter).sort()).toEqual(["description", "name"]);
     expect(
       JSON.parse(readFileSync(join(target, SKILL_MANIFEST_FILE), "utf8")).entries,
     ).toHaveLength(1);
