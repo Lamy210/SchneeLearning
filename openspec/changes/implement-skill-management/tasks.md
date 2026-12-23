@@ -34,5 +34,5 @@
 - [x] 5.1 依存循環/競合/同名重複の検査。（`src/skill/consistency.ts` の `checkSkillConsistency`、tests/unit/skill-consistency.test.ts）
 - [x] 5.2 権限付与を承認と分離し、既定をなしにする。（`selectExportableSkills` / `revalidateExecutableSkill` は `isAuthorized` を明示必須とし、既定許可なし）
 - [x] 5.3 ロード時の失効再確認テスト。（tests/unit/skill-load.test.ts: revoked 状態・承認期限切れ・エポック変化で再検証が拒否）
-- [ ] 5.4 承認の再利用キー・冪等性・状態管理を実装する。
+- [x] 承認の再利用キー・冪等性・状態管理を実装する。（`src/skill/approval.ts`: `approvalKey`（manifestDigest + approvalEpoch + risk + role）、`ApprovalRegistry`（冪等記録・再利用・approved/rejected/conflict/expired/revoked の明示状態・失効優先）、tests/unit/skill-approval.test.ts）
 - [x] 5.5 `openspec validate implement-skill-management --strict`。
