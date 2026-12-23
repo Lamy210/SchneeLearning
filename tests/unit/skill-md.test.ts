@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SkillVersionRecord } from "../../src/skill/record.js";
 import { parseSkillSidecar, serializeSkillSidecar } from "../../src/skill/sidecar.js";
-import { parseSkillMd, renderSkillMd } from "../../src/skill/skill-md.js";
+import { parseSkillMd, renderSkillMd, type SkillFrontmatter } from "../../src/skill/skill-md.js";
 
 const STANDARD = `---
 name: pdf-processing
@@ -126,20 +126,14 @@ describe("SKILL.md format (SKL-001)", () => {
     }
   });
 
-  it("rejects invalid names with a clear error", () => {
-    for (const name of ["PDF", "-pdf", "pdf--x", "pdf-", "", "a".repeat(65)]) {
-      expect(() => parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`), name).toThrow(/name/);
-    }
-  });
-
-  it.each(["pdf-processing", "pdf", "a", "a1", "x-1-y", "a".repeat(64)])(
+  it.each(["pdf-processing", "pdf", "a", "a1", "1", "x-1-y", "a".repeat(64)])(
     "accepts the standard name %s",
     (name) => {
       expect(parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`).frontmatter.name).toBe(name);
     },
   );
 
-  it.each(["PDF", "-pdf", "pdf-", "pdf--x", "pdf_x", "pdf x", "日本語", "a".repeat(65)])(
+  it.each(["PDF", "-pdf", "pdf-", "pdf--x", "pdf_x", "pdf x", "日本語", "", "a".repeat(65)])(
     "rejects the non-standard name %s",
     (name) => {
       expect(() => parseSkillMd(`---\nname: ${name}\ndescription: d\n---\n`)).toThrow(/name/);
@@ -172,21 +166,24 @@ describe("SKILL.md format (SKL-001)", () => {
       { name: record.name, description: "Extract text from PDFs." },
       "# PDF processing\n",
     );
-    expect(parseSkillMd(skillMd).frontmatter).toEqual({
-      name: "pdf-processing",
-      description: "Extract text from PDFs.",
-    });
-    for (const field of [
-      "scopeKey",
-      "status",
-      "approvalEpoch",
-      "capabilities",
-      "risk",
-      "manifestDigest",
-      "contentHash",
-    ]) {
-      expect(skillMd).not.toContain(field);
+    // Only standard keys survive a parse.
+    expect(Object.keys(parseSkillMd(skillMd).frontmatter).sort()).toEqual(["description", "name"]);
+    // Control fields are refused, not silently dropped.
+    expect(() =>
+      renderSkillMd(
+        {
+          name: record.name,
+          description: "d",
+          scopeKey: record.scopeKey,
+        } as unknown as SkillFrontmatter,
+        "",
+      ),
+    ).toThrow();
+    // No control value from the record leaks into SKILL.md.
+    for (const value of [record.id, record.scopeKey, record.manifestDigest]) {
+      expect(skillMd, value).not.toContain(value);
     }
+    // The sidecar carries the same record.
     expect(parseSkillSidecar(serializeSkillSidecar(record))).toEqual(record);
   });
 

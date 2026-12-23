@@ -15,6 +15,7 @@ import {
   approvalBindingMismatch,
   type SkillVersionRecord,
 } from "./record.js";
+import { renderSkillMd } from "./skill-md.js";
 
 export const SKILL_MANIFEST_FILE = "schnee-skills.json";
 export const SKILL_ENTRY_FILE = "SKILL.md";
@@ -166,20 +167,18 @@ function readManifest(targetDir: string): SkillExportManifest | undefined {
 }
 
 function defaultRender(record: SkillVersionRecord): string {
-  return [
-    "---",
-    `name: ${record.name}`,
-    `id: ${record.id}`,
-    `version: ${record.version}`,
-    `risk: ${record.risk}`,
-    "---",
-    "",
-    `# ${record.name}`,
-    "",
-    `Applies when: ${record.appliesWhen.join("; ") || "unspecified"}`,
-    `Does not apply when: ${record.notAppliesWhen.join("; ") || "unspecified"}`,
-    "",
-  ].join("\n");
+  // Standard frontmatter only (SKL-001): control data lives in the sidecar.
+  const description = [
+    `${record.name} skill.`,
+    record.appliesWhen.length > 0 ? `Applies when: ${record.appliesWhen.join("; ")}.` : "",
+    record.notAppliesWhen.length > 0
+      ? `Does not apply when: ${record.notAppliesWhen.join("; ")}.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 1024);
+  return renderSkillMd({ name: record.name, description }, `# ${record.name}\n`);
 }
 
 /**
