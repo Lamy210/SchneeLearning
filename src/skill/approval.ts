@@ -21,6 +21,8 @@ export interface ApprovalDecision {
   decision: "approved" | "rejected";
   decidedAt: string;
   expiresAt: string;
+  /** Human approval proof; the lifecycle requires it for R2 (SKILL-054). */
+  humanProofId?: string;
 }
 
 export interface ApprovalKeyInput {
@@ -50,10 +52,14 @@ export type ApprovalState = "approved" | "rejected" | "conflict" | "expired" | "
 
 export interface ApprovalResolution {
   key: string;
+  /**
+   * "expired" also covers a key with no decisions: the fixed five-state enum
+   * has no "none", and nothing is reusable without a live approval.
+   */
   state: ApprovalState;
   /** Set only for approved/rejected: the decision that may be acted on. */
   record?: ApprovalDecision;
-  /** Every recorded decision for the key, for audit. */
+  /** Every recorded decision for the key, for audit (copies). */
   decisions: ApprovalDecision[];
   /** A conflict or revocation needs a human; nothing is reused meanwhile. */
   requiresHumanReview: boolean;
@@ -61,7 +67,8 @@ export interface ApprovalResolution {
 
 function isExpired(decision: ApprovalDecision, nowMs: number): boolean {
   const expiresAt = Date.parse(decision.expiresAt);
-  return Number.isNaN(expiresAt) || expiresAt <= nowMs;
+  // An unparsable clock or expiry fails closed as expired.
+  return Number.isNaN(nowMs) || Number.isNaN(expiresAt) || expiresAt <= nowMs;
 }
 
 function byExpiryDescending(left: ApprovalDecision, right: ApprovalDecision): number {
@@ -75,11 +82,12 @@ function byExpiryDescending(left: ApprovalDecision, right: ApprovalDecision): nu
  * Approval bookkeeping for skills (SKILL-050..053): one key per approval
  * identity, idempotent recording, reuse of still-valid approvals across
  * sessions and clients, and an explicit state where conflicting decisions are
- * never reused. Persistence is the caller's job; this class is the canonical
- * resolver.
+ * never reused. Persistence is the caller's job via `snapshot()`; this class is
+ * the canonical resolver.
  */
 export class ApprovalRegistry {
   private readonly decisions = new Map<string, ApprovalDecision[]>();
+  private readonly byApprovalId = new Map<string, { key: string; decision: ApprovalDecision }>();
   private readonly revoked = new Set<string>();
 
   keyOf(decision: ApprovalDecision): string {
@@ -93,27 +101,48 @@ export class ApprovalRegistry {
 
   /**
    * SKILL-052: records a decision once. Re-sending the same request returns
-   * the existing record; reusing an approval id with different content is an
-   * error rather than an overwrite.
+   * the existing record; an approval id is unique across all keys and reusing
+   * it with different content is an error rather than an overwrite.
    */
-  record(decision: ApprovalDecision): { created: boolean; resolution: ApprovalResolution } {
+  record(
+    decision: ApprovalDecision,
+    options: { now?: Date } = {},
+  ): { created: boolean; resolution: ApprovalResolution } {
+    const now = options.now ?? new Date();
+    const decidedAt = Date.parse(decision.decidedAt);
+    const expiresAt = Date.parse(decision.expiresAt);
+    if (Number.isNaN(decidedAt) || Number.isNaN(expiresAt)) {
+      throw new Error(`approval ${decision.approvalId} has an invalid decidedAt or expiresAt`);
+    }
+    if (expiresAt <= decidedAt) {
+      throw new Error(`approval ${decision.approvalId} expires before it was decided`);
+    }
+    if (decidedAt > now.getTime()) {
+      throw new Error(`approval ${decision.approvalId} was decided in the future`);
+    }
     const key = this.keyOf(decision);
-    const list = this.decisions.get(key) ?? [];
-    const existing = list.find((entry) => entry.approvalId === decision.approvalId);
+    const existing = this.byApprovalId.get(decision.approvalId);
     if (existing) {
-      if (canonicalJson(existing) !== canonicalJson(decision)) {
+      if (existing.key !== key || canonicalJson(existing.decision) !== canonicalJson(decision)) {
         throw new Error(
           `approval ${decision.approvalId} was already recorded with different content`,
         );
       }
-      return { created: false, resolution: this.resolve(key) };
+      return { created: false, resolution: this.resolve(key, now) };
     }
-    list.push(decision);
+    const stored = structuredClone(decision);
+    const list = this.decisions.get(key) ?? [];
+    list.push(stored);
     this.decisions.set(key, list);
-    return { created: true, resolution: this.resolve(key) };
+    this.byApprovalId.set(decision.approvalId, { key, decision: stored });
+    return { created: true, resolution: this.resolve(key, now) };
   }
 
-  /** SKILL-051: an unexpired, unambiguous approval that may be reused. */
+  /**
+   * SKILL-051: an unexpired, unambiguous approval that may be reused. The key
+   * spans versions by design (SKILL-INV-02), so this is not a binding check:
+   * callers must still match the returned target against the record.
+   */
   reusable(key: string, now: Date = new Date()): ApprovalDecision | undefined {
     const resolution = this.resolve(key, now);
     return resolution.state === "approved" ? resolution.record : undefined;
@@ -121,7 +150,7 @@ export class ApprovalRegistry {
 
   /** SKILL-053: explicit state; ambiguity is a conflict that needs a human. */
   resolve(key: string, now: Date = new Date()): ApprovalResolution {
-    const decisions = [...(this.decisions.get(key) ?? [])];
+    const decisions = (this.decisions.get(key) ?? []).map((entry) => structuredClone(entry));
     if (this.revoked.has(key)) {
       return { key, state: "revoked", decisions, requiresHumanReview: true };
     }
@@ -151,6 +180,14 @@ export class ApprovalRegistry {
   revoke(key: string): void {
     this.revoked.add(key);
   }
+
+  /** Everything a caller needs to persist the ledger. */
+  snapshot(): { decisions: ApprovalDecision[]; revoked: string[] } {
+    return {
+      decisions: [...this.byApprovalId.values()].map((entry) => structuredClone(entry.decision)),
+      revoked: [...this.revoked].sort(),
+    };
+  }
 }
 
 /** Converts a reusable approval into the binding the lifecycle validates. */
@@ -165,6 +202,9 @@ export function toApprovalBinding(decision: ApprovalDecision): ApprovalBinding {
     risk: decision.target.risk,
     expiresAt: decision.expiresAt,
     approverPrincipalId: decision.approverPrincipalId,
+    // The role the approval was requested for; the approver's own role lives in
+    // the approval record (data-contracts distinguishes role from requestedRole).
     approverRole: decision.requiredApproverRole,
+    ...(decision.humanProofId ? { humanProofId: decision.humanProofId } : {}),
   };
 }
