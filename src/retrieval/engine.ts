@@ -118,22 +118,19 @@ const FEATURE_MIN_SIMILARITY = 0.08;
 
 /** Particles and function words that would only produce noise from a substring scan. */
 const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
+  // Only one- and two-character words can reach this filter.
   "a",
   "an",
-  "and",
-  "are",
   "as",
   "at",
   "be",
   "by",
   "do",
-  "for",
   "if",
   "in",
   "is",
   "it",
   "no",
-  "not",
   "of",
   "on",
   "or",
@@ -155,6 +152,9 @@ const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
   "た",
   "だ",
   "な",
+  "か",
+  "ね",
+  "よ",
 ]);
 
 /**

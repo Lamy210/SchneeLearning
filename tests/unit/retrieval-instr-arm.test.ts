@@ -46,6 +46,18 @@ describe("short-phrase partial match arm (RET-003)", () => {
     }
   });
 
+  it("binds multiple short tokens", () => {
+    const { db, engine } = setup();
+    try {
+      // A parameter-binding mismatch would silently degrade the arm.
+      const response = engine.search("認 ト", { scopeKey: SCOPE, limit: 5 });
+      expect(response.plan.arms).toContain("instr");
+      expect(response.plan.degraded).not.toContain("instr");
+    } finally {
+      db.close();
+    }
+  });
+
   it("does not scan for three or more characters", () => {
     const { db, engine } = setup();
     try {
