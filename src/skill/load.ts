@@ -1,3 +1,4 @@
+import { type CapabilityGrant, canExecute } from "./grants.js";
 import {
   type ApprovalBinding,
   approvalBindingMismatch,
@@ -42,6 +43,19 @@ export interface RevalidateSkillOptions {
    * blocks: an unverified artifact must not execute).
    */
   artifactFiles: readonly SkillFile[] | undefined;
+  /**
+   * Capabilities the execution would use. When present, every requested
+   * capability must be explicitly granted to the executing principal
+   * (SKILL-INV-12); when absent the caller is responsible for that check.
+   */
+  execution?:
+    | {
+        principalId: string;
+        requested: readonly string[];
+        grants: readonly CapabilityGrant[];
+        isGrantorAuthorized: (grant: CapabilityGrant) => boolean;
+      }
+    | undefined;
   now?: string;
 }
 
@@ -93,6 +107,14 @@ export function revalidateExecutableSkill(options: RevalidateSkillOptions): Reva
     // separation); this stage re-checks the binding, not those rules.
     const mismatch = approvalBindingMismatch(record, approval, nowMs);
     if (mismatch) reasons.push(mismatch);
+  }
+  if (options.execution) {
+    const { principalId, requested, grants, isGrantorAuthorized } = options.execution;
+    const capability = canExecute(record, grants, requested, principalId, {
+      now: new Date(nowMs),
+      isGrantorAuthorized,
+    });
+    reasons.push(...capability.reasons);
   }
   if (!options.isAuthorized(record)) reasons.push("unauthorized");
 
