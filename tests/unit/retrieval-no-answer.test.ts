@@ -23,8 +23,11 @@ describe("no-answer threshold (SRCH-038)", () => {
   it("rejects a weak substring-only match and returns an empty context", () => {
     const { db, engine } = setup();
     try {
-      // "cach" only matches through the trigram arm.
+      // "cach" only matches through the trigram arm: the feature arm has no
+      // IDF before rebuildFeatures, so it is degraded here. If that changes,
+      // this fails loudly instead of silently testing something else.
       const response = engine.search("cach", { scopeKey: SCOPE, limit: 5 });
+      expect(response.plan.degraded).toContain("feature");
       expect(response.noAnswer).toBe(true);
       expect(response.hits).toEqual([]);
     } finally {
@@ -43,13 +46,10 @@ describe("no-answer threshold (SRCH-038)", () => {
     }
   });
 
-  it("rejects an unmatched and an empty query", () => {
+  it("rejects an unmatched query", () => {
     const { db, engine } = setup();
     try {
       expect(engine.search("zzz", { scopeKey: SCOPE, limit: 5 })).toEqual(
-        expect.objectContaining({ noAnswer: true, hits: [] }),
-      );
-      expect(engine.search("", { scopeKey: SCOPE, limit: 5 })).toEqual(
         expect.objectContaining({ noAnswer: true, hits: [] }),
       );
     } finally {

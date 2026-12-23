@@ -108,11 +108,14 @@ export interface SearchOptions {
 const FEATURE_MIN_SIMILARITY = 0.08;
 
 /**
- * Arms whose match alone is not evidence of relevance (SRCH-038). A substring
- * match from the trigram arm can hit unrelated text, so it needs support.
- * The set is calibrated on dev and frozen on test; RRF scores are not used.
+ * Arms whose match counts as evidence of relevance (SRCH-038). Anything not
+ * listed - the trigram substring arm and future arms - is weak until
+ * calibrated, and dense only counts when a similarity floor was applied.
+ * Exact matches are always evidence. This is a provisional heuristic: no
+ * calibration study exists yet (search-engine.md §6.4), and RRF scores are
+ * deliberately not used.
  */
-const WEAK_ARMS: ReadonlySet<string> = new Set(["trigram"]);
+const STRONG_ARMS: ReadonlySet<string> = new Set(["bm25", "feature"]);
 
 function normalizeExpiry(value: string | undefined): string | null {
   if (value === undefined) return null;
@@ -500,6 +503,18 @@ export class SearchEngine {
         selected = [...diverse, ...selected.slice(windowSize)];
       }
     }
+    // Evidence is judged on the ranked candidates, before the limit and the
+    // token budget, and the top match type must itself be relevant (SRCH-038).
+    const strongArms = new Set(STRONG_ARMS);
+    if (options.dense?.minSimilarity !== undefined) strongArms.add("dense");
+    const strongIds = new Set<string>(exactRank.keys());
+    for (const list of arms) {
+      if (!strongArms.has(list.arm)) continue;
+      for (const id of list.ids) strongIds.add(id);
+    }
+    const topId = selected[0];
+    const hasStrongEvidence = topId !== undefined && strongIds.has(topId);
+
     const ordered: [string, number][] = selected
       .slice(0, limit)
       .map((id) => [id, fused.get(id) ?? 0]);
@@ -511,6 +526,12 @@ export class SearchEngine {
         entry.push({ arm: list.arm, rank: index + 1 });
         armRanks.set(id, entry);
       });
+    }
+    // Exact matches are arm evidence too, so hits describe why they matched.
+    for (const [id, rank] of exactRank) {
+      const entry = armRanks.get(id) ?? [];
+      entry.unshift({ arm: "exact", rank: rank + 1 });
+      armRanks.set(id, entry);
     }
 
     const checkedAt = new Date().toISOString();
@@ -543,9 +564,6 @@ export class SearchEngine {
       });
     }
 
-    const hasStrongEvidence = hits.some(
-      (hit) => exactRank.has(hit.documentId) || hit.arms.some((entry) => !WEAK_ARMS.has(entry.arm)),
-    );
     return {
       query: raw,
       plan: {
@@ -564,12 +582,11 @@ export class SearchEngine {
             }
           : {}),
       },
-      // SRCH-038: no-answer unless some hit has evidence beyond a weak
-      // substring match (an exact match always counts). The context is empty
-      // when no-answer, so nothing is injected.
+      // SRCH-038: no-answer when the top match is not supported by a strong
+      // arm. The context is empty then, so nothing is injected.
       hits: hasStrongEvidence ? hits : [],
       noAnswer: !hasStrongEvidence,
-      truncated,
+      truncated: hasStrongEvidence && truncated,
     };
   }
 }
