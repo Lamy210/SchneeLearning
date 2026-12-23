@@ -78,6 +78,7 @@ export * from "./retrieval/fuse.js";
 export * from "./retrieval/planner.js";
 export * from "./retrieval/rerank.js";
 export * from "./retrieval/service.js";
+export * from "./retrieval/terms.js";
 export * from "./retrieval/text.js";
 export * from "./retrieval/text-record.js";
 export * from "./retrieval/usage.js";
