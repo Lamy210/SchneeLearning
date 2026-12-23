@@ -110,7 +110,9 @@ export function syncGitKnowledgeToIndex(
     }
   }
 
-  // Differential updates keep the IDF: recompute only after real changes.
+  // A no-op sync keeps the IDF. After a change the updated document lost its
+  // feature row, so the features must be rebuilt (a deviation from
+  // search-engine.md §3.3, which asks for a rebuild only on a full rebuild).
   if (options.rebuild === true || result.changed > 0) {
     engine.rebuildFeatures();
   }
