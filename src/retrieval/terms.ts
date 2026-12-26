@@ -277,5 +277,13 @@ export const TERMS_FILE = "terms.yaml";
 export function loadTermDictionaryFromCwd(cwd: string): TermDictionary | undefined {
   const path = join(cwd, ".schnee", TERMS_FILE);
   if (!existsSync(path)) return undefined;
-  return loadTermDictionary(readFileSync(path, "utf8"));
+  try {
+    return loadTermDictionary(readFileSync(path, "utf8"));
+  } catch (error) {
+    // SRCH-012: arm failure must not crash the search process.
+    console.error(
+      `Failed to load term dictionary at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
 }

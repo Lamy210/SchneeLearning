@@ -166,7 +166,7 @@ const SHORT_STOPWORDS: ReadonlySet<string> = new Set([
  * calibration study exists yet (search-engine.md §6.4), and RRF scores are
  * deliberately not used.
  */
-const STRONG_ARMS: ReadonlySet<string> = new Set(["bm25", "feature", "dictionary"]);
+const STRONG_ARMS: ReadonlySet<string> = new Set(["bm25", "feature"]);
 
 function normalizeExpiry(value: string | undefined): string | null {
   if (value === undefined) return null;

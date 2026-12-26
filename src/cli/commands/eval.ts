@@ -16,6 +16,7 @@ import { runRecallBench } from "../../eval/runner.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
 import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
+import { loadTermDictionaryFromCwd } from "../../retrieval/terms.js";
 import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { contentHash } from "../../shared/hash.js";
 
@@ -48,7 +49,15 @@ export async function runEval(options: EvalOptions): Promise<EvalResult> {
   const db = openDatabase(":memory:");
   try {
     migrate(db);
-    const engine = new SearchEngine(db);
+    const config = loadConfig(options.cwd);
+    const engine = new SearchEngine(
+      db,
+      config.retrieval.weights,
+      60,
+      undefined,
+      config.retrieval.bm25ColumnWeights,
+      loadTermDictionaryFromCwd(options.cwd),
+    );
     const k = options.k ?? 10;
     const measured = measureResources(
       () =>

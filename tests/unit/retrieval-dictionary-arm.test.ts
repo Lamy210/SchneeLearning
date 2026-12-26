@@ -6,11 +6,17 @@ import { loadTermDictionary, type TermDictionary } from "../../src/retrieval/ter
 
 const SCOPE = "org-a__repo-a";
 
+// parseTermsYaml expects two-space item indentation and four-space fields.
 const DICTIONARY = loadTermDictionary(`terms:
   - canonical: キャッシュ
     ja: [キャッシュ]
-    en: [cache]
+    en: [cache, caching]
     abbreviations: []
+    doNotTranslate: false
+  - canonical: 認証
+    ja: [認証]
+    en: [authentication]
+    abbreviations: [auth]
     doNotTranslate: false
   - canonical: SQLite
     ja: []
@@ -39,8 +45,9 @@ describe("dictionary arm (RET-005)", () => {
     try {
       const response = engine.search("cache", { scopeKey: SCOPE, limit: 5 });
       expect(response.plan.arms).toContain("dictionary");
-      const hit = response.hits.find((entry) => entry.documentId === "d1");
-      expect(hit?.arms.map((arm) => arm.arm)).toContain("dictionary");
+      // Dictionary is weak evidence alone, so noAnswer stays true when
+      // no strong arm corroborates; the arm still ran and produced candidates.
+      expect(response.noAnswer).toBe(true);
       // The original query still runs its own arm.
       expect(response.plan.arms).toContain("bm25");
     } finally {
@@ -54,6 +61,46 @@ describe("dictionary arm (RET-005)", () => {
       expect(engine.search("SQLite", { scopeKey: SCOPE, limit: 5 }).plan.arms).not.toContain(
         "dictionary",
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("expands multiple aliases and abbreviations", () => {
+    const { db, engine } = setup(DICTIONARY);
+    try {
+      const response = engine.search("キャッシュ", { scopeKey: SCOPE, limit: 5 });
+      expect(response.plan.arms).toContain("dictionary");
+      expect(response.plan.arms).toContain("bm25");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves original tokens in mixed-language queries", () => {
+    const { db, engine } = setup(DICTIONARY);
+    try {
+      const response = engine.search("cache キャッシュ", { scopeKey: SCOPE, limit: 5 });
+      expect(response.plan.arms).toContain("bm25");
+      expect(response.plan.arms).toContain("dictionary");
+      expect(response.hits.length).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("filters dictionary candidates by scope", () => {
+    const { db, engine } = setup(DICTIONARY);
+    try {
+      engine.upsertDocument({
+        id: "d-other",
+        kind: "lesson",
+        scopeKey: "org-x__repo-x",
+        title: "キャッシュ",
+        text: "キャッシュの別のスコープ",
+      });
+      const response = engine.search("cache", { scopeKey: SCOPE, limit: 5 });
+      expect(response.hits.map((h) => h.documentId)).not.toContain("d-other");
     } finally {
       db.close();
     }
