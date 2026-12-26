@@ -57,11 +57,26 @@ describe("schnee search (CLI without client, task 7.5)", () => {
   });
 
   it("throws when the database does not exist", () => {
-    dir = mkdtempSync(join(tmpdir(), "schnee-search-cli-"));
+    const cwd = mkdtempSync(join(tmpdir(), "schnee-search-cli-"));
+    dir = cwd;
     writeFileSync(
-      join(dir, "schnee.config.json"),
+      join(cwd, "schnee.config.json"),
       JSON.stringify({ organizationId: "org-a", repositoryId: "repo-a" }),
     );
-    expect(() => runSearch({ cwd: dir!, query: "test" })).toThrow("database not found");
+    expect(() => runSearch({ cwd, query: "test" })).toThrow("database not found");
+  });
+
+  it("throws when config is missing required fields", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "schnee-search-cli-"));
+    dir = cwd;
+    // The database check runs before config validation, so the directory
+    // must exist (with an empty or missing db file) to reach the config guard.
+    const schneeDir = join(cwd, ".schnee", "local");
+    mkdirSync(schneeDir, { recursive: true });
+    writeFileSync(join(schneeDir, "schnee.db"), "");
+    writeFileSync(join(cwd, "schnee.config.json"), JSON.stringify({ organizationId: "org-a" }));
+    expect(() => runSearch({ cwd, query: "test" })).toThrow(
+      "must set organizationId and repositoryId",
+    );
   });
 });

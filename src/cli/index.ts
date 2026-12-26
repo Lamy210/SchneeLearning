@@ -301,17 +301,21 @@ syncCommand.action(async () => {
 
 const searchCommand = program
   .command("search")
-  .description("search the local index without a client connection")
+  .description("search the local index without a client connection (clientless fallback)")
   .argument("<query>", "search query")
   .option("--limit <n>", "maximum number of hits", "10")
   .option("--cwd <path>", "working directory", process.cwd());
 searchCommand.action(() => {
   const options = searchCommand.opts<{ limit: string; cwd: string }>();
   try {
+    const parsedLimit = Number(options.limit);
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1) {
+      throw new Error("--limit must be a positive integer");
+    }
     const result = runSearch({
       cwd: resolve(options.cwd),
       query: searchCommand.args[0] ?? "",
-      limit: Number(options.limit),
+      limit: parsedLimit,
     });
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {
