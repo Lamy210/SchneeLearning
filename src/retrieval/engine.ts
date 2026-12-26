@@ -73,6 +73,8 @@ export interface SearchResponse {
   query: string;
   plan: {
     klass: string;
+    /** Why this class was chosen (RET-006). */
+    classificationReason: string;
     language: string;
     arms: string[];
     degraded: string[];
@@ -391,6 +393,7 @@ export class SearchEngine {
         query: raw,
         plan: {
           klass: plan.klass,
+          classificationReason: plan.classificationReason,
           language: plan.language,
           arms: [],
           degraded,
@@ -725,6 +728,7 @@ export class SearchEngine {
       query: raw,
       plan: {
         klass: plan.klass,
+        classificationReason: plan.classificationReason,
         language: plan.language,
         arms: arms.map((list) => list.arm),
         degraded,

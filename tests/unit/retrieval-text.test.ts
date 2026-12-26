@@ -50,6 +50,31 @@ describe("planner", () => {
     expect(classifyQuery("キャッシュ cache key")).toBe("mixed");
   });
 
+  it("records why each class was chosen (RET-006)", () => {
+    const empty = planQuery("");
+    expect(empty.classificationReason).toContain("empty");
+
+    const errorCode = planQuery("TS2345");
+    expect(errorCode.klass).toBe("error-code");
+    expect(errorCode.classificationReason).toContain("TS2345");
+
+    const identifier = planQuery("getUserId");
+    expect(identifier.klass).toBe("identifier");
+    expect(identifier.classificationReason).toContain("getUserId");
+
+    const pathPlan = planQuery("src/retrieval/engine.ts");
+    expect(pathPlan.klass).toBe("path");
+    expect(pathPlan.classificationReason).toContain("path");
+
+    const mixed = planQuery("キャッシュ cache key");
+    expect(mixed.klass).toBe("mixed");
+    expect(mixed.classificationReason).toContain("CJK");
+
+    const natural = planQuery("キャッシュの更新方法");
+    expect(natural.klass).toBe("natural");
+    expect(natural.classificationReason).toBeTruthy();
+  });
+
   it("extracts exact terms", () => {
     const plan = planQuery('"TS2345" getUserId');
     expect(plan.exactTerms).toContain("TS2345");
