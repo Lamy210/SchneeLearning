@@ -33,6 +33,7 @@ import { runInit } from "./commands/init.js";
 import { runMcp } from "./commands/mcp.js";
 import { runMemoryCommit } from "./commands/memory-commit.js";
 import { runPrune } from "./commands/prune.js";
+import { runSearch } from "./commands/search.js";
 import { runSync } from "./commands/sync.js";
 import { parseChecks, runVerifyAttest, runVerifyCheck } from "./commands/verify.js";
 import { runWorker } from "./commands/worker.js";
@@ -292,6 +293,27 @@ syncCommand.action(async () => {
   const options = syncCommand.opts<{ rebuild: boolean; cwd: string }>();
   try {
     await runSync({ cwd: resolve(options.cwd), rebuild: options.rebuild === true });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+});
+
+const searchCommand = program
+  .command("search")
+  .description("search the local index without a client connection")
+  .argument("<query>", "search query")
+  .option("--limit <n>", "maximum number of hits", "10")
+  .option("--cwd <path>", "working directory", process.cwd());
+searchCommand.action(() => {
+  const options = searchCommand.opts<{ limit: string; cwd: string }>();
+  try {
+    const result = runSearch({
+      cwd: resolve(options.cwd),
+      query: searchCommand.args[0] ?? "",
+      limit: Number(options.limit),
+    });
+    console.log(JSON.stringify(result, null, 2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
