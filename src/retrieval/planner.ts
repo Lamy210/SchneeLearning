@@ -11,10 +11,17 @@ export const QUERY_CLASSES = [
 
 export type QueryClass = (typeof QUERY_CLASSES)[number];
 
+export interface QueryClassification {
+  klass: QueryClass;
+  reason: string;
+}
+
 export interface QueryPlan {
   raw: string;
   normalized: string;
   klass: QueryClass;
+  /** Why this class was chosen (RET-006). */
+  classificationReason: string;
   language: "ja" | "en" | "mixed" | "unknown";
   tokens: string[];
   exactTerms: string[];
@@ -30,18 +37,30 @@ export function isExactTerm(token: string): boolean {
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PATH = /^(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+$/;
 
-export function classifyQuery(raw: string): QueryClass {
+/** Classifies a query and records why that class was chosen (RET-006). */
+export function classifyWithReason(raw: string): QueryClassification {
   const text = raw.trim();
-  if (text.length === 0) return "empty";
-  if (detectLanguage(text) === "mixed") return "mixed";
-  if (PATH.test(text)) return "path";
+  if (text.length === 0) return { klass: "empty", reason: "query is empty after trimming" };
+  if (detectLanguage(text) === "mixed") {
+    return { klass: "mixed", reason: "contains both CJK and Latin characters" };
+  }
+  if (PATH.test(text)) return { klass: "path", reason: "matches file path pattern" };
   const words = tokenizeWords(text);
   if (words.length === 1) {
     const token = words[0] ?? "";
-    if (ERROR_CODE.test(token)) return "error-code";
-    if (IDENTIFIER.test(token)) return "identifier";
+    if (ERROR_CODE.test(token)) {
+      return { klass: "error-code", reason: `single token matches error code pattern: ${token}` };
+    }
+    if (IDENTIFIER.test(token)) {
+      return { klass: "identifier", reason: `single token matches identifier pattern: ${token}` };
+    }
   }
-  return "natural";
+  return { klass: "natural", reason: "multi-token or non-structured query" };
+}
+
+/** Backward-compatible wrapper: returns only the class. */
+export function classifyQuery(raw: string): QueryClass {
+  return classifyWithReason(raw).klass;
 }
 
 export function planQuery(raw: string): QueryPlan {
@@ -56,10 +75,12 @@ export function planQuery(raw: string): QueryPlan {
     }
   }
   for (const phrase of quoted) exactTerms.add(phrase);
+  const classification = classifyWithReason(raw);
   return {
     raw,
     normalized,
-    klass: classifyQuery(raw),
+    klass: classification.klass,
+    classificationReason: classification.reason,
     language: detectLanguage(raw),
     tokens,
     exactTerms: [...exactTerms],
