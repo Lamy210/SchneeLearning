@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 
 export const termEntrySchema = z.strictObject({
@@ -266,4 +268,14 @@ export function expandQuery(query: string, dictionary: TermDictionary): Expanded
     doNotTranslate,
     matched,
   };
+}
+
+/** Git-managed dictionary location under the memory root. */
+export const TERMS_FILE = "terms.yaml";
+
+/** Loads `.schnee/terms.yaml` under a working directory, if present. */
+export function loadTermDictionaryFromCwd(cwd: string): TermDictionary | undefined {
+  const path = join(cwd, ".schnee", TERMS_FILE);
+  if (!existsSync(path)) return undefined;
+  return loadTermDictionary(readFileSync(path, "utf8"));
 }

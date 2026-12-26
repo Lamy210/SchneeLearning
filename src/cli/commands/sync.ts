@@ -10,6 +10,7 @@ import {
   staleVectorDocumentIds,
 } from "../../retrieval/dense/store.js";
 import { SearchEngine } from "../../retrieval/engine.js";
+import { loadTermDictionaryFromCwd } from "../../retrieval/terms.js";
 import { loadConfig } from "../../shared/config.js";
 
 export interface SyncCommandOptions {
@@ -32,6 +33,7 @@ export async function runSync(options: SyncCommandOptions): Promise<void> {
       60,
       undefined,
       config.retrieval.bm25ColumnWeights,
+      loadTermDictionaryFromCwd(options.cwd),
     );
     const result = syncGitKnowledgeToIndex(db, engine, {
       cwd: options.cwd,

@@ -7,6 +7,7 @@ import { loadAdaptiveSettingsSafe } from "../../retrieval/adaptive-settings.js";
 import { configuredDenseOptions, configuredEmbeddingModel } from "../../retrieval/dense/config.js";
 import { SearchEngine } from "../../retrieval/engine.js";
 import { SearchService } from "../../retrieval/service.js";
+import { loadTermDictionaryFromCwd } from "../../retrieval/terms.js";
 import { loadConfig } from "../../shared/config.js";
 import { newId } from "../../shared/ids.js";
 
@@ -44,6 +45,7 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
       60,
       adaptive.store ? { config: adaptive.store.current() } : undefined,
       config.retrieval.bm25ColumnWeights,
+      loadTermDictionaryFromCwd(options.cwd),
     );
     const model = configuredEmbeddingModel(config, join(options.cwd, ".schnee", "local", "models"));
     const searchService = model
