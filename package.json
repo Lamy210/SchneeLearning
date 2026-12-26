@@ -31,6 +31,8 @@
     "test:integration": "vitest run --project integration",
     "check": "bun run typecheck && bun run lint && bun run test && bun run check:arch",
     "check:arch": "depcruise src --config .dependency-cruiser.cjs",
+    "check:spec": "node tools/spec/check-specs.mjs && node tools/spec/check-ids.mjs",
+    "check:full": "bun run check && bun run openspec:validate && bun run check:spec",
     "openspec:validate": "openspec validate --all --strict"
   },
   "dependencies": {
