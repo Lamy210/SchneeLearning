@@ -16,6 +16,7 @@ import {
 import { type RankedList, reciprocalRankFusion } from "./fuse.js";
 import { planQuery } from "./planner.js";
 import { mmrRelevance, mmrSelect, rerankIds } from "./rerank.js";
+import { expandQuery, type TermDictionary } from "./terms.js";
 import {
   analyze,
   detectLanguage,
@@ -185,6 +186,7 @@ export class SearchEngine {
     private readonly k = 60,
     private readonly adaptive?: { config: AdaptiveConfig; bounds?: AdaptiveBounds },
     private readonly bm25ColumnWeights: readonly number[] = BM25_COLUMN_WEIGHTS,
+    private readonly termDictionary?: TermDictionary,
   ) {
     if (bm25ColumnWeights.length !== 4) {
       throw new Error("bm25ColumnWeights must have one entry per doc_bm25 column");
@@ -445,6 +447,27 @@ export class SearchEngine {
         arms.push({ arm: "bm25", ids: rows.map((row) => row.id) });
       } catch {
         degraded.push("bm25");
+      }
+    }
+
+    // Dictionary expansion: the alternatives are searched as their own arm;
+    // the original query is never removed (RET-005).
+    if (this.termDictionary && armEnabled("dictionary")) {
+      const alternatives = expandQuery(raw, this.termDictionary).expanded;
+      if (alternatives.length > 0) {
+        try {
+          const match = alternatives.map(escapeFtsToken).join(" OR ");
+          const rows = this.db
+            .prepare(
+              `SELECT doc_bm25.id AS id FROM doc_bm25 JOIN doc_meta m ON m.id = doc_bm25.id
+               WHERE ${visible.sql} AND doc_bm25 MATCH ?
+               ORDER BY bm25(doc_bm25, ${this.bm25ColumnWeights.join(", ")}), doc_bm25.id LIMIT ?`,
+            )
+            .all(...visible.params, match, candidates) as { id: string }[];
+          arms.push({ arm: "dictionary", ids: rows.map((row) => row.id) });
+        } catch {
+          degraded.push("dictionary");
+        }
       }
     }
 

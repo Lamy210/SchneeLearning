@@ -11,6 +11,7 @@ import {
   recoverExpiredJobs,
 } from "../memory/local/jobs.js";
 import { SearchEngine } from "../retrieval/engine.js";
+import { loadTermDictionaryFromCwd } from "../retrieval/terms.js";
 import { loadConfig, type SchneeConfig } from "../shared/config.js";
 
 export interface WorkerProcessResult {
@@ -82,6 +83,7 @@ export function runWorkerOnce(options: RunWorkerOnceOptions): WorkerProcessResul
       60,
       undefined,
       config.retrieval.bm25ColumnWeights,
+      loadTermDictionaryFromCwd(options.cwd),
     );
     const owner = options.owner ?? `worker-${process.pid}`;
     const job = leaseJob(db, owner);

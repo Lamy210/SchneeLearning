@@ -4,6 +4,7 @@ import { type SyncResult, syncGitKnowledgeToIndex } from "../../memory/git/sync.
 import { migrate, openDatabase, withTransaction } from "../../memory/local/db.js";
 import { localDatabasePath } from "../../memory/local/paths.js";
 import { SearchEngine } from "../../retrieval/engine.js";
+import { loadTermDictionaryFromCwd } from "../../retrieval/terms.js";
 import { loadConfig } from "../../shared/config.js";
 import { repositoryScopeKey } from "../../shared/scope.js";
 
@@ -95,6 +96,7 @@ export function runIndexRebuild(options: IndexRebuildOptions): IndexRebuildResul
       60,
       undefined,
       config.retrieval.bm25ColumnWeights,
+      loadTermDictionaryFromCwd(options.cwd),
     );
     const cleared = clearSearchIndex(db, options.all === true ? undefined : scopeKey);
     const result = syncGitKnowledgeToIndex(db, engine, {
