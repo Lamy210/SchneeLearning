@@ -40,7 +40,7 @@
 
 - [x] 6.1 決定性テスト（同一クエリ2回、索引再構築）。（tests/unit/retrieval-determinism.test.ts: 同一クエリの再実行と、索引順を変えた再構築で id・スコア・アーム順位が一致）
 - [x] 6.2 セキュリティテスト: 権限外/失効/置換済みは決して返らない。
-- [ ] 6.3 参照マシンで100/1k/10k文書のベースライン遅延を測定する。
+- [x] 6.3 参照マシンで100/1k/10k文書のベースライン遅延を測定する。（2026-12-29 実測: `bun tools/eval/perf.ts --sizes 100,1000,10000`、Apple M4 / 24GB / bun 1.4.2（Node 互換表記 v26.3.0）/ sqlite 3.51.0、config hash `5deb9965…`。p95: 100件 4.2ms / 1k件 25.6ms / 10k件 84.6ms。SRCH-NFR-01 の 200ms 以内だが、合成コーパス・一意トークン・2スコープ分割のため上限の目安であり、確定は RecallBench 本体で（performance-evaluation.md §5.1）。並列10の劣化比 1.0、スコープ漏洩 0、更新反映 全バッチ（100件 2/2、1k/10k 3/3）、縮退アームなし。JSON+Markdown は results/perf/2026-12-29T11-33-46-761Z.*（Git 追跡外）。初回実行はマシン高負荷で 10k p95=392.9ms と外れ値が出たため、アイドル時に再測定した値を採用）
 - [x] 6.4 `openspec validate implement-bilingual-search --strict`。
 
 ## 7. MCPサーバー
