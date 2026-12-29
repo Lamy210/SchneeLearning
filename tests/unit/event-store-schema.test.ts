@@ -1,8 +1,8 @@
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type DatabaseSync as Db } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { migrate, openDatabase, schemaVersion } from "../../src/memory/local/db.js";
+import { MIGRATIONS, migrate, openDatabase, schemaVersion } from "../../src/memory/local/db.js";
 
-function tables(db: DatabaseSync): string[] {
+function tables(db: Db): string[] {
   return (
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as {
       name: string;
@@ -10,7 +10,7 @@ function tables(db: DatabaseSync): string[] {
   ).map((row) => row.name);
 }
 
-function indexes(db: DatabaseSync): string[] {
+function indexes(db: Db): string[] {
   return (
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name").all() as {
       name: string;
@@ -53,15 +53,63 @@ describe("0006_learning_sessions migration (tasks 1.2/1.3)", () => {
       expect(names).toContain("candidates_content_hash");
       expect(names).toContain("events_session_time");
       expect(names).toContain("jobs_ready");
-      // UNIQUE constraints from 0001 are enforced as auto-indexes.
-      const eventKey = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'events'").get() as {
-        sql: string;
+    } finally {
+      db.close();
+    }
+  });
+
+  it("enforces event_key and idempotency_key uniqueness behaviorally", () => {
+    const db = openDatabase(":memory:");
+    try {
+      migrate(db);
+      // Assert the constraint by violating it, not by matching DDL wording.
+      const insertEvent = db.prepare(
+        `INSERT INTO events (id, event_key, type, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
+         VALUES (?, ?, 't', 's', 'T0', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z', 'h', '{}', '{}')`,
+      );
+      insertEvent.run("ev1", "key-1");
+      expect(() => insertEvent.run("ev2", "key-1")).toThrow(/UNIQUE/i);
+      const insertJob = db.prepare(
+        `INSERT INTO jobs (id, type, idempotency_key, payload, available_at, created_at, updated_at)
+         VALUES (?, 't', ?, '{}', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')`,
+      );
+      insertJob.run("job1", "idem-1");
+      expect(() => insertJob.run("job2", "idem-1")).toThrow(/UNIQUE/i);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("upgrades a populated 0005 database applying only 0006 and preserving rows", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec("CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)");
+      for (const migration of MIGRATIONS.slice(0, 5)) {
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)").run(
+          migration.id,
+          "2026-01-01T00:00:00.000Z",
+        );
+      }
+      db.prepare(
+        `INSERT INTO events (id, event_key, type, scope_key, trust, occurred_at, recorded_at, content_hash, payload, redaction)
+         VALUES ('ev-legacy', 'legacy-key', 't', 's', 'T0', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'h', '{"a":1}', '{}')`,
+      ).run();
+      db.prepare(
+        `INSERT INTO jobs (id, type, idempotency_key, payload, available_at, created_at, updated_at)
+         VALUES ('job-legacy', 't', 'legacy-idem', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      ).run();
+
+      // DATA-012: forward-only. Only 0006 applies; store data survives intact.
+      expect(migrate(db)).toEqual(["0006_learning_sessions"]);
+      const event = db.prepare("SELECT payload FROM events WHERE id = 'ev-legacy'").get() as {
+        payload: string;
       };
-      expect(eventKey.sql).toContain("event_key TEXT NOT NULL UNIQUE");
-      const jobs = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'jobs'").get() as {
-        sql: string;
-      };
-      expect(jobs.sql).toContain("idempotency_key TEXT NOT NULL UNIQUE");
+      expect(JSON.parse(event.payload)).toEqual({ a: 1 });
+      expect(db.prepare("SELECT count(*) AS n FROM jobs WHERE id = 'job-legacy'").get()).toEqual({
+        n: 1,
+      });
+      expect(migrate(db)).toEqual([]);
     } finally {
       db.close();
     }
