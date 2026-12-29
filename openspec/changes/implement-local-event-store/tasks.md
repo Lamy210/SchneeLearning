@@ -1,8 +1,8 @@
 ## 1. スキーマとドライバー
 
 - [ ] 1.1 `SqliteDriver` ポートと `node:sqlite` アダプターを定義し、`bun:sqlite` / `better-sqlite3` の適合テスト計画を用意する。
-- [ ] 1.2 マイグレーション `0001_initial` を作成: `events`, `jobs`, `episodes`, `candidates`, `sessions`, `session_snapshots`, `usage`, `cache`, `schema_migrations`, `metadata`。
-- [ ] 1.3 インデックス追加: `events(event_key UNIQUE)`, `events(session_id, occurred_at)`, `jobs(state, available_at, priority)`, `jobs(idempotency_key UNIQUE)`, `candidates(episode_id)`, `candidates(content_hash)`。
+- [x] 1.2 マイグレーション `0001_initial` を作成: `events`, `jobs`, `episodes`, `candidates`, `sessions`, `session_snapshots`, `usage`, `cache`, `schema_migrations`, `metadata`。（events/jobs は 0001_initial、学習・セッション基盤テーブルは 0006_learning_sessions で追加（前方マイグレーションのみ、DATA-012）。episodes/candidates はイベントからも導出可能だが、session-handoff と学習パイプラインのローカル正本としてテーブルを持つ。tests/unit/event-store-schema.test.ts）
+- [x] 1.3 インデックス追加: `events(event_key UNIQUE)`, `events(session_id, occurred_at)`, `jobs(state, available_at, priority)`, `jobs(idempotency_key UNIQUE)`, `candidates(episode_id)`, `candidates(content_hash)`。（0001 の UNIQUE 制約・events_session_time・jobs_ready に加え、0006 で candidates_episode・candidates_content_hash・sessions_scope・session_snapshots_session・usage_scope_time を追加）
 - [x] 1.4 PRAGMA設定: `journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON`、ファイル権限0600。
 
 ## 2. イベントストア

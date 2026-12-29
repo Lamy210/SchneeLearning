@@ -124,6 +124,96 @@ INSERT INTO doc_bm25_map (id, fts_rowid) SELECT id, rowid FROM doc_bm25;
 INSERT INTO doc_trigram_map (id, fts_rowid) SELECT id, rowid FROM doc_trigram;
 `,
   },
+  {
+    // Learning/session foundation tables (implement-local-event-store 1.2/1.3).
+    // Episodes and candidates are also derivable from events; these tables are
+    // the local source of truth for session handoff and the learning pipeline.
+    // Full records are kept as JSON payloads, mirroring shared_records.
+    id: "0006_learning_sessions",
+    sql: `
+CREATE TABLE episodes (
+  episode_key TEXT PRIMARY KEY,
+  grouping_version INTEGER NOT NULL,
+  session_ids TEXT NOT NULL,
+  task_keys TEXT NOT NULL,
+  files TEXT NOT NULL,
+  event_ids TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT NOT NULL,
+  closed INTEGER NOT NULL DEFAULT 0,
+  late_decisions TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE candidates (
+  id TEXT PRIMARY KEY,
+  episode_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  proposed_kind TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  disposition TEXT NOT NULL,
+  skill_required INTEGER NOT NULL DEFAULT 0,
+  pipeline_version TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX candidates_episode ON candidates (episode_id);
+CREATE INDEX candidates_content_hash ON candidates (content_hash);
+
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  scope_key TEXT NOT NULL,
+  client TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX sessions_scope ON sessions (scope_key, status);
+
+CREATE TABLE session_snapshots (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  shared INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX session_snapshots_session ON session_snapshots (session_id);
+
+CREATE TABLE usage (
+  id TEXT PRIMARY KEY,
+  event_id TEXT,
+  scope_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  tokens_used INTEGER NOT NULL DEFAULT 0,
+  budget_tokens INTEGER,
+  recorded_at TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX usage_scope_time ON usage (scope_key, recorded_at);
+
+CREATE TABLE cache (
+  key TEXT PRIMARY KEY,
+  content_hash TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE metadata (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {
