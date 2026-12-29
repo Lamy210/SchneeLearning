@@ -115,7 +115,7 @@ describe("FTS rowid mapping", () => {
       insertBm25.run("dup", "t", "second", "");
       db.prepare("INSERT INTO doc_trigram (id, body) VALUES (?, ?)").run("dup", "second");
 
-      expect(migrate(db)).toEqual(["0005_fts_rowid_map"]);
+      expect(migrate(db)).toEqual(["0005_fts_rowid_map", "0006_learning_sessions"]);
       const mapped = db
         .prepare(
           "SELECT m.id AS id, b.body AS body FROM doc_bm25_map m JOIN doc_bm25 b ON b.rowid = m.fts_rowid ORDER BY m.id",
