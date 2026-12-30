@@ -87,6 +87,54 @@ export function readKnowledgeRecord(path: string): KnowledgeRecord {
   return record;
 }
 
+/**
+ * Detects divergent knowledge records: multiple files for the same id+version.
+ * This can happen after a Git merge that preserved both branches' copies.
+ * Returns an array of `{ id, version, paths }` for each conflicting set.
+ */
+export function detectDivergentKnowledgeRecords(
+  cwd: string,
+): { id: string; version: number; paths: string[] }[] {
+  const root = resolveSchneePath(cwd, "knowledge");
+  if (!existsSync(root)) return [];
+  const byKey = new Map<string, string[]>();
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".json")) {
+        // Path layout: .schnee/knowledge/<kind>/<id>/<version>.json
+        const rel = full.slice(root.length + 1).split("/");
+        // rel = [<kind>, <id>, <version>.json]
+        if (rel.length >= 3) {
+          const id = rel[1];
+          const versionStr = rel[2]?.replace(/\.json$/, "");
+          const version = Number.parseInt(versionStr ?? "", 10);
+          if (id !== undefined && Number.isFinite(version)) {
+            const key = `${id}@${version}`;
+            const existing = byKey.get(key) ?? [];
+            existing.push(full);
+            byKey.set(key, existing);
+          }
+        }
+      }
+    }
+  };
+  walk(root);
+  const divergent: { id: string; version: number; paths: string[] }[] = [];
+  for (const [key, paths] of byKey) {
+    if (paths.length > 1) {
+      const atIndex = key.lastIndexOf("@");
+      divergent.push({
+        id: key.slice(0, atIndex),
+        version: Number.parseInt(key.slice(atIndex + 1), 10),
+        paths: paths.sort(),
+      });
+    }
+  }
+  return divergent;
+}
+
 /** Maps record scope and governance to indexer visibility. */
 export function searchIndexStatus(
   cwd: string,

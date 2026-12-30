@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { approvalRecordHash } from "../../src/governance/approval-hash.js";
 import {
   appendApprovalRecord,
   appendRevocationRecord,
@@ -348,6 +349,30 @@ describe("governance chain", () => {
         contentHash: SUBJECT.contentHash,
       }),
     ).toBe("approved");
+  });
+
+  // Task 3.3: divergent chain detection (GOV-002)
+  it("detects divergent chain when two approvals share the same prevHash (task 3.3 / GOV-002)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-div-"));
+    const first = appendApprovalRecord(dir as string, approvalDraft());
+    // Manually write a second approval with the same prevHash as the first
+    const secondDraft = approvalDraft({ id: "ap_00000000000000000000000099" });
+    const _tail = first.hash;
+    const withoutHash = {
+      ...secondDraft,
+      chainPosition: 1,
+      prevHash: null, // Same prevHash as genesis → divergent
+    };
+    const hash = approvalRecordHash(withoutHash);
+    const record = {
+      ...withoutHash,
+      hash,
+    };
+    const path = approvalRecordPath(dir as string, SCOPE, record.id);
+    writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
+    const result = verifyGovernanceChain(dir as string, SCOPE);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes("divergent chain"))).toBe(true);
   });
 
   it("applies revocation regardless of manifestDigest (GOV-011)", () => {

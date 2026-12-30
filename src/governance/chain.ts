@@ -48,6 +48,17 @@ export interface ChainVerification {
 function verifyLinkage(entries: readonly ChainEntry[]): ChainVerification {
   const errors: string[] = [];
   let expectedPrev: string | null = null;
+  // GOV-002: detect divergent chains (two records sharing the same prevHash).
+  const prevHashCounts = new Map<string | null, number>();
+  for (const entry of entries) {
+    const count = prevHashCounts.get(entry.record.prevHash) ?? 0;
+    prevHashCounts.set(entry.record.prevHash, count + 1);
+  }
+  for (const [hash, count] of prevHashCounts) {
+    if (count > 1 && hash !== null) {
+      errors.push(`divergent chain: ${count} records share prevHash ${hash}`);
+    }
+  }
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
     if (entry === undefined) continue;

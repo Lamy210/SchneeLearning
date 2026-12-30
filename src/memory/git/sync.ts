@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { SearchEngine } from "../../retrieval/engine.js";
 import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { repositoryScopeKey } from "../../shared/scope.js";
-import { listKnowledgeRecordPaths, readKnowledgeRecord, searchIndexStatus } from "./knowledge.js";
+import {
+  detectDivergentKnowledgeRecords,
+  listKnowledgeRecordPaths,
+  readKnowledgeRecord,
+  searchIndexStatus,
+} from "./knowledge.js";
 
 export interface SyncOptions {
   cwd: string;
@@ -46,6 +51,15 @@ export function syncGitKnowledgeToIndex(
     purged: 0,
     errors: [],
   };
+
+  // GOV-002 / Task 3.3: detect divergent records before syncing.
+  const divergent = detectDivergentKnowledgeRecords(options.cwd);
+  for (const conflict of divergent) {
+    result.errors.push({
+      path: conflict.paths[0] ?? "",
+      message: `divergent knowledge: ${conflict.id} v${conflict.version} has ${conflict.paths.length} files (${conflict.paths.join(", ")})`,
+    });
+  }
 
   const syncedIds = new Set<string>();
   const paths = listKnowledgeRecordPaths(options.cwd);
