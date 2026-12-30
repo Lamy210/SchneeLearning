@@ -15,6 +15,12 @@ export default defineConfig({
           include: ["tests/integration/**/*.test.ts"],
         },
       },
+      {
+        test: {
+          name: "conformance",
+          include: ["tests/conformance/**/*.test.ts"],
+        },
+      },
     ],
   },
 });

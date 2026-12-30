@@ -74,6 +74,12 @@ export const configSchema = z.object({
   learning: z
     .object({
       llm: z.enum(["none", "external"]).default("none"),
+      /** LEARN-014: max serialized event payload size in UTF-8 bytes. */
+      maxEventPayloadBytes: z
+        .number()
+        .int()
+        .positive()
+        .default(1024 * 1024),
     })
     .prefault({}),
   retention: z

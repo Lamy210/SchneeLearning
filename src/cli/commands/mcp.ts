@@ -57,6 +57,7 @@ export async function runMcp(options: McpCommandOptions): Promise<void> {
       recordUsage: true,
       sessionId: newId("ses"),
       budgetTokens: config.retrieval.budgetTokens,
+      maxEventPayloadBytes: config.learning.maxEventPayloadBytes,
       ...(searchService ? { searchService } : {}),
       scopeKey: `${config.organizationId}__${config.repositoryId}`,
     });

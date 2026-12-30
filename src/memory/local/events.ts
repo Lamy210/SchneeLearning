@@ -37,6 +37,50 @@ export type AppendResult =
   | { status: "duplicate"; event: StoredEvent }
   | { status: "conflict"; event: StoredEvent };
 
+/** LEARN-014: payload size cap, default 1MB, configurable per call. */
+export const DEFAULT_MAX_EVENT_PAYLOAD_BYTES = 1024 * 1024;
+
+export interface AppendEventOptions {
+  /** Maximum serialized payload size in UTF-8 bytes (LEARN-014). */
+  maxPayloadBytes?: number;
+}
+
+/** Marker stored instead of an oversized payload; records the truncation fact. */
+export interface TruncatedPayload {
+  truncated: true;
+  originalBytes: number;
+  limitBytes: number;
+  preview: string;
+}
+
+const PREVIEW_BYTES = 4096;
+
+function utf8Bytes(value: string): number {
+  return Buffer.byteLength(value, "utf8");
+}
+
+/**
+ * Caps the serialized payload at the configured byte limit. The preview is cut
+ * on a code-point boundary so it never ends mid-character. content_hash and
+ * event_key keep their input values: identity for duplicate delivery must not
+ * change when storage truncates (LEARN-012/014).
+ */
+function capPayload(payload: unknown, limitBytes: number): { value: unknown; json: string } {
+  const json = JSON.stringify(payload);
+  if (utf8Bytes(json) <= limitBytes) return { value: payload, json };
+  const buffer = Buffer.from(json, "utf8");
+  let end = Math.min(PREVIEW_BYTES, buffer.length);
+  // Back off continuation bytes (10xxxxxx) to land on a code-point boundary.
+  while (end > 0 && ((buffer[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  const marker: TruncatedPayload = {
+    truncated: true,
+    originalBytes: buffer.length,
+    limitBytes,
+    preview: buffer.subarray(0, end).toString("utf8"),
+  };
+  return { value: marker, json: JSON.stringify(marker) };
+}
+
 interface EventRow {
   id: string;
   event_key: string;
@@ -72,7 +116,16 @@ function toEvent(row: EventRow): StoredEvent {
  * duplicate; the same key with different content is a conflict and is kept
  * for review (never silently dropped).
  */
-export function appendEvent(db: DatabaseSync, input: AppendEventInput): AppendResult {
+export function appendEvent(
+  db: DatabaseSync,
+  input: AppendEventInput,
+  options: AppendEventOptions = {},
+): AppendResult {
+  const limitBytes = options.maxPayloadBytes ?? DEFAULT_MAX_EVENT_PAYLOAD_BYTES;
+  if (!Number.isInteger(limitBytes) || limitBytes < 1) {
+    throw new Error(`maxPayloadBytes must be a positive integer, got ${limitBytes}`);
+  }
+  const capped = capPayload(input.payload, limitBytes);
   const eventKey = canonicalEventKey({
     client: input.source.client,
     ...(input.source.clientInstanceId ? { clientInstanceId: input.source.clientInstanceId } : {}),
@@ -111,7 +164,7 @@ export function appendEvent(db: DatabaseSync, input: AppendEventInput): AppendRe
       input.occurredAt,
       recordedAt,
       input.contentHash,
-      JSON.stringify(input.payload),
+      capped.json,
       JSON.stringify(input.redaction),
     );
   if (Number(result.changes) === 0) {
@@ -137,7 +190,7 @@ export function appendEvent(db: DatabaseSync, input: AppendEventInput): AppendRe
       occurredAt: input.occurredAt,
       recordedAt,
       contentHash: input.contentHash,
-      payload: input.payload,
+      payload: capped.value,
       redaction: input.redaction,
     },
   };
@@ -148,9 +201,10 @@ export function appendEventWithJob(
   db: DatabaseSync,
   event: AppendEventInput,
   job: EnqueueJobInput,
+  options: AppendEventOptions = {},
 ): { event: AppendResult; job: { id: string; created: boolean } } {
   return withTransaction(db, () => {
-    const appended = appendEvent(db, event);
+    const appended = appendEvent(db, event, options);
     const enqueued = enqueueJob(db, job);
     return { event: appended, job: enqueued };
   });

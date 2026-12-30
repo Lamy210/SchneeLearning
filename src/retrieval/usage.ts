@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { type AppendResult, appendEvent } from "../memory/local/events.js";
+import { type AppendEventOptions, type AppendResult, appendEvent } from "../memory/local/events.js";
 import { canonicalJson, sha256 } from "../shared/hash.js";
 import type { SearchResponse } from "./engine.js";
 
@@ -84,6 +84,7 @@ export function recordSearchUsage(
   db: DatabaseSync,
   sample: SearchUsageSample,
   options: RecordSearchUsageOptions,
+  appendOptions?: AppendEventOptions,
 ): AppendResult {
   const sessionId = sample.sessionId ?? options.sessionId;
   const contentHash = sha256(
@@ -100,36 +101,40 @@ export function recordSearchUsage(
       degraded: sample.degraded,
     }),
   );
-  return appendEvent(db, {
-    type: SEARCH_USAGE_EVENT_TYPE,
-    source: { client: options.client },
-    ...(sessionId !== undefined ? { sessionId } : {}),
-    scopeKey: sample.scopeKey,
-    trust: "T1",
-    occurredAt: sample.at,
-    externalId: [
-      sample.queryHash,
-      sample.at,
-      sample.hits,
-      sample.noAnswer ? 1 : 0,
-      sample.truncated ? 1 : 0,
-    ].join(":"),
-    contentHash,
-    payload: {
-      queryHash: sample.queryHash,
-      hitIds: sample.hitIds,
-      hits: sample.hits,
-      noAnswer: sample.noAnswer,
-      truncated: sample.truncated,
-      tokensUsed: sample.tokensUsed,
-      ...(sample.budgetTokens !== undefined ? { budgetTokens: sample.budgetTokens } : {}),
-      arms: sample.arms,
-      degraded: sample.degraded,
+  return appendEvent(
+    db,
+    {
+      type: SEARCH_USAGE_EVENT_TYPE,
+      source: { client: options.client },
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      scopeKey: sample.scopeKey,
+      trust: "T1",
+      occurredAt: sample.at,
+      externalId: [
+        sample.queryHash,
+        sample.at,
+        sample.hits,
+        sample.noAnswer ? 1 : 0,
+        sample.truncated ? 1 : 0,
+      ].join(":"),
+      contentHash,
+      payload: {
+        queryHash: sample.queryHash,
+        hitIds: sample.hitIds,
+        hits: sample.hits,
+        noAnswer: sample.noAnswer,
+        truncated: sample.truncated,
+        tokensUsed: sample.tokensUsed,
+        ...(sample.budgetTokens !== undefined ? { budgetTokens: sample.budgetTokens } : {}),
+        arms: sample.arms,
+        degraded: sample.degraded,
+      },
+      // Metadata derived from the query (hash, ids, counts): no text is stored,
+      // so no detector applies. The source query may itself be D2; this record is D1.
+      redaction: { applied: false, detectors: [], fields: [], classification: "D1" },
     },
-    // Metadata derived from the query (hash, ids, counts): no text is stored,
-    // so no detector applies. The source query may itself be D2; this record is D1.
-    redaction: { applied: false, detectors: [], fields: [], classification: "D1" },
-  });
+    appendOptions,
+  );
 }
 
 export interface ReadSearchUsageFilter {

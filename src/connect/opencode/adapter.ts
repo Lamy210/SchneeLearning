@@ -262,7 +262,7 @@ export function handleOpencodeHook(
   adapter: ClientAdapter,
   raw: unknown,
   runtime: HookRuntime,
-  options: { maxAttempts?: number } = {},
+  options: { maxAttempts?: number; maxPayloadBytes?: number } = {},
 ): HookOutcome {
   try {
     const object = asObject(raw);
@@ -289,6 +289,9 @@ export function handleOpencodeHook(
 
     return registerEventHook(adapter, raw, runtime, {
       ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+      ...(options.maxPayloadBytes !== undefined
+        ? { maxPayloadBytes: options.maxPayloadBytes }
+        : {}),
       warning: `unknown or unsupported event: ${hook ?? "missing event name"}`,
     });
   } catch (error) {
