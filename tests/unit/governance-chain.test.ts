@@ -8,7 +8,7 @@ import {
   subjectGovernanceState,
   verifyGovernanceChain,
 } from "../../src/governance/chain.js";
-import { approvalRecordPath } from "../../src/memory/git/paths.js";
+import { approvalRecordPath, revocationRecordPath } from "../../src/memory/git/paths.js";
 import type { ApprovalRecord } from "../../src/shared/schemas.js";
 
 let dir: string | undefined;
@@ -140,5 +140,170 @@ describe("governance chain", () => {
         rationale: "token=ghp_1234567890abcdefghijklmnop",
       }),
     ).toThrow(/D3/);
+  });
+
+  it("returns approved when contentHash matches the approval subject (GOV-003)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+      }),
+    ).toBe("approved");
+  });
+
+  it("returns none when contentHash differs from the approval subject (GOV-003)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: "c".repeat(64),
+      }),
+    ).toBe("none");
+  });
+
+  it("returns none when contentHash is omitted for an approval check (GOV-003 strict)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+      }),
+    ).toBe("none");
+  });
+
+  it("applies revocation regardless of contentHash (GOV-003)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    appendRevocationRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: SUBJECT.id, version: 1 },
+      reasonCode: "obsolete",
+      reason: "superseded by newer guidance",
+      revokedBy: { type: "human", id: "human-1", principalId: "pr_local" },
+      createdAt: "2026-12-18T04:01:00.000Z",
+      scopeKey: SCOPE,
+    });
+    // Even with matching contentHash, revocation wins
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+      }),
+    ).toBe("revoked");
+    // Even with different contentHash, revocation still applies
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: "z".repeat(64),
+      }),
+    ).toBe("revoked");
+  });
+
+  // Task 2.4: field tampering, deletion, reorder, approval/revocation conflict
+  it("detects prevHash tampering in a chain entry (task 2.4)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    const second = appendApprovalRecord(
+      dir as string,
+      approvalDraft({ id: "ap_00000000000000000000000002" }),
+    );
+    const path = approvalRecordPath(dir as string, SCOPE, second.id);
+    const tampered = JSON.parse(readFileSync(path, "utf8")) as ApprovalRecord;
+    tampered.prevHash = "f".repeat(64);
+    writeFileSync(path, `${JSON.stringify(tampered, null, 2)}\n`);
+    const result = verifyGovernanceChain(dir as string, SCOPE);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes("prevHash mismatch"))).toBe(true);
+  });
+
+  it("detects intermediate record deletion via chain gap (task 2.4)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    const first = appendApprovalRecord(dir as string, approvalDraft());
+    appendApprovalRecord(dir as string, approvalDraft({ id: "ap_00000000000000000000000002" }));
+    appendApprovalRecord(dir as string, approvalDraft({ id: "ap_00000000000000000000000003" }));
+    // Delete the middle record
+    const middlePath = approvalRecordPath(dir as string, SCOPE, "ap_00000000000000000000000002");
+    rmSync(middlePath);
+    const result = verifyGovernanceChain(dir as string, SCOPE);
+    expect(result.ok).toBe(false);
+    // The third record's prevHash no longer matches any existing record's hash
+    expect(result.errors.some((e) => e.includes("prevHash mismatch"))).toBe(true);
+  });
+
+  it("detects reordered records via prevHash chain break (task 2.4)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    const second = appendApprovalRecord(
+      dir as string,
+      approvalDraft({ id: "ap_00000000000000000000000002" }),
+    );
+    // Tamper chainPosition to simulate reorder without changing file names
+    const path = approvalRecordPath(dir as string, SCOPE, second.id);
+    const tampered = JSON.parse(readFileSync(path, "utf8")) as ApprovalRecord;
+    tampered.chainPosition = 0;
+    writeFileSync(path, `${JSON.stringify(tampered, null, 2)}\n`);
+    const result = verifyGovernanceChain(dir as string, SCOPE);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes("chainPosition"))).toBe(true);
+  });
+
+  it("revocation wins when approval and revocation conflict for same subject (task 2.4 / GOV-004)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    // Approval first, then revocation at next chain position
+    appendApprovalRecord(dir as string, approvalDraft());
+    appendRevocationRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: SUBJECT.id, version: 1 },
+      reasonCode: "security",
+      reason: "compromised knowledge",
+      revokedBy: { type: "human", id: "human-1", principalId: "pr_local" },
+      createdAt: "2026-12-18T04:01:00.000Z",
+      scopeKey: SCOPE,
+    });
+    // Even with correct contentHash, revocation takes priority
+    const state = subjectGovernanceState(dir as string, SCOPE, {
+      type: "knowledge",
+      id: SUBJECT.id,
+      version: 1,
+      contentHash: SUBJECT.contentHash,
+    });
+    expect(state).toBe("revoked");
+  });
+
+  it("approval after revocation does not override revocation (task 2.4 / GOV-004)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    // Revocation first
+    appendRevocationRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: SUBJECT.id, version: 1 },
+      reasonCode: "obsolete",
+      reason: "outdated",
+      revokedBy: { type: "human", id: "human-1", principalId: "pr_local" },
+      createdAt: "2026-12-18T04:00:00.000Z",
+      scopeKey: SCOPE,
+    });
+    // Then approval at later chain position
+    appendApprovalRecord(dir as string, approvalDraft());
+    // GOV-004: revocation takes priority regardless of chain order
+    const state = subjectGovernanceState(dir as string, SCOPE, {
+      type: "knowledge",
+      id: SUBJECT.id,
+      version: 1,
+      contentHash: SUBJECT.contentHash,
+    });
+    expect(state).toBe("revoked");
   });
 });

@@ -58,6 +58,7 @@ export function searchIndexStatus(
     type: "knowledge",
     id: record.id,
     version: record.version,
+    contentHash: record.contentHash,
   });
   if (governed === "revoked" || record.status === "revoked") return "revoked";
   if (record.status !== "active") return "quarantined";

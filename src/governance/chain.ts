@@ -149,11 +149,12 @@ export function appendRevocationRecord(cwd: string, draft: RevocationDraft): Rev
   return record;
 }
 
-/** Returns the latest decision for a subject, revocations taking precedence. */
+/** Returns the latest decision for a subject, revocations taking precedence.
+ *  Approvals require exact contentHash match (GOV-003); revocations match by id+version only. */
 export function subjectGovernanceState(
   cwd: string,
   scopeKey: string,
-  subject: { type: string; id: string; version?: number },
+  subject: { type: string; id: string; version?: number; contentHash?: string },
   options: { now?: () => Date } = {},
 ): "approved" | "revoked" | "none" {
   const entries = loadGovernanceChain(cwd, scopeKey);
@@ -163,7 +164,7 @@ export function subjectGovernanceState(
   const nowMs = (options.now ?? (() => new Date()))().getTime();
   let state: "approved" | "revoked" | "none" = "none";
   for (const entry of entries) {
-    const subjectMatch = (() => {
+    const baseMatch = (() => {
       const s = entry.record.subject;
       if (s.type !== subject.type || s.id !== subject.id) return false;
       const recordVersion = "version" in s ? s.version : undefined;
@@ -177,19 +178,27 @@ export function subjectGovernanceState(
       }
       return true;
     })();
-    if (!subjectMatch) continue;
-    if (entry.kind === "revocation") state = "revoked";
-    if (entry.kind === "approval") {
-      const approval = entry.record as ApprovalRecord;
-      if (approval.decision === "rejected") {
-        state = "none";
-        continue;
-      }
-      if (approval.decision === "approved") {
-        const expiresMs = Date.parse(approval.expiresAt);
-        if (Number.isNaN(expiresMs) || expiresMs <= nowMs) continue;
-        state = "approved";
-      }
+    if (!baseMatch) continue;
+    if (entry.kind === "revocation") {
+      state = "revoked";
+      continue;
+    }
+    // GOV-004: a revocation for this subject always wins, even when a later
+    // approval exists (order in the chain must not resurrect the subject).
+    if (state === "revoked") continue;
+    // GOV-003: approvals are bound to contentHash
+    const approval = entry.record as ApprovalRecord;
+    if (subject.contentHash === undefined || approval.subject.contentHash !== subject.contentHash) {
+      continue;
+    }
+    if (approval.decision === "rejected") {
+      state = "none";
+      continue;
+    }
+    if (approval.decision === "approved") {
+      const expiresMs = Date.parse(approval.expiresAt);
+      if (Number.isNaN(expiresMs) || expiresMs <= nowMs) continue;
+      state = "approved";
     }
   }
   return state;

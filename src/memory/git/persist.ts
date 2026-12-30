@@ -113,19 +113,6 @@ export function writeProposedLessonFromCandidate(
   });
 
   const knowledgeId = knowledgeIdFromCandidate(input.candidateId);
-  const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
-    type: "knowledge",
-    id: knowledgeId,
-    version: 1,
-  });
-  if (governed === "revoked") {
-    return {
-      knowledgeId,
-      outcome: "skipped",
-      reason: "subject revoked; ingest will not revive",
-    };
-  }
-
   const now = input.now ?? new Date().toISOString();
   const classification = classificationForRecord(input.config, input.eventClassifications);
   const language = detectLanguage(input.text);
@@ -172,6 +159,19 @@ export function writeProposedLessonFromCandidate(
     updatedAt: now,
   };
   const contentHash = knowledgeRecordContentHash(bodyWithoutHash);
+  const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
+    type: "knowledge",
+    id: knowledgeId,
+    version: 1,
+    contentHash,
+  });
+  if (governed === "revoked") {
+    return {
+      knowledgeId,
+      outcome: "skipped",
+      reason: "subject revoked; ingest will not revive",
+    };
+  }
   const existing = existingRecordAtVersion(input.cwd, knowledgeId, 1);
   if (existing) {
     if (existing.status === "revoked") {
