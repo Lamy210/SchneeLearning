@@ -8,7 +8,7 @@ import {
   subjectGovernanceState,
   verifyGovernanceChain,
 } from "../../src/governance/chain.js";
-import { approvalRecordPath, revocationRecordPath } from "../../src/memory/git/paths.js";
+import { approvalRecordPath } from "../../src/memory/git/paths.js";
 import type { ApprovalRecord } from "../../src/shared/schemas.js";
 
 let dir: string | undefined;
@@ -231,7 +231,7 @@ describe("governance chain", () => {
 
   it("detects intermediate record deletion via chain gap (task 2.4)", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
-    const first = appendApprovalRecord(dir as string, approvalDraft());
+    const _first = appendApprovalRecord(dir as string, approvalDraft());
     appendApprovalRecord(dir as string, approvalDraft({ id: "ap_00000000000000000000000002" }));
     appendApprovalRecord(dir as string, approvalDraft({ id: "ap_00000000000000000000000003" }));
     // Delete the middle record
@@ -305,5 +305,72 @@ describe("governance chain", () => {
       contentHash: SUBJECT.contentHash,
     });
     expect(state).toBe("revoked");
+  });
+
+  // Task 2.5: manifestDigest binding (GOV-011)
+  it("returns approved when manifestDigest matches the approval subject (GOV-011)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+        manifestDigest: SUBJECT.manifestDigest,
+      }),
+    ).toBe("approved");
+  });
+
+  it("returns none when manifestDigest differs from the approval subject (GOV-011)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+        manifestDigest: "c".repeat(64),
+      }),
+    ).toBe("none");
+  });
+
+  it("ignores manifestDigest when not provided for backward compatibility (GOV-011)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    // Without manifestDigest, only contentHash is checked (existing behavior)
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+      }),
+    ).toBe("approved");
+  });
+
+  it("applies revocation regardless of manifestDigest (GOV-011)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-"));
+    appendApprovalRecord(dir as string, approvalDraft());
+    appendRevocationRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: SUBJECT.id, version: 1 },
+      reasonCode: "security",
+      reason: "compromised",
+      revokedBy: { type: "human", id: "human-1", principalId: "pr_local" },
+      createdAt: "2026-12-18T04:01:00.000Z",
+      scopeKey: SCOPE,
+    });
+    // Even with matching manifestDigest, revocation wins
+    expect(
+      subjectGovernanceState(dir as string, SCOPE, {
+        type: "knowledge",
+        id: SUBJECT.id,
+        version: 1,
+        contentHash: SUBJECT.contentHash,
+        manifestDigest: SUBJECT.manifestDigest,
+      }),
+    ).toBe("revoked");
   });
 });

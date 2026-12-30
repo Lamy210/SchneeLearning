@@ -150,11 +150,18 @@ export function appendRevocationRecord(cwd: string, draft: RevocationDraft): Rev
 }
 
 /** Returns the latest decision for a subject, revocations taking precedence.
- *  Approvals require exact contentHash match (GOV-003); revocations match by id+version only. */
+ *  Approvals require exact contentHash match (GOV-003) and manifestDigest match
+ *  (GOV-011) when provided; revocations match by id+version only. */
 export function subjectGovernanceState(
   cwd: string,
   scopeKey: string,
-  subject: { type: string; id: string; version?: number; contentHash?: string },
+  subject: {
+    type: string;
+    id: string;
+    version?: number;
+    contentHash?: string;
+    manifestDigest?: string;
+  },
   options: { now?: () => Date } = {},
 ): "approved" | "revoked" | "none" {
   const entries = loadGovernanceChain(cwd, scopeKey);
@@ -189,6 +196,13 @@ export function subjectGovernanceState(
     // GOV-003: approvals are bound to contentHash
     const approval = entry.record as ApprovalRecord;
     if (subject.contentHash === undefined || approval.subject.contentHash !== subject.contentHash) {
+      continue;
+    }
+    // GOV-011: approvals are bound to manifestDigest when provided
+    if (
+      subject.manifestDigest !== undefined &&
+      approval.subject.manifestDigest !== subject.manifestDigest
+    ) {
       continue;
     }
     if (approval.decision === "rejected") {

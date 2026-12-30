@@ -7,7 +7,11 @@ import { runInit } from "../../src/cli/commands/init.js";
 import { appendApprovalRecord } from "../../src/governance/chain.js";
 import { advanceGovernanceWatermark } from "../../src/governance/watermark.js";
 import { atomicWriteJson } from "../../src/memory/git/atomic.js";
-import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
+import {
+  computeKnowledgeArtifactDigest,
+  computeKnowledgeManifestDigest,
+  knowledgeRecordContentHash,
+} from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
 import { syncGitKnowledgeToIndex } from "../../src/memory/git/sync.js";
 import { migrate, openDatabase } from "../../src/memory/local/db.js";
@@ -29,7 +33,6 @@ describe("schnee sync", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-sync-"));
     runInit({ cwd: dir });
 
-    const manifestDigest = "c".repeat(64);
     const withoutHash = {
       schemaVersion: 1 as const,
       id: KN_ID,
@@ -65,6 +68,17 @@ describe("schnee sync", () => {
       classification: "D1" as const,
     };
     const contentHash = knowledgeRecordContentHash(withoutHash);
+    const artifactDigest = computeKnowledgeArtifactDigest({
+      statement: withoutHash.statement,
+      text: { normalized: withoutHash.text.normalized },
+    });
+    const computedManifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+      scopeKey: SCOPE,
+      classification: withoutHash.classification,
+      risk: withoutHash.risk,
+      appliesWhen: [],
+      notAppliesWhen: [],
+    });
     const approval = appendApprovalRecord(dir as string, {
       schemaVersion: 1,
       subject: {
@@ -72,7 +86,7 @@ describe("schnee sync", () => {
         id: KN_ID,
         version: 1,
         contentHash,
-        manifestDigest,
+        manifestDigest: computedManifestDigest,
       },
       approvalEpoch: 0,
       decision: "approved",

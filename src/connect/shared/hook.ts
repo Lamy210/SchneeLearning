@@ -1,4 +1,4 @@
-import { type AppendEventInput, type AppendEventOptions } from "../../memory/local/events.js";
+import type { AppendEventInput, AppendEventOptions } from "../../memory/local/events.js";
 import type { EnqueueJobInput } from "../../memory/local/jobs.js";
 import { canonicalEventKey } from "../../shared/event-key.js";
 import type { ClientAdapter } from "../contract/types.js";

@@ -14,6 +14,8 @@ type Classification = z.infer<typeof classificationSchema>;
 import { assertPersistableJson, atomicWriteJson } from "./atomic.js";
 import {
   assertKnowledgeContentHash,
+  computeKnowledgeArtifactDigest,
+  computeKnowledgeManifestDigest,
   knowledgeRecordContentHash,
   readKnowledgeRecord,
 } from "./knowledge.js";
@@ -159,11 +161,23 @@ export function writeProposedLessonFromCandidate(
     updatedAt: now,
   };
   const contentHash = knowledgeRecordContentHash(bodyWithoutHash);
+  const artifactDigest = computeKnowledgeArtifactDigest({
+    statement: bodyWithoutHash.statement,
+    text: { normalized: normalizeForMatching(input.text) },
+  });
+  const manifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+    scopeKey: input.scopeKey,
+    classification,
+    risk: bodyWithoutHash.risk,
+    appliesWhen: [],
+    notAppliesWhen: [],
+  });
   const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
     type: "knowledge",
     id: knowledgeId,
     version: 1,
     contentHash,
+    manifestDigest,
   });
   if (governed === "revoked") {
     return {
