@@ -55,8 +55,10 @@ function verifyLinkage(entries: readonly ChainEntry[]): ChainVerification {
     prevHashCounts.set(entry.record.prevHash, count + 1);
   }
   for (const [hash, count] of prevHashCounts) {
-    if (count > 1 && hash !== null) {
-      errors.push(`divergent chain: ${count} records share prevHash ${hash}`);
+    // Two records sharing any parent — including null (two geneses) — are a
+    // fork. GOV-002 requires verification to fail without auto-repair.
+    if (count > 1) {
+      errors.push(`divergent chain: ${count} records share prevHash ${hash ?? "null"}`);
     }
   }
   for (let index = 0; index < entries.length; index += 1) {

@@ -87,48 +87,67 @@ export function readKnowledgeRecord(path: string): KnowledgeRecord {
   return record;
 }
 
+/** A detected divergence among knowledge records sharing the same id+version. */
+export interface KnowledgeDivergence {
+  id: string;
+  version: number;
+  /** Absolute paths of all files claiming this id+version. */
+  paths: string[];
+  /** Distinct contentHash values found across those files (>1 means conflict). */
+  distinctHashes: number;
+}
+
 /**
- * Detects divergent knowledge records: multiple files for the same id+version.
- * This can happen after a Git merge that preserved both branches' copies.
- * Returns an array of `{ id, version, paths }` for each conflicting set.
+ * Detects divergent knowledge records by reading each file's id/version/contentHash.
+ *
+ * Unlike path-based grouping, this catches real Git-merge divergence where two
+ * branches wrote different content for the same logical record but the filesystem
+ * kept both under slightly different names or directories.
+ *
+ * Records that fail to parse are silently skipped (they surface as sync errors).
  */
-export function detectDivergentKnowledgeRecords(
-  cwd: string,
-): { id: string; version: number; paths: string[] }[] {
+export function detectDivergentKnowledgeRecords(cwd: string): KnowledgeDivergence[] {
   const root = resolveSchneePath(cwd, "knowledge");
   if (!existsSync(root)) return [];
-  const byKey = new Map<string, string[]>();
+
+  // Group by content-level identity, not path-derived identity.
+  const byKey = new Map<string, { paths: Set<string>; hashes: Set<string> }>();
+
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith(".json")) {
-        // Path layout: .schnee/knowledge/<kind>/<id>/<version>.json
-        const rel = full.slice(root.length + 1).split("/");
-        // rel = [<kind>, <id>, <version>.json]
-        if (rel.length >= 3) {
-          const id = rel[1];
-          const versionStr = rel[2]?.replace(/\.json$/, "");
-          const version = Number.parseInt(versionStr ?? "", 10);
-          if (id !== undefined && Number.isFinite(version)) {
-            const key = `${id}@${version}`;
-            const existing = byKey.get(key) ?? [];
-            existing.push(full);
-            byKey.set(key, existing);
-          }
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".json")) {
+        try {
+          const raw = JSON.parse(readFileSync(full, "utf8")) as unknown;
+          const record = knowledgeRecordSchema.parse(raw);
+          const key = `${record.id}@${record.version}`;
+          const bucket = byKey.get(key) ?? { paths: new Set<string>(), hashes: new Set<string>() };
+          bucket.paths.add(full);
+          bucket.hashes.add(record.contentHash);
+          byKey.set(key, bucket);
+        } catch {
+          // Unparseable or invalid records are not divergence — they will
+          // surface as errors when sync tries to read them.
         }
       }
     }
   };
   walk(root);
-  const divergent: { id: string; version: number; paths: string[] }[] = [];
-  for (const [key, paths] of byKey) {
-    if (paths.length > 1) {
+
+  const divergent: KnowledgeDivergence[] = [];
+  for (const [key, bucket] of byKey) {
+    // Divergence: more than one file claims the same id+version AND they
+    // disagree on content (different contentHash). If all copies share the
+    // same hash it is a benign duplicate, not a conflict.
+    if (bucket.paths.size > 1 && bucket.hashes.size > 1) {
       const atIndex = key.lastIndexOf("@");
       divergent.push({
         id: key.slice(0, atIndex),
         version: Number.parseInt(key.slice(atIndex + 1), 10),
-        paths: paths.sort(),
+        paths: [...bucket.paths].sort(),
+        distinctHashes: bucket.hashes.size,
       });
     }
   }

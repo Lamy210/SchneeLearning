@@ -10,7 +10,8 @@ import {
   verifyGovernanceChain,
 } from "../../src/governance/chain.js";
 import { approvalRecordPath } from "../../src/memory/git/paths.js";
-import type { ApprovalRecord } from "../../src/shared/schemas.js";
+import { canonicalJson } from "../../src/shared/hash.js";
+import { type ApprovalRecord, approvalRecordSchema } from "../../src/shared/schemas.js";
 
 let dir: string | undefined;
 const SCOPE = "org-a__repo-a";
@@ -354,22 +355,21 @@ describe("governance chain", () => {
   // Task 3.3: divergent chain detection (GOV-002)
   it("detects divergent chain when two approvals share the same prevHash (task 3.3 / GOV-002)", () => {
     dir = mkdtempSync(join(tmpdir(), "schnee-gov-div-"));
-    const first = appendApprovalRecord(dir as string, approvalDraft());
-    // Manually write a second approval with the same prevHash as the first
-    const secondDraft = approvalDraft({ id: "ap_00000000000000000000000099" });
-    const _tail = first.hash;
+    // Write a valid genesis approval via the normal path.
+    appendApprovalRecord(dir as string, approvalDraft());
+    // Write a second genesis (chainPosition=0, prevHash=null) directly to disk.
+    // Two records sharing prevHash=null is a fork at the chain root (GOV-002).
+    const forkDraft = approvalDraft({ id: "ap_00000000000000000000000099" });
     const withoutHash = {
-      ...secondDraft,
-      chainPosition: 1,
-      prevHash: null, // Same prevHash as genesis → divergent
+      ...forkDraft,
+      chainPosition: 0,
+      prevHash: null,
     };
     const hash = approvalRecordHash(withoutHash);
-    const record = {
-      ...withoutHash,
-      hash,
-    };
-    const path = approvalRecordPath(dir as string, SCOPE, record.id);
-    writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
+    const record = { ...withoutHash, hash };
+    const parsed = approvalRecordSchema.parse(record);
+    const path = approvalRecordPath(dir as string, SCOPE, parsed.id);
+    writeFileSync(path, `${canonicalJson(parsed)}\n`);
     const result = verifyGovernanceChain(dir as string, SCOPE);
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes("divergent chain"))).toBe(true);

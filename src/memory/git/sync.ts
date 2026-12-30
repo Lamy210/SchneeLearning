@@ -53,11 +53,14 @@ export function syncGitKnowledgeToIndex(
   };
 
   // GOV-002 / Task 3.3: detect divergent records before syncing.
+  // Divergent records are excluded from indexing (no auto-resolution).
   const divergent = detectDivergentKnowledgeRecords(options.cwd);
+  const divergentIds = new Set<string>();
   for (const conflict of divergent) {
+    divergentIds.add(conflict.id);
     result.errors.push({
       path: conflict.paths[0] ?? "",
-      message: `divergent knowledge: ${conflict.id} v${conflict.version} has ${conflict.paths.length} files (${conflict.paths.join(", ")})`,
+      message: `divergent knowledge: ${conflict.id} v${conflict.version} has ${conflict.paths.length} conflicting files with ${conflict.distinctHashes} distinct hashes (${conflict.paths.join(", ")})`,
     });
   }
 
@@ -67,6 +70,11 @@ export function syncGitKnowledgeToIndex(
     result.scanned += 1;
     try {
       const record = readKnowledgeRecord(path);
+      // GOV-002 / Task 3.3: skip divergent records (no auto-resolution).
+      if (divergentIds.has(record.id)) {
+        result.skipped += 1;
+        continue;
+      }
       const scopeKey = recordScopeKey(record);
       if (options.scopeKey && scopeKey !== options.scopeKey) {
         result.skipped += 1;
