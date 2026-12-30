@@ -55,8 +55,12 @@ describe("cross-client sharing E2E (P1-18 §5.1)", () => {
       now: () => "2026-12-21T10:00:00.000Z",
     });
     const runtime = {
-      appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
-        const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
+      appendEventWithJob(
+        event: AppendEventInput,
+        job: EnqueueJobInput,
+        options?: { maxPayloadBytes?: number },
+      ) {
+        const retried = withBusyRetry(() => appendEventWithJob(db, event, job, options), 3);
         if (!retried.ok) throw new Error(retried.error);
         return retried.value;
       },
@@ -156,8 +160,12 @@ describe("cross-client sharing E2E (P1-18 §5.1)", () => {
       now: () => "2026-12-21T11:00:00.000Z",
     });
     const runtime = {
-      appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
-        const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
+      appendEventWithJob(
+        event: AppendEventInput,
+        job: EnqueueJobInput,
+        options?: { maxPayloadBytes?: number },
+      ) {
+        const retried = withBusyRetry(() => appendEventWithJob(db, event, job, options), 3);
         if (!retried.ok) throw new Error(retried.error);
         return retried.value;
       },

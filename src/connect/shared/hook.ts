@@ -1,4 +1,4 @@
-import type { AppendEventInput } from "../../memory/local/events.js";
+import { type AppendEventInput, type AppendEventOptions } from "../../memory/local/events.js";
 import type { EnqueueJobInput } from "../../memory/local/jobs.js";
 import { canonicalEventKey } from "../../shared/event-key.js";
 import type { ClientAdapter } from "../contract/types.js";
@@ -7,6 +7,7 @@ export interface HookRuntime {
   appendEventWithJob(
     event: AppendEventInput,
     job: EnqueueJobInput,
+    options?: AppendEventOptions,
   ): {
     event: { status: string; event: { eventKey: string } };
     job: { id: string; created: boolean };
@@ -48,7 +49,7 @@ export function registerEventHook(
   adapter: ClientAdapter,
   raw: unknown,
   runtime: HookRuntime,
-  options: { maxAttempts?: number; warning?: string } = {},
+  options: { maxAttempts?: number; warning?: string; maxPayloadBytes?: number } = {},
 ): HookOutcome {
   const event = adapter.events.normalize(raw);
   if (!event) {
@@ -74,8 +75,10 @@ export function registerEventHook(
       clientId: event.source.client,
     },
   };
+  const appendOptions: AppendEventOptions =
+    options.maxPayloadBytes !== undefined ? { maxPayloadBytes: options.maxPayloadBytes } : {};
   const result = withBusyRetry(
-    () => runtime.appendEventWithJob(event, job),
+    () => runtime.appendEventWithJob(event, job, appendOptions),
     options.maxAttempts ?? 3,
   );
   return {

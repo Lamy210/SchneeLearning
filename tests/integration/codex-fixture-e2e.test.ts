@@ -137,8 +137,12 @@ describe("Codex fixture E2E (CLNT-CX-037)", () => {
         now: () => NOW,
       });
       const runtime = {
-        appendEventWithJob(event: AppendEventInput, job: EnqueueJobInput) {
-          const retried = withBusyRetry(() => appendEventWithJob(db, event, job), 3);
+        appendEventWithJob(
+          event: AppendEventInput,
+          job: EnqueueJobInput,
+          options?: { maxPayloadBytes?: number },
+        ) {
+          const retried = withBusyRetry(() => appendEventWithJob(db, event, job, options), 3);
           if (!retried.ok) throw new Error(retried.error);
           return retried.value;
         },

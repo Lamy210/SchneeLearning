@@ -17,6 +17,8 @@ export interface LocalBackendOptions {
   sessionId?: string;
   /** Context budget recorded with the usage sample. */
   budgetTokens?: number;
+  /** LEARN-014: max serialized event payload size in UTF-8 bytes for usage events. */
+  maxEventPayloadBytes?: number;
   now?: () => string;
 }
 
@@ -51,6 +53,9 @@ export function createLocalBackend(options: LocalBackendOptions): McpBackend {
               client: "system",
               ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
             },
+            options.maxEventPayloadBytes !== undefined
+              ? { maxPayloadBytes: options.maxEventPayloadBytes }
+              : undefined,
           );
           if (result.status === "conflict") {
             console.error("usage: a different search was recorded for the same key");
