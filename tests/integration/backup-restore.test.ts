@@ -1,4 +1,13 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +17,7 @@ import { runDoctor } from "../../src/cli/commands/doctor.js";
 import { runInit } from "../../src/cli/commands/init.js";
 import { openDatabase } from "../../src/memory/local/db.js";
 import { appendEvent, countEvents } from "../../src/memory/local/events.js";
+import { activateKnowledgeWithApproval } from "../helpers/approve-knowledge-fixture.js";
 
 let dir: string | undefined;
 
@@ -155,5 +165,160 @@ describe("backup and restore (DATA-016)", () => {
     const report = runDoctor({ cwd: dir });
     expect(report.checks.find((check) => check.name === "wal")?.ok).toBe(true);
     expect(report.checks.find((check) => check.name === "disk")?.ok).toBe(true);
+  });
+
+  it("verifies governance chain after restore (GOV-009)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-backup-gov-"));
+    // Set up git repo with remote so repositoryScopeKey resolves.
+    execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir, stdio: "ignore" });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir, stdio: "ignore" },
+    );
+    runInit({ cwd: dir });
+    // Prevent SQLite files from being tracked by git.
+    writeFileSync(join(dir, ".gitignore"), ".schnee/local/\n");
+    execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
+
+    const scopeKey = "Lamy210__SchneeLearning";
+    const knId = "kn_00000000000000000000000030" as const;
+    const record = {
+      schemaVersion: 1 as const,
+      id: knId,
+      kind: "lesson" as const,
+      scope: { level: "repository" as const, orgId: "Lamy210", repoId: "SchneeLearning" },
+      generatedBy: { principalId: "pr_local" },
+      title: "GOV-009 test",
+      statement: "backup governance verification",
+      confidence: 0.75,
+      risk: "R0" as const,
+      status: "proposed" as const,
+      approvalEpoch: 0,
+      version: 1,
+      supersedes: [] as string[],
+      related: [] as string[],
+      contradicts: [] as string[],
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000001" }],
+      durability: "persistent" as const,
+      sourceEvents: [] as string[],
+      text: {
+        original: "backup governance verification",
+        normalized: "backup governance verification",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: [] as string[],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+      classification: "D0" as const,
+      contentHash: "a".repeat(64),
+    };
+
+    activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey,
+      record,
+      advanceWatermark: true,
+    });
+
+    // Commit governance files so they survive backup/restore.
+    execFileSync("git", ["add", ".schnee/governance/"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["add", ".schnee/knowledge/"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "add approved knowledge"], { cwd: dir, stdio: "ignore" });
+
+    const backup = runBackup({ cwd: dir });
+    const result = runRestore({ cwd: dir, file: backup.path, yes: true });
+    expect(result.restored).toBe(true);
+    expect(result.governanceVerification).toBeDefined();
+    expect(result.governanceVerification!.ok).toBe(true);
+    expect(result.governanceVerification!.scopeKey).toBe(scopeKey);
+  });
+
+  it("reports governance chain warning on restore when chain is invalid (GOV-009)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-backup-gov-bad-"));
+    execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir, stdio: "ignore" });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir, stdio: "ignore" },
+    );
+    runInit({ cwd: dir });
+    writeFileSync(join(dir, ".gitignore"), ".schnee/local/\n");
+    execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
+
+    const scopeKey = "Lamy210__SchneeLearning";
+    const knId = "kn_00000000000000000000000031" as const;
+    const record = {
+      schemaVersion: 1 as const,
+      id: knId,
+      kind: "lesson" as const,
+      scope: { level: "repository" as const, orgId: "Lamy210", repoId: "SchneeLearning" },
+      generatedBy: { principalId: "pr_local" },
+      title: "GOV-009 tamper test",
+      statement: "governance chain tampered",
+      confidence: 0.75,
+      risk: "R0" as const,
+      status: "proposed" as const,
+      approvalEpoch: 0,
+      version: 1,
+      supersedes: [] as string[],
+      related: [] as string[],
+      contradicts: [] as string[],
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000002" }],
+      durability: "persistent" as const,
+      sourceEvents: [] as string[],
+      text: {
+        original: "governance chain tampered",
+        normalized: "governance chain tampered",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: [] as string[],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+      classification: "D0" as const,
+      contentHash: "b".repeat(64),
+    };
+
+    activateKnowledgeWithApproval({
+      cwd: dir,
+      scopeKey,
+      record,
+      advanceWatermark: true,
+    });
+
+    execFileSync("git", ["add", ".schnee/governance/"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["add", ".schnee/knowledge/"], { cwd: dir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "add approved knowledge"], { cwd: dir, stdio: "ignore" });
+
+    const backup = runBackup({ cwd: dir });
+
+    // Tamper the governance chain by modifying an approval hash.
+    const govDir = join(dir, ".schnee", "governance", scopeKey, "approvals");
+    const files = readdirSync(govDir).filter((f) => f.endsWith(".json"));
+    const firstFile = join(govDir, files[0]!);
+    const raw = JSON.parse(readFileSync(firstFile, "utf8")) as Record<string, unknown>;
+    raw.hash = "0".repeat(64); // break the hash linkage
+    writeFileSync(firstFile, JSON.stringify(raw));
+
+    // Restore still succeeds, but governance verification should fail.
+    const result = runRestore({ cwd: dir, file: backup.path, yes: true });
+    expect(result.restored).toBe(true);
+    expect(result.governanceVerification).toBeDefined();
+    expect(result.governanceVerification!.ok).toBe(false);
+    expect(result.governanceVerification!.errors.length).toBeGreaterThan(0);
   });
 });
