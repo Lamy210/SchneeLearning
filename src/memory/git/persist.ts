@@ -14,6 +14,8 @@ type Classification = z.infer<typeof classificationSchema>;
 import { assertPersistableJson, atomicWriteJson } from "./atomic.js";
 import {
   assertKnowledgeContentHash,
+  computeKnowledgeArtifactDigest,
+  computeKnowledgeManifestDigest,
   knowledgeRecordContentHash,
   readKnowledgeRecord,
 } from "./knowledge.js";
@@ -113,19 +115,6 @@ export function writeProposedLessonFromCandidate(
   });
 
   const knowledgeId = knowledgeIdFromCandidate(input.candidateId);
-  const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
-    type: "knowledge",
-    id: knowledgeId,
-    version: 1,
-  });
-  if (governed === "revoked") {
-    return {
-      knowledgeId,
-      outcome: "skipped",
-      reason: "subject revoked; ingest will not revive",
-    };
-  }
-
   const now = input.now ?? new Date().toISOString();
   const classification = classificationForRecord(input.config, input.eventClassifications);
   const language = detectLanguage(input.text);
@@ -172,6 +161,31 @@ export function writeProposedLessonFromCandidate(
     updatedAt: now,
   };
   const contentHash = knowledgeRecordContentHash(bodyWithoutHash);
+  const artifactDigest = computeKnowledgeArtifactDigest({
+    statement: bodyWithoutHash.statement,
+    text: { normalized: normalizeForMatching(input.text) },
+  });
+  const manifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+    scopeKey: input.scopeKey,
+    classification,
+    risk: bodyWithoutHash.risk,
+    appliesWhen: [],
+    notAppliesWhen: [],
+  });
+  const governed = subjectGovernanceState(input.cwd, input.scopeKey, {
+    type: "knowledge",
+    id: knowledgeId,
+    version: 1,
+    contentHash,
+    manifestDigest,
+  });
+  if (governed === "revoked") {
+    return {
+      knowledgeId,
+      outcome: "skipped",
+      reason: "subject revoked; ingest will not revive",
+    };
+  }
   const existing = existingRecordAtVersion(input.cwd, knowledgeId, 1);
   if (existing) {
     if (existing.status === "revoked") {

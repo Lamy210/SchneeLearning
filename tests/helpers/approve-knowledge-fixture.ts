@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { appendApprovalRecord } from "../../src/governance/chain.js";
 import { advanceGovernanceWatermark } from "../../src/governance/watermark.js";
 import { atomicWriteJson } from "../../src/memory/git/atomic.js";
-import { knowledgeRecordContentHash } from "../../src/memory/git/knowledge.js";
+import {
+  computeKnowledgeArtifactDigest,
+  computeKnowledgeManifestDigest,
+  knowledgeRecordContentHash,
+} from "../../src/memory/git/knowledge.js";
 import { knowledgeRecordPath } from "../../src/memory/git/paths.js";
 import type { KnowledgeRecord } from "../../src/shared/schemas.js";
 
@@ -31,6 +35,18 @@ export function activateKnowledgeWithApproval(
     updatedAt: now,
   };
   const contentHash = knowledgeRecordContentHash(bodyWithoutHash);
+  const artifactDigest = computeKnowledgeArtifactDigest({
+    statement: bodyWithoutHash.statement,
+    text: { normalized: bodyWithoutHash.text.normalized },
+  });
+  const scopeKey = input.scopeKey;
+  const manifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+    scopeKey,
+    classification: bodyWithoutHash.classification,
+    risk: bodyWithoutHash.risk,
+    appliesWhen: bodyWithoutHash.applicability?.appliesWhen ?? [],
+    notAppliesWhen: bodyWithoutHash.applicability?.notAppliesWhen ?? [],
+  });
   const approval = appendApprovalRecord(input.cwd, {
     schemaVersion: 1,
     subject: {
@@ -38,7 +54,7 @@ export function activateKnowledgeWithApproval(
       id: input.record.id,
       version: input.record.version,
       contentHash,
-      manifestDigest: contentHash,
+      manifestDigest,
     },
     approvalEpoch: input.approvalEpoch ?? 0,
     decision: "approved",

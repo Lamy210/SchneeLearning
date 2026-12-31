@@ -9,10 +9,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { canonicalJson } from "../../shared/hash.js";
 import { scrubSecrets } from "../../shared/scrub.js";
 
 export function assertPersistableJson(value: unknown): void {
-  const raw = JSON.stringify(value);
+  const raw = canonicalJson(value);
   if (scrubSecrets(raw) !== raw) {
     throw new Error("D3: secret-like content must not be written to Git memory");
   }
@@ -24,7 +25,7 @@ export function atomicWriteJson(path: string, value: unknown): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  const body = `${JSON.stringify(value, null, 2)}\n`;
+  const body = `${canonicalJson(value)}\n`;
   writeFileSync(tmp, body, { mode: 0o600 });
   const fd = openSync(tmp, "r+");
   try {

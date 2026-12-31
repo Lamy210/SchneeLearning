@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { SearchEngine } from "../../retrieval/engine.js";
 import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { repositoryScopeKey } from "../../shared/scope.js";
-import { listKnowledgeRecordPaths, readKnowledgeRecord, searchIndexStatus } from "./knowledge.js";
+import {
+  detectDivergentKnowledgeRecords,
+  listKnowledgeRecordPaths,
+  readKnowledgeRecord,
+  searchIndexStatus,
+} from "./knowledge.js";
 
 export interface SyncOptions {
   cwd: string;
@@ -47,12 +52,29 @@ export function syncGitKnowledgeToIndex(
     errors: [],
   };
 
+  // GOV-002 / Task 3.3: detect divergent records before syncing.
+  // Divergent records are excluded from indexing (no auto-resolution).
+  const divergent = detectDivergentKnowledgeRecords(options.cwd);
+  const divergentIds = new Set<string>();
+  for (const conflict of divergent) {
+    divergentIds.add(conflict.id);
+    result.errors.push({
+      path: conflict.paths[0] ?? "",
+      message: `divergent knowledge: ${conflict.id} v${conflict.version} has ${conflict.paths.length} conflicting files with ${conflict.distinctHashes} distinct hashes (${conflict.paths.join(", ")})`,
+    });
+  }
+
   const syncedIds = new Set<string>();
   const paths = listKnowledgeRecordPaths(options.cwd);
   for (const path of paths) {
     result.scanned += 1;
     try {
       const record = readKnowledgeRecord(path);
+      // GOV-002 / Task 3.3: skip divergent records (no auto-resolution).
+      if (divergentIds.has(record.id)) {
+        result.skipped += 1;
+        continue;
+      }
       const scopeKey = recordScopeKey(record);
       if (options.scopeKey && scopeKey !== options.scopeKey) {
         result.skipped += 1;
