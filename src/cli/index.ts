@@ -132,6 +132,16 @@ restoreCommand.action(() => {
     }
     console.log(`restored: ${file}`);
     if (result.safetyBackup) console.log(`previous database backed up to ${result.safetyBackup}`);
+    if (result.governanceVerification) {
+      const gv = result.governanceVerification;
+      if (gv.ok) {
+        console.log(`governance chain verified for ${gv.scopeKey}`);
+      } else {
+        console.warn(
+          `warning: governance chain invalid for ${gv.scopeKey}: ${gv.errors.join("; ")}`,
+        );
+      }
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
