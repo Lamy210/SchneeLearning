@@ -7,7 +7,6 @@ import {
   approvalRecordPath,
   governanceScopeDir,
   revocationRecordPath,
-  schneeRoot,
 } from "../memory/git/paths.js";
 import { newId } from "../shared/ids.js";
 import {
@@ -101,10 +100,57 @@ export function verifyGovernanceChain(cwd: string, scopeKey: string): ChainVerif
 }
 
 /**
+ * Updates the governance ref for a scope using CAS (Compare-And-Swap).
+ * Throws if the current ref value does not match `expectedOldOid` (GOV-002 / GOV-012).
+ *
+ * @param expectedOldOid - The expected current value of the ref. Pass `undefined`
+ *   or `null` to assert the ref does not yet exist (creation).
+ */
+export function updateGovernanceRef(
+  cwd: string,
+  scopeKey: string,
+  newOid: string,
+  expectedOldOid?: string | null,
+): void {
+  const ref = `refs/schnee/governance/${scopeKey}`;
+  const args = ["update-ref", ref, newOid];
+  if (expectedOldOid !== undefined) {
+    // git update-ref expects the empty string for "ref does not exist"
+    args.push(expectedOldOid ?? "");
+  }
+  try {
+    execFileSync("git", args, { cwd, stdio: "pipe", encoding: "utf8" });
+  } catch (error) {
+    const stderr =
+      error instanceof Error && "stderr" in error
+        ? String((error as { stderr?: unknown }).stderr)
+        : "";
+    throw new Error(
+      `governance ref CAS failed for ${ref}: ${stderr || "concurrent modification detected"}`,
+    );
+  }
+}
+
+/** Reads the current OID of the governance ref for a scope, or null if it does not exist. */
+export function readGovernanceRef(cwd: string, scopeKey: string): string | null {
+  const ref = `refs/schnee/governance/${scopeKey}`;
+  try {
+    return execFileSync("git", ["rev-parse", "--verify", ref], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Commits all pending governance records (approvals + revocations) for a scope
- * in a single path-limited commit (GOV-012).
+ * in a single path-limited commit, then updates the governance ref via CAS (GOV-012).
  *
  * Returns the commit SHA, or undefined if there was nothing to commit.
+ * Throws if the CAS update fails due to concurrent modification.
  */
 export function commitGovernanceChain(
   cwd: string,
@@ -125,10 +171,19 @@ export function commitGovernanceChain(
     }
   }
   if (paths.length === 0) return undefined;
+
+  // Snapshot the current ref value BEFORE committing for CAS.
+  const expectedOldOid = readGovernanceRef(cwd, scopeKey);
+
   // Stage governance files before committing. New records are untracked and
   // `git commit --only` cannot see them without an explicit `git add`.
   execFileSync("git", ["add", "--", ...paths], { cwd, stdio: "ignore" });
   const result = commitSchneePathsOnly({ cwd, paths, message });
+
+  // CAS update: if another process committed between our snapshot and now,
+  // this throws and the caller must retry or abort.
+  updateGovernanceRef(cwd, scopeKey, result.commitSha, expectedOldOid);
+
   return result.commitSha;
 }
 
