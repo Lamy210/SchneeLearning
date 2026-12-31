@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { verifyGovernanceChain } from "../../governance/chain.js";
+import { evaluateGovernanceTrust } from "../../governance/watermark.js";
 import { runHookPreflight } from "../../hooks/preflight.js";
+import { governanceScopeDir } from "../../memory/git/paths.js";
 import {
   hasFts5,
   integrityCheck,
@@ -11,6 +14,7 @@ import {
 } from "../../memory/local/db.js";
 import { localDatabasePath } from "../../memory/local/paths.js";
 import { parseConfig } from "../../shared/config.js";
+import { repositoryScopeKey } from "../../shared/scope.js";
 
 export interface DoctorCheck {
   name: string;
@@ -26,6 +30,8 @@ export interface DoctorReport {
 
 export interface DoctorOptions {
   cwd: string;
+  /** When true, verifies the Git governance chain and watermark (task 5.3). */
+  verifyGit?: boolean;
 }
 
 function commandVersion(command: string, args: string[]): string | undefined {
@@ -177,6 +183,79 @@ export function runDoctor(options: DoctorOptions): DoctorReport {
     blocking: false,
     detail: hookDetail,
   });
+
+  // Task 5.3: --verify-git adds governance chain and watermark checks.
+  if (options.verifyGit) {
+    try {
+      const config = parseConfig(
+        JSON.parse(readFileSync(join(options.cwd, "schnee.config.json"), "utf8")),
+      );
+      const scopeKey = repositoryScopeKey(config);
+      if (!scopeKey) {
+        checks.push({
+          name: "git-gov",
+          ok: false,
+          blocking: false,
+          detail: "cannot resolve scopeKey (missing git remote?)",
+        });
+      } else {
+        const govDir = governanceScopeDir(options.cwd, scopeKey);
+        if (!existsSync(govDir)) {
+          checks.push({
+            name: "git-gov",
+            ok: true,
+            blocking: false,
+            detail: "no governance records yet",
+          });
+        } else {
+          const chainResult = verifyGovernanceChain(options.cwd, scopeKey);
+          checks.push({
+            name: "git-chain",
+            ok: chainResult.ok,
+            blocking: true,
+            detail: chainResult.ok ? "valid" : chainResult.errors.join("; "),
+          });
+
+          const trust = evaluateGovernanceTrust(options.cwd, scopeKey);
+          checks.push({
+            name: "git-trust",
+            ok: trust.level !== "unverified" && trust.level !== "rollback",
+            blocking: false,
+            detail: trust.detail ? `${trust.level}: ${trust.detail}` : trust.level,
+          });
+
+          // Check governance ref existence.
+          try {
+            const ref = execFileSync(
+              "git",
+              ["rev-parse", "--verify", `refs/schnee/governance/${scopeKey}`],
+              { cwd: options.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+            ).trim();
+            checks.push({
+              name: "git-ref",
+              ok: true,
+              blocking: false,
+              detail: ref.slice(0, 12),
+            });
+          } catch {
+            checks.push({
+              name: "git-ref",
+              ok: false,
+              blocking: false,
+              detail: "refs/schnee/governance/<scopeKey> not found",
+            });
+          }
+        }
+      }
+    } catch (error) {
+      checks.push({
+        name: "git-gov",
+        ok: false,
+        blocking: false,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   return { ok: checks.filter((check) => check.blocking).every((check) => check.ok), checks };
 }

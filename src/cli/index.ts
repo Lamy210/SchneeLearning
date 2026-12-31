@@ -62,10 +62,11 @@ initCommand.action(() => {
 const doctorCommand = program
   .command("doctor")
   .description("check the local environment")
-  .option("--cwd <path>", "working directory", process.cwd());
+  .option("--cwd <path>", "working directory", process.cwd())
+  .option("--verify-git", "verify Git governance chain and watermark", false);
 doctorCommand.action(() => {
-  const options = doctorCommand.opts<{ cwd: string }>();
-  const report = runDoctor({ cwd: resolve(options.cwd) });
+  const options = doctorCommand.opts<{ cwd: string; verifyGit: boolean }>();
+  const report = runDoctor({ cwd: resolve(options.cwd), verifyGit: options.verifyGit });
   for (const check of report.checks) {
     const mark = check.ok ? "ok" : check.blocking ? "FAIL" : "warn";
     console.log(`${mark.padEnd(4)} ${check.name.padEnd(9)} ${check.detail}`);
