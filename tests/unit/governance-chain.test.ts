@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { approvalRecordHash } from "../../src/governance/approval-hash.js";
 import {
   appendApprovalRecord,
   appendRevocationRecord,
+  commitGovernanceChain,
   subjectGovernanceState,
   verifyGovernanceChain,
 } from "../../src/governance/chain.js";
@@ -373,6 +375,54 @@ describe("governance chain", () => {
     const result = verifyGovernanceChain(dir as string, SCOPE);
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes("divergent chain"))).toBe(true);
+  });
+
+  // Task 3.4: atomic governance commits (GOV-012)
+  it("commitGovernanceChain returns undefined when no records exist", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-empty-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    const result = commitGovernanceChain(dir as string, SCOPE, "empty commit");
+    expect(result).toBeUndefined();
+  });
+
+  it("commits approval records atomically via autoCommit (task 3.4 / GOV-012)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-autocommit-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    // First commit to establish HEAD
+    writeFileSync(join(dir as string, "README.md"), "init");
+    execFileSync("git", ["add", "README.md"], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+    appendApprovalRecord(dir as string, approvalDraft(), { autoCommit: true });
+    // Verify the record was committed
+    const log = execFileSync("git", ["log", "--oneline", "-1"], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+    expect(log).toContain("governance: approve knowledge");
+  });
+
+  it("does not commit when autoCommit is false (default)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-gov-noautocommit-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    writeFileSync(join(dir as string, "README.md"), "init");
+    execFileSync("git", ["add", "README.md"], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+    appendApprovalRecord(dir as string, approvalDraft());
+    // The record exists on disk but is neither staged nor committed.
+    // git ls-files only lists tracked/staged files; untracked files are absent.
+    const tracked = execFileSync("git", ["ls-files"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    expect(tracked).not.toContain(".schnee/governance/");
   });
 
   it("applies revocation regardless of manifestDigest (GOV-011)", () => {
