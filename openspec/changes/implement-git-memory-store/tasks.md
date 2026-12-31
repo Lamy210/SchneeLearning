@@ -37,7 +37,7 @@
 
 ## 6. 検証
 
-- [ ] 6.1 統合テスト: SQLiteを削除→Gitから再構築。
+- [x] 6.1 統合テスト: SQLiteを削除→Gitから再構築。
 - [x] 6.2 `openspec validate implement-git-memory-store --strict`。
 - [ ] 6.3 レイアウトが変わった場合 `docs/specifications/data-contracts.md` を更新する。
 

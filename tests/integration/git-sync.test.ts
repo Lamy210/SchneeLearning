@@ -496,4 +496,129 @@ describe("schnee sync", () => {
 
     db.close();
   });
+
+  it("rebuilds SQLite index from Git after database deletion (GOV-001, 6.1)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-sync-rebuild-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    runInit({ cwd: dir });
+    writeFileSync(join(dir, ".gitignore"), ".schnee/local/\n");
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+    const scopeKey = SCOPE;
+    const knId = "kn_00000000000000000000000050";
+    const withoutHash = {
+      schemaVersion: 1 as const,
+      id: knId,
+      kind: "lesson" as const,
+      scope: { level: "repository" as const, orgId: "Lamy210", repoId: "SchneeLearning" },
+      generatedBy: { principalId: "pr_local" },
+      title: "Rebuild from Git",
+      statement: "This knowledge survives database deletion.",
+      confidence: 0.85,
+      risk: "R0" as const,
+      status: "active" as const,
+      approvalEpoch: 0,
+      version: 1,
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000051" }],
+      durability: "persistent" as const,
+      sourceEvents: [],
+      supersedes: [],
+      related: [],
+      contradicts: [],
+      text: {
+        original: "This knowledge survives database deletion.",
+        normalized: "this knowledge survives database deletion.",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: ["rebuild"],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+      classification: "D1" as const,
+    };
+    const contentHash = knowledgeRecordContentHash(withoutHash);
+    const artifactDigest = computeKnowledgeArtifactDigest({
+      statement: withoutHash.statement,
+      text: { normalized: withoutHash.text.normalized },
+    });
+    const manifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+      scopeKey,
+      classification: withoutHash.classification,
+      risk: withoutHash.risk,
+      appliesWhen: [],
+      notAppliesWhen: [],
+    });
+    const approval = appendApprovalRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: knId, version: 1, contentHash, manifestDigest },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R0",
+      approver: {
+        type: "human",
+        id: "human-1",
+        principalId: "pr_local",
+        role: "owner",
+        requestedRole: "owner",
+      },
+      rationale: "task 6.1 rebuild test",
+      evidence: [],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      expiresAt: "2027-12-31T00:00:00.000Z",
+      scopeKey,
+    });
+    const record = { ...withoutHash, contentHash, approvalRef: approval.id };
+    const recPath = knowledgeRecordPath(dir as string, "lesson", knId, 1);
+    mkdirSync(join(recPath, ".."), { recursive: true });
+    atomicWriteJson(recPath, record);
+    advanceGovernanceWatermark(dir as string, scopeKey);
+
+    // Phase 1: initial sync — populate SQLite
+    const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
+    let db = openDatabase(dbPath);
+    migrate(db);
+    const config = loadConfig(dir as string);
+    let engine = new SearchEngine(db, config.retrieval.weights);
+    let result = syncGitKnowledgeToIndex(db, engine, {
+      cwd: dir as string,
+      rebuild: true,
+      scopeKey,
+    });
+    expect(result.indexedActive).toBe(1);
+    expect(
+      engine.search("survives database deletion", { scopeKey }).hits.map((h) => h.documentId),
+    ).toContain(knId);
+    db.close();
+
+    // Phase 2: delete the SQLite database (GOV-001 scenario)
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+
+    // Phase 3: reopen and rebuild entirely from Git
+    db = openDatabase(dbPath);
+    migrate(db);
+    engine = new SearchEngine(db, config.retrieval.weights);
+    result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true, scopeKey });
+
+    // Verify: knowledge is reconstructed from Git
+    expect(result.scanned).toBe(1);
+    expect(result.indexedActive).toBe(1);
+    expect(result.errors).toEqual([]);
+    const hits = engine.search("survives database deletion", { scopeKey }).hits;
+    expect(hits.map((h) => h.documentId)).toContain(knId);
+
+    db.close();
+  });
 });
