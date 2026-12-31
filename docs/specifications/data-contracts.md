@@ -19,7 +19,7 @@
 | DATA-005 | 未知の列挙値は「未知」として保持し、破壊的に落とさない（前方互換）。 |
 | DATA-006 | 機密区分 `D0`〜`D3` をレコード・フィールド単位で持てる。`D3` は永続化しない。 |
 | DATA-007 | スキーマ変更は `schema_migrations`（SQLite）と Gitレコードの `schemaVersion` で管理する。 |
-| DATA-008 | Gitレコードは1ファイル1レコード、決定的シリアライズ（2スペースインデント、末尾改行）とする。 |
+| DATA-008 | Gitレコードは1ファイル1レコード、決定的シリアライズ（`canonicalJson`: キー再帰ソート・空白なし・末尾改行）とする。同一入力は常に同一バイト列を生む（GOV-001）。 |
 | DATA-009 | 列挙は将来拡張のため `unknown` フォールバックを持つ。 |
 | DATA-019 | 列挙リテラルは小文字 snake_case（例 `active`, `pending_approval`）を正とし、文書中の表示名（Active, Pending Approval）は可読性のための表記である。コードと保存値はリテラルを使う。 |
 
@@ -480,7 +480,8 @@ interface ApprovalManifest {
   scopeKey: string;
   version: number;            // 識別子。manifestDigest の対象外（内容は artifactDigest が表す）
   // artifactDigest は subjectType ごとに定義する:
-  // - knowledge: canonical(text.original, statement, kind, scope, applicability, risk)
+  // - knowledge: contentHash({ statement, normalizedText: text.normalized })
+  //              ※ kind/scope/applicability/risk は governance 側に含め、artifactDigest から分離
   // - skill: 全ファイル(path, sha256, mode)のMerkle root + lineageId
   // - policy: canonical(rules)
   // - scope-grant: canonical(scope, actions, expiresAt, granteePrincipalId, parentGrantId)
@@ -501,6 +502,8 @@ interface ApprovalManifest {
   };
   revocationRefs: { id: string; hash: string }[]; // 失効を明示参照する場合（rv_）
   manifestDigest: string;      // sha256(canonical(manifest without manifestDigest and version))
+  // ※ version は識別子であり内容ではないため manifestDigest から除外（GOV-011）。
+  //   KnowledgeRecord 自体には manifestDigest を持たず、ApprovalRecord.subject にのみ保持する。
 }
 
 // ハッシュの意味（正本）:
@@ -729,7 +732,9 @@ interface VerificationAttestation {
     │   ├── revocations/<id>.json           # Git 追記専用
     │   ├── manifests/<digest>.json        # 承認対象マニフェスト（内容固定）
     │   ├── pending/<id>.json              # 完了待ち（部分失敗時）
+    │   ├── watermark.json                 # GovernanceWatermark（ローカル高点・信頼レベル）
     │   └── audit-head.json                # 水位ミラー（pushで共有）
+    # 正本ref: refs/schnee/governance/<scopeKey>（CAS で追記、ブランチ切替に影響されない）
     ├── sessions/<id>/snapshot.json         # 明示共有時のみGit
     ├── verify/<sha>.json                   # Git（任意）
     ├── evaluation/                         # Git（任意）
