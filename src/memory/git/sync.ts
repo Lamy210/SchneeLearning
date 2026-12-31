@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { ApprovedUnapplied } from "../../governance/pending.js";
+import { listApprovedUnapplied } from "../../governance/pending.js";
 import type { SearchEngine } from "../../retrieval/engine.js";
 import { loadConfig, scopeKeyOf } from "../../shared/config.js";
 import { repositoryScopeKey } from "../../shared/scope.js";
@@ -26,6 +28,8 @@ export interface SyncResult {
   indexedRevoked: number;
   skipped: number;
   purged: number;
+  /** Approvals exist in the governance chain but no matching knowledge file (GOV-005). */
+  approvedUnapplied: ApprovedUnapplied[];
   errors: { path: string; message: string }[];
 }
 
@@ -49,6 +53,7 @@ export function syncGitKnowledgeToIndex(
     indexedRevoked: 0,
     skipped: 0,
     purged: 0,
+    approvedUnapplied: [],
     errors: [],
   };
 
@@ -65,11 +70,13 @@ export function syncGitKnowledgeToIndex(
   }
 
   const syncedIds = new Set<string>();
+  const existingContentHashes = new Set<string>();
   const paths = listKnowledgeRecordPaths(options.cwd);
   for (const path of paths) {
     result.scanned += 1;
     try {
       const record = readKnowledgeRecord(path);
+      existingContentHashes.add(record.contentHash);
       // GOV-002 / Task 3.3: skip divergent records (no auto-resolution).
       if (divergentIds.has(record.id)) {
         result.skipped += 1;
@@ -130,6 +137,16 @@ export function syncGitKnowledgeToIndex(
         result.purged += 1;
       }
     }
+  }
+
+  // GOV-005: detect approvals whose knowledge files have not been written yet.
+  const targetScope = options.scopeKey ?? repoScope;
+  if (targetScope) {
+    result.approvedUnapplied = listApprovedUnapplied(
+      options.cwd,
+      targetScope,
+      existingContentHashes,
+    );
   }
 
   // A no-op sync keeps the IDF. After a change the updated document lost its

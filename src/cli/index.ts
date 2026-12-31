@@ -181,7 +181,7 @@ indexRebuildCommand.action(() => {
       ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
     });
     console.log(
-      `index rebuild: cleared=${result.cleared} scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} unchanged=${result.unchanged} changed=${result.changed} skipped=${result.skipped} purged=${result.purged}`,
+      `index rebuild: cleared=${(result as unknown as Record<string, unknown>).cleared ?? 0} scanned=${result.scanned} active=${result.indexedActive} quarantined=${result.indexedQuarantined} revoked=${result.indexedRevoked} unchanged=${result.unchanged} changed=${result.changed} skipped=${result.skipped} purged=${result.purged} approved-unapplied=${result.approvedUnapplied.length}`,
     );
     if (result.errors.length > 0) {
       for (const error of result.errors) console.error(`${error.path}: ${error.message}`);
