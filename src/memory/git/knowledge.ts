@@ -4,7 +4,8 @@ import { subjectGovernanceState } from "../../governance/chain.js";
 import { evaluateGovernanceTrust } from "../../governance/watermark.js";
 import { scopeKeyOf } from "../../shared/config.js";
 import { canonicalJson, contentHash, sha256 } from "../../shared/hash.js";
-import { type KnowledgeRecord, knowledgeRecordSchema } from "../../shared/schemas.js";
+import type { KnowledgeRecord } from "../../shared/schemas.js";
+import { migrateKnowledgeRecord } from "./migrate-record.js";
 import { resolveSchneePath } from "./paths.js";
 
 export function knowledgeRecordContentHash(
@@ -82,7 +83,8 @@ export function listKnowledgeRecordPaths(cwd: string): string[] {
 
 export function readKnowledgeRecord(path: string): KnowledgeRecord {
   const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
-  const record = knowledgeRecordSchema.parse(raw);
+  // GOV-008: migrate older schema versions in memory before validation.
+  const record = migrateKnowledgeRecord(raw);
   assertKnowledgeContentHash(record);
   return record;
 }
@@ -121,7 +123,8 @@ export function detectDivergentKnowledgeRecords(cwd: string): KnowledgeDivergenc
       } else if (entry.isFile() && entry.name.endsWith(".json")) {
         try {
           const raw = JSON.parse(readFileSync(full, "utf8")) as unknown;
-          const record = knowledgeRecordSchema.parse(raw);
+          // GOV-008: migrate older schema versions before grouping.
+          const record = migrateKnowledgeRecord(raw);
           const key = `${record.id}@${record.version}`;
           const bucket = byKey.get(key) ?? { paths: new Set<string>(), hashes: new Set<string>() };
           bucket.paths.add(full);
