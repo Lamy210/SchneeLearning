@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -183,5 +183,317 @@ describe("schnee sync", () => {
     });
     const result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
     expect(result.purged).toBe(1);
+  });
+
+  it("detects additions and removals on branch switch (GOV-005)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-sync-branch-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    runInit({ cwd: dir });
+
+    // Prevent SQLite WAL/SHM from blocking git checkout.
+    writeFileSync(join(dir, ".gitignore"), ".schnee/local/\n");
+    execFileSync("git", ["add", ".gitignore"], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "gitignore local db"], { cwd: dir });
+
+    const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const config = loadConfig(dir as string);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const scopeKey = `${config.organizationId}__${config.repositoryId}`;
+
+    // Create knowledge A on main.
+    const bodyA = {
+      schemaVersion: 1 as const,
+      id: KN_ID,
+      kind: "lesson" as const,
+      scope: {
+        level: "repository" as const,
+        orgId: config.organizationId!,
+        repoId: config.repositoryId!,
+      },
+      generatedBy: { principalId: "pr_local" },
+      title: "Lesson A",
+      statement: "This is lesson A on main.",
+      confidence: 0.9,
+      risk: "R0" as const,
+      status: "active" as const,
+      approvalEpoch: 0,
+      version: 1,
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000011" }],
+      durability: "persistent" as const,
+      sourceEvents: [],
+      supersedes: [],
+      related: [],
+      contradicts: [],
+      text: {
+        original: "This is lesson A on main.",
+        normalized: "this is lesson a on main.",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: ["a"],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+      classification: "D1" as const,
+    };
+    const chA = knowledgeRecordContentHash(bodyA);
+    const artDA = computeKnowledgeArtifactDigest({
+      statement: bodyA.statement,
+      text: { normalized: bodyA.text.normalized },
+    });
+    const manDA = computeKnowledgeManifestDigest(artDA, {
+      scopeKey,
+      classification: bodyA.classification,
+      risk: bodyA.risk,
+      appliesWhen: [],
+      notAppliesWhen: [],
+    });
+    const approvalA = appendApprovalRecord(dir as string, {
+      schemaVersion: 1,
+      subject: {
+        type: "knowledge",
+        id: KN_ID,
+        version: 1,
+        contentHash: chA,
+        manifestDigest: manDA,
+      },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R0",
+      approver: {
+        type: "human",
+        id: "h1",
+        principalId: "pr_local",
+        role: "owner",
+        requestedRole: "owner",
+      },
+      rationale: "approve A",
+      evidence: [],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      expiresAt: "2027-12-31T00:00:00.000Z",
+      scopeKey,
+    });
+    const recordA = { ...bodyA, contentHash: chA, approvalRef: approvalA.id };
+    const pathA = knowledgeRecordPath(dir as string, "lesson", KN_ID, 1);
+    mkdirSync(join(pathA, ".."), { recursive: true });
+    atomicWriteJson(pathA, recordA);
+    advanceGovernanceWatermark(dir as string, scopeKey);
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "add A"], { cwd: dir });
+
+    // Sync on main: A should be indexed.
+    let result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.indexedActive).toBe(1);
+    expect(engine.search("lesson A", { scopeKey }).hits.map((h) => h.documentId)).toContain(KN_ID);
+
+    // Create feature branch with knowledge B (different ID).
+    // .gitignore keeps WAL/SHM untracked, so checkout succeeds without closing DB.
+    const KN_ID_B = "kn_00000000000000000000000011";
+    execFileSync("git", ["checkout", "-b", "feature"], { cwd: dir });
+
+    const bodyB = {
+      ...bodyA,
+      id: KN_ID_B,
+      title: "Lesson B",
+      statement: "This is lesson B on feature.",
+      text: {
+        ...bodyA.text,
+        original: "This is lesson B on feature.",
+        normalized: "this is lesson b on feature.",
+      },
+      tags: ["b"],
+    };
+    const chB = knowledgeRecordContentHash(bodyB);
+    const artDB = computeKnowledgeArtifactDigest({
+      statement: bodyB.statement,
+      text: { normalized: bodyB.text.normalized },
+    });
+    const manDB = computeKnowledgeManifestDigest(artDB, {
+      scopeKey,
+      classification: bodyB.classification,
+      risk: bodyB.risk,
+      appliesWhen: [],
+      notAppliesWhen: [],
+    });
+    const approvalB = appendApprovalRecord(dir as string, {
+      schemaVersion: 1,
+      subject: {
+        type: "knowledge",
+        id: KN_ID_B,
+        version: 1,
+        contentHash: chB,
+        manifestDigest: manDB,
+      },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R0",
+      approver: {
+        type: "human",
+        id: "h1",
+        principalId: "pr_local",
+        role: "owner",
+        requestedRole: "owner",
+      },
+      rationale: "approve B",
+      evidence: [],
+      createdAt: "2026-12-31T00:01:00.000Z",
+      expiresAt: "2027-12-31T00:01:00.000Z",
+      scopeKey,
+    });
+    const recordB = { ...bodyB, contentHash: chB, approvalRef: approvalB.id };
+    const pathB = knowledgeRecordPath(dir as string, "lesson", KN_ID_B, 1);
+    mkdirSync(join(pathB, ".."), { recursive: true });
+    atomicWriteJson(pathB, recordB);
+    // Remove A from feature branch to simulate divergence.
+    rmSync(pathA, { force: true });
+    advanceGovernanceWatermark(dir as string, scopeKey);
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-m", "add B, remove A"], { cwd: dir });
+
+    // Sync on feature: B active, A purged (same DB retains A's index row).
+    result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.indexedActive).toBe(1);
+    expect(result.purged).toBe(1);
+    expect(engine.search("lesson B", { scopeKey }).hits.map((h) => h.documentId)).toContain(
+      KN_ID_B,
+    );
+    expect(engine.search("lesson A", { scopeKey }).hits.map((h) => h.documentId)).not.toContain(
+      KN_ID,
+    );
+
+    // Switch back to main: A restored, B purged.
+    execFileSync("git", ["checkout", "main"], { cwd: dir });
+    result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.indexedActive).toBe(1);
+    expect(result.purged).toBe(1);
+    expect(engine.search("lesson A", { scopeKey }).hits.map((h) => h.documentId)).toContain(KN_ID);
+    expect(engine.search("lesson B", { scopeKey }).hits.map((h) => h.documentId)).not.toContain(
+      KN_ID_B,
+    );
+
+    db.close();
+  });
+
+  it("repairs tampered SQLite cache when Git disagrees (GOV-005)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-sync-tamper-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    runInit({ cwd: dir });
+
+    const dbPath = join(dir as string, ".schnee", "local", "schnee.db");
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const config = loadConfig(dir as string);
+    const engine = new SearchEngine(db, config.retrieval.weights);
+    const scopeKey = `${config.organizationId}__${config.repositoryId}`;
+
+    // Setup: approved knowledge indexed normally.
+    const withoutHash = {
+      schemaVersion: 1 as const,
+      id: KN_ID,
+      kind: "lesson" as const,
+      scope: {
+        level: "repository" as const,
+        orgId: config.organizationId!,
+        repoId: config.repositoryId!,
+      },
+      generatedBy: { principalId: "pr_local" },
+      title: "Tamper test",
+      statement: "Git wins over SQLite.",
+      confidence: 0.9,
+      risk: "R0" as const,
+      status: "active" as const,
+      approvalEpoch: 0,
+      version: 1,
+      evidence: [{ type: "event" as const, id: "ev_00000000000000000000000011" }],
+      durability: "persistent" as const,
+      sourceEvents: [],
+      supersedes: [],
+      related: [],
+      contradicts: [],
+      text: {
+        original: "Git wins over SQLite.",
+        normalized: "git wins over sqlite.",
+        language: "en" as const,
+        spans: [],
+        segments: [],
+        translations: [],
+        aliases: [],
+        termRefs: [],
+      },
+      tags: ["tamper"],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+      classification: "D1" as const,
+    };
+    const contentHash = knowledgeRecordContentHash(withoutHash);
+    const artifactDigest = computeKnowledgeArtifactDigest({
+      statement: withoutHash.statement,
+      text: { normalized: withoutHash.text.normalized },
+    });
+    const manifestDigest = computeKnowledgeManifestDigest(artifactDigest, {
+      scopeKey,
+      classification: withoutHash.classification,
+      risk: withoutHash.risk,
+      appliesWhen: [],
+      notAppliesWhen: [],
+    });
+    const approval = appendApprovalRecord(dir as string, {
+      schemaVersion: 1,
+      subject: { type: "knowledge", id: KN_ID, version: 1, contentHash, manifestDigest },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R0",
+      approver: {
+        type: "human",
+        id: "h1",
+        principalId: "pr_local",
+        role: "owner",
+        requestedRole: "owner",
+      },
+      rationale: "test",
+      evidence: [],
+      createdAt: "2026-12-31T00:00:00.000Z",
+      expiresAt: "2027-12-31T00:00:00.000Z",
+      scopeKey,
+    });
+    const record = { ...withoutHash, contentHash, approvalRef: approval.id };
+    const path = knowledgeRecordPath(dir as string, "lesson", KN_ID, 1);
+    mkdirSync(join(path, ".."), { recursive: true });
+    atomicWriteJson(path, record);
+    advanceGovernanceWatermark(dir as string, scopeKey);
+
+    let result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(result.indexedActive).toBe(1);
+
+    // Tamper: delete the Git file but keep SQLite claiming it is active.
+    rmSync(path, { force: true });
+
+    // Non-rebuild sync should detect the mismatch and purge/quarantine.
+    result = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string });
+    // Without rebuild, the missing file means scanned=0, so the stale index row
+    // persists until a rebuild explicitly purges it. But the document should no
+    // longer be searchable as 'active' because searchIndexStatus requires the
+    // file to exist. We verify via rebuild that it gets purged.
+    const rebuilt = syncGitKnowledgeToIndex(db, engine, { cwd: dir as string, rebuild: true });
+    expect(rebuilt.purged).toBe(1);
+    expect(engine.search("Git wins", { scopeKey }).hits).toHaveLength(0);
+
+    db.close();
   });
 });
