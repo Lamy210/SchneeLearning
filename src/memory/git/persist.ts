@@ -47,6 +47,8 @@ export interface WriteProposedLessonInput {
   /** Attribution of the originating client/session for shared knowledge (SHR-002). */
   clientId?: string;
   sessionId?: string;
+  /** Evidence file paths used for scope minimization (LEARN-084). */
+  evidenceFiles?: readonly string[];
   now?: string;
 }
 
@@ -118,15 +120,15 @@ export function writeProposedLessonFromCandidate(
   const now = input.now ?? new Date().toISOString();
   const classification = classificationForRecord(input.config, input.eventClassifications);
   const language = detectLanguage(input.text);
+  const orgId = input.config.organizationId as string;
+  const repoId = input.config.repositoryId as string;
+  const scope = computeMinimalScope(input.evidenceFiles ?? [], orgId, repoId);
+  const generalizationBasis = buildGeneralizationBasis(scope, input.sourceEventIds.length);
   const bodyWithoutHash = {
     schemaVersion: 1 as const,
     id: knowledgeId,
     kind: "lesson" as const,
-    scope: {
-      level: "repository" as const,
-      orgId: input.config.organizationId as string,
-      repoId: input.config.repositoryId as string,
-    },
+    scope,
     generatedBy: {
       principalId: LEARNING_INGEST_PRINCIPAL,
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
@@ -156,6 +158,7 @@ export function writeProposedLessonFromCandidate(
       termRefs: [],
     },
     tags: [...input.tags],
+    generalizationBasis,
     classification,
     createdAt: now,
     updatedAt: now,
