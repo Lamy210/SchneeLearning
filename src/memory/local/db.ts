@@ -214,6 +214,16 @@ CREATE TABLE metadata (
 );
 `,
   },
+  {
+    id: "0007_nonce_consumptions",
+    sql: `
+CREATE TABLE nonce_consumptions (
+  nonce TEXT PRIMARY KEY,
+  consumed_at TEXT NOT NULL,
+  proof_id TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function openDatabase(path: string): DatabaseSync {
