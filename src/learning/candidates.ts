@@ -1,5 +1,9 @@
 import type { ExistingKnowledgeSummary } from "./evidence.js";
-import { checkUpdatePriority, findNearDuplicates } from "./evidence.js";
+import {
+  checkUpdatePriority,
+  detectContradictions,
+  findNearDuplicates,
+} from "./evidence.js";
 import type { ExtractedSignal, SignalKind } from "./extract.js";
 
 export type CandidateKind =
@@ -57,7 +61,21 @@ export function resolveCandidateDisposition(
     return result;
   }
 
-  // 2. Near-duplicate check (LEARN-085)
+  // 2. Contradiction check (LEARN-086) — must run before near-duplicate/merge
+  //    so that conflicting content is held rather than merged.
+  const contradictingIds = detectContradictions(
+    candidateStatement,
+    existingRecords,
+  );
+  if (contradictingIds.length > 0) {
+    return {
+      relation: "contradicts",
+      targetIds: contradictingIds,
+      reason: `${contradictingIds.length} contradicting record(s) detected`,
+    };
+  }
+
+  // 3. Near-duplicate check (LEARN-085)
   const nearDupes = findNearDuplicates(candidateStatement, existingRecords);
   if (nearDupes.length > 0) {
     const best = nearDupes[0];
@@ -70,7 +88,7 @@ export function resolveCandidateDisposition(
     }
   }
 
-  // 3. Substring containment → merge (candidate extends existing)
+  // 4. Substring containment → merge (candidate extends existing)
   if (updateCheck.action === "merge" && updateCheck.targetId) {
     const result: CandidateDisposition = {
       relation: "merge",
@@ -80,7 +98,7 @@ export function resolveCandidateDisposition(
     return result;
   }
 
-  // 4. Independent
+  // 5. Independent
   return {
     relation: "independent",
     targetIds: [],

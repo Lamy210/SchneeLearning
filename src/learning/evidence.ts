@@ -163,6 +163,75 @@ export function findNearDuplicates(
   return matches.sort((a, b) => b.similarity - a.similarity);
 }
 
+/**
+ * Detect contradictions between a candidate statement and existing active
+ * knowledge records (LEARN-086).
+ *
+ * A contradiction is identified when:
+ * - Both statements share significant overlapping tokens (Jaccard >= 0.3)
+ * - One contains explicit negation of the other's key assertion
+ *
+ * This is a heuristic; semantic contradiction detection requires embeddings
+ * (P1 scope). Returns matching record IDs that appear to contradict.
+ */
+export function detectContradictions(
+  candidateStatement: string,
+  existingRecords: readonly ExistingKnowledgeSummary[],
+): string[] {
+  const normalizedCandidate = normalizeForComparison(candidateStatement);
+  if (!normalizedCandidate) return [];
+
+  const contradictions: string[] = [];
+  // English negations use word boundaries; Japanese negations are substring-matched
+  // because \b does not work with non-Latin scripts.
+  const EN_NEGATION = /\b(not|never|no|don't|doesn't|didn't|won't|shouldn't|mustn't|cannot)\b/i;
+  const JP_NEGATION = /禁止|しない|すべきでない|してはいけない|ならない|できません|いけない/;
+
+  for (const record of existingRecords) {
+    const normalizedExisting =
+      record.normalizedText ?? normalizeForComparison(record.statement);
+    if (!normalizedExisting) continue;
+
+    // Check overlap — for Japanese text (no whitespace-delimited tokens),
+    // fall back to character-level Jaccard similarity.
+    const hasJapanese = /[\u3000-\u9fff]/.test(normalizedCandidate) ||
+      /[\u3000-\u9fff]/.test(normalizedExisting);
+    const similarity = hasJapanese
+      ? charJaccardSimilarity(normalizedCandidate, normalizedExisting)
+      : jaccardSimilarity(normalizedCandidate, normalizedExisting);
+    if (similarity < 0.3) continue;
+
+    // Check if one negates the other
+    const hasNegation = (text: string): boolean =>
+      EN_NEGATION.test(text) || JP_NEGATION.test(text);
+    const candidateHasNegation = hasNegation(normalizedCandidate);
+    const existingHasNegation = hasNegation(normalizedExisting);
+
+    // Contradiction: one affirms while the other negates similar content
+    if (candidateHasNegation !== existingHasNegation && similarity >= 0.4) {
+      contradictions.push(record.id);
+    }
+  }
+
+  return contradictions;
+}
+
+/**
+ * Character-level Jaccard similarity for CJK text where whitespace-delimited
+ * tokenization does not work. Operates on Unicode code points.
+ */
+function charJaccardSimilarity(a: string, b: string): number {
+  const setA = new Set([...a]);
+  const setB = new Set([...b]);
+  if (setA.size === 0 && setB.size === 0) return 0;
+  let intersection = 0;
+  for (const ch of setA) {
+    if (setB.has(ch)) intersection++;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
 /** Lowercase, collapse whitespace, trim. */
 function normalizeForComparison(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
