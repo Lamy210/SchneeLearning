@@ -6,7 +6,13 @@ export interface SignalEvent {
 }
 
 export type SignalKind =
-  "explicit-correction" | "recurrence" | "fail-then-pass" | "revert" | "review";
+  | "explicit-correction"
+  | "recurrence"
+  | "fail-then-pass"
+  | "revert"
+  | "review"
+  | "design-decision"
+  | "skill-failure";
 
 export interface ExtractedSignal {
   kind: SignalKind;
@@ -110,6 +116,38 @@ export function extractSignals(events: readonly SignalEvent[]): ExtractedSignal[
       strength: Math.min(1, 0.3 + reviews.length * 0.1),
       reason: `${reviews.length} 件のレビュー`,
       eventIds: reviews.map((event) => event.id),
+    });
+  }
+
+  // Design decisions: explicit architectural choices recorded in events
+  const DECISION =
+    /(ADR|アーキテクチャ|設計判断|design decision|architectural|tradeoff|トレードオフ)/i;
+  const decisions = events.filter(
+    (event) =>
+      event.type === "design.decision" ||
+      (event.type === "prompt.submitted" && DECISION.test(text(event))),
+  );
+  if (decisions.length > 0) {
+    signals.push({
+      kind: "design-decision",
+      strength: Math.min(1, 0.6 + decisions.length * 0.1),
+      reason: `${decisions.length} 件の設計判断`,
+      eventIds: decisions.map((event) => event.id),
+    });
+  }
+
+  // Skill failures: executable skill invocations that failed
+  const skillFailures = events.filter(
+    (event) =>
+      event.type === "skill.failed" ||
+      (event.type === "tool.failed" && typeof event.payload?.skillId === "string"),
+  );
+  if (skillFailures.length > 0) {
+    signals.push({
+      kind: "skill-failure",
+      strength: Math.min(1, 0.5 + skillFailures.length * 0.15),
+      reason: `${skillFailures.length} 件のSkill失敗`,
+      eventIds: skillFailures.map((event) => event.id),
     });
   }
 

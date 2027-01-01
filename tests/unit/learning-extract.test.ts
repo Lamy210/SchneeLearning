@@ -49,4 +49,28 @@ describe("signal extraction", () => {
     ]);
     expect(signals.map((signal) => signal.kind)).toEqual(["revert", "review"]);
   });
+
+  it("detects design decisions from explicit events and prompt keywords", () => {
+    const signals = extractSignals([
+      event("e1", "design.decision", { text: "SQLite を採用する" }),
+      event("e2", "prompt.submitted", { text: "ADR-0005 に基づくアーキテクチャ選定" }),
+    ]);
+    const decision = signals.find((signal) => signal.kind === "design-decision");
+    expect(decision).toBeDefined();
+    expect(decision!.eventIds).toEqual(["e1", "e2"]);
+    expect(decision!.strength).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it("detects skill failures from skill.failed and tool.failed with skillId", () => {
+    const signals = extractSignals([
+      event("e1", "skill.failed", { text: "skill execution error" }),
+      event("e2", "tool.failed", { skillId: "sk_test_001", text: "tool error" }),
+      event("e3", "tool.failed", { text: "non-skill tool failure" }),
+    ]);
+    const skillFail = signals.find((signal) => signal.kind === "skill-failure");
+    expect(skillFail).toBeDefined();
+    // e1 (skill.failed) and e2 (tool.failed + skillId) match; e3 does not
+    expect(skillFail!.eventIds).toEqual(["e1", "e2"]);
+    expect(skillFail!.reason).toContain("2 件のSkill失敗");
+  });
 });

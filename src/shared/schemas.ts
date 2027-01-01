@@ -225,6 +225,7 @@ export const learningCandidateSchema = z.object({
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  extensions: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const approvalRecordSchema = z

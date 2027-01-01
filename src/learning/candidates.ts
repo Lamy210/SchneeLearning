@@ -22,6 +22,8 @@ const RULES: Record<SignalKind, { kind: CandidateKind; base: number }> = {
   "fail-then-pass": { kind: "regression_test_candidate", base: 0.4 },
   revert: { kind: "lesson", base: 0.55 },
   review: { kind: "lesson", base: 0.3 },
+  "design-decision": { kind: "lesson", base: 0.6 },
+  "skill-failure": { kind: "skill", base: 0.5 },
 };
 
 function candidateId(kind: CandidateKind, eventIds: readonly string[]): string {
