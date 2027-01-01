@@ -1,3 +1,5 @@
+import type { ExistingKnowledgeSummary } from "./evidence.js";
+import { checkUpdatePriority, findNearDuplicates } from "./evidence.js";
 import type { ExtractedSignal, SignalKind } from "./extract.js";
 
 export type CandidateKind =
@@ -14,6 +16,75 @@ export interface ExtractedCandidate {
   signalKinds: SignalKind[];
   eventIds: string[];
   importance: { score: number; factors: ImportanceFactor[] };
+}
+
+/**
+ * Disposition result for a candidate after comparison with existing knowledge
+ * (LEARN-085).
+ */
+export interface CandidateDisposition {
+  /** How the candidate relates to existing knowledge. */
+  relation: "duplicate" | "related" | "contradicts" | "independent" | "update" | "merge";
+  /** Target knowledge IDs for merge/update/related/contradicts. */
+  targetIds: string[];
+  /** Human-readable reason for the disposition decision. */
+  reason?: string;
+}
+
+/**
+ * Resolve how a candidate relates to existing knowledge records (LEARN-085).
+ *
+ * Priority:
+ * 1. Exact normalized match → duplicate (no new record)
+ * 2. Near-duplicate above threshold → merge candidate
+ * 3. Substring containment → update or merge
+ * 4. Otherwise → independent
+ *
+ * Contradiction detection is deferred to task 4.3.
+ */
+export function resolveCandidateDisposition(
+  candidateStatement: string,
+  existingRecords: readonly ExistingKnowledgeSummary[],
+): CandidateDisposition {
+  // 1. Exact match check (LEARN-094)
+  const updateCheck = checkUpdatePriority(candidateStatement, existingRecords);
+  if (updateCheck.action === "update" && updateCheck.targetId) {
+    const result: CandidateDisposition = {
+      relation: "duplicate",
+      targetIds: [updateCheck.targetId],
+    };
+    if (updateCheck.reason !== undefined) result.reason = updateCheck.reason;
+    return result;
+  }
+
+  // 2. Near-duplicate check (LEARN-085)
+  const nearDupes = findNearDuplicates(candidateStatement, existingRecords);
+  if (nearDupes.length > 0) {
+    const best = nearDupes[0];
+    if (best !== undefined) {
+      return {
+        relation: "merge",
+        targetIds: nearDupes.map((m) => m.targetId),
+        reason: `near-duplicate similarity=${best.similarity.toFixed(3)}`,
+      };
+    }
+  }
+
+  // 3. Substring containment → merge (candidate extends existing)
+  if (updateCheck.action === "merge" && updateCheck.targetId) {
+    const result: CandidateDisposition = {
+      relation: "merge",
+      targetIds: [updateCheck.targetId],
+    };
+    if (updateCheck.reason !== undefined) result.reason = updateCheck.reason;
+    return result;
+  }
+
+  // 4. Independent
+  return {
+    relation: "independent",
+    targetIds: [],
+  };
 }
 
 const RULES: Record<SignalKind, { kind: CandidateKind; base: number }> = {

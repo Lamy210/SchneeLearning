@@ -101,6 +101,68 @@ export function checkUpdatePriority(
   return {};
 }
 
+/** Default threshold for near-duplicate detection via Jaccard similarity (LEARN-085). */
+export const NEAR_DUPLICATE_THRESHOLD = 0.6;
+
+/**
+ * Compute Jaccard similarity between two texts based on whitespace-delimited
+ * tokens. Used for near-duplicate detection (LEARN-085).
+ *
+ * Returns a value in [0, 1]. Empty inputs yield 0.
+ */
+export function jaccardSimilarity(a: string, b: string): number {
+  const setA = new Set(tokenize(a));
+  const setB = new Set(tokenize(b));
+  if (setA.size === 0 && setB.size === 0) return 0;
+
+  let intersection = 0;
+  for (const token of setA) {
+    if (setB.has(token)) intersection++;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+/** Split on whitespace, lowercase, filter empty tokens. */
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+}
+
+export interface NearDuplicateMatch {
+  targetId: string;
+  similarity: number;
+}
+
+/**
+ * Find existing records that are near-duplicates of the candidate statement
+ * (LEARN-085). Returns matches above the threshold, sorted by similarity
+ * descending.
+ */
+export function findNearDuplicates(
+  candidateStatement: string,
+  existingRecords: readonly ExistingKnowledgeSummary[],
+  threshold: number = NEAR_DUPLICATE_THRESHOLD,
+): NearDuplicateMatch[] {
+  const normalizedCandidate = normalizeForComparison(candidateStatement);
+  if (!normalizedCandidate) return [];
+
+  const matches: NearDuplicateMatch[] = [];
+  for (const record of existingRecords) {
+    const normalizedExisting = record.normalizedText ?? normalizeForComparison(record.statement);
+    if (!normalizedExisting) continue;
+
+    const similarity = jaccardSimilarity(normalizedCandidate, normalizedExisting);
+    if (similarity >= threshold) {
+      matches.push({ targetId: record.id, similarity });
+    }
+  }
+
+  return matches.sort((a, b) => b.similarity - a.similarity);
+}
+
 /** Lowercase, collapse whitespace, trim. */
 function normalizeForComparison(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();

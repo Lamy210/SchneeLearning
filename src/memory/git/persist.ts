@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type { z } from "zod";
 import { subjectGovernanceState } from "../../governance/chain.js";
 import { LEARNING_INGEST_PRINCIPAL } from "../../learning/constants.js";
+import { buildGeneralizationBasis, computeMinimalScope } from "../../learning/generalize.js";
 import type { RiskAssessment } from "../../learning/risk.js";
 import { detectLanguage, normalizeForMatching } from "../../retrieval/text.js";
 import type { SchneeConfig } from "../../shared/config.js";
