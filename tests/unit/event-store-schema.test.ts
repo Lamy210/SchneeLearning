@@ -38,7 +38,7 @@ describe("0006_learning_sessions migration (tasks 1.2/1.3)", () => {
       ]) {
         expect(names).toContain(table);
       }
-      expect(schemaVersion(db)).toBe("0006_learning_sessions");
+      expect(schemaVersion(db)).toBe("0007_nonce_consumptions");
     } finally {
       db.close();
     }
@@ -100,8 +100,8 @@ describe("0006_learning_sessions migration (tasks 1.2/1.3)", () => {
          VALUES ('job-legacy', 't', 'legacy-idem', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
       ).run();
 
-      // DATA-012: forward-only. Only 0006 applies; store data survives intact.
-      expect(migrate(db)).toEqual(["0006_learning_sessions"]);
+      // DATA-012: forward-only. 0006 and 0007 apply; store data survives intact.
+      expect(migrate(db)).toEqual(["0006_learning_sessions", "0007_nonce_consumptions"]);
       const event = db.prepare("SELECT payload FROM events WHERE id = 'ev-legacy'").get() as {
         payload: string;
       };

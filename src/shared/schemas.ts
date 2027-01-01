@@ -374,3 +374,25 @@ export type ScopeGrant = {
   expiresAt?: string;
   revokedAt?: string;
 };
+
+export const humanApprovalProofSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    id: prefixedId("hap"),
+    approvalId: prefixedId("ap"),
+    principalId: z.string().min(1),
+    manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    approvalEpoch: z.number().int().nonnegative(),
+    decision: z.enum(["approved", "rejected"]),
+    risk: riskSchema,
+    requiredApproverRole: z.string().min(1),
+    policyVersion: z.string().min(1),
+    nonce: z.string().min(1),
+    issuedAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+    brokerId: z.string().min(1),
+    signature: z.string().min(1),
+  })
+  .strict();
+
+export type HumanApprovalProof = z.infer<typeof humanApprovalProofSchema>;
