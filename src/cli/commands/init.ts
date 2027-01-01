@@ -1,8 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { initLocalGovernance } from "../../governance/init.js";
 import { migrate, openDatabase } from "../../memory/local/db.js";
 import { defaultConfig, parseConfig } from "../../shared/config.js";
 import { inferGitRepositoryIds } from "../../shared/git-remote.js";
+import { repositoryScopeKey } from "../../shared/scope.js";
 
 export interface InitOptions {
   cwd: string;
@@ -14,6 +16,7 @@ export interface InitResult {
   databasePath: string;
   applied: string[];
   createdConfig: boolean;
+  governanceCreated: boolean;
 }
 
 export function runInit(options: InitOptions): InitResult {
@@ -46,5 +49,15 @@ export function runInit(options: InitOptions): InitResult {
       if (existsSync(file)) chmodSync(file, 0o600);
     }
   }
-  return { configPath, databasePath, applied, createdConfig };
+
+  // GOV-015: establish local operator principal, narrow ingest grant, and initial watermark.
+  let governanceCreated = false;
+  const config = parseConfig(JSON.parse(readFileSync(configPath, "utf8")));
+  const scopeKey = repositoryScopeKey(config);
+  if (scopeKey) {
+    const govResult = initLocalGovernance({ cwd: options.cwd, scopeKey });
+    governanceCreated = govResult.created;
+  }
+
+  return { configPath, databasePath, applied, createdConfig, governanceCreated };
 }

@@ -14,7 +14,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDoctor } from "../../src/cli/commands/doctor.js";
 import { runInit } from "../../src/cli/commands/init.js";
+import { evaluateGovernanceTrust } from "../../src/governance/watermark.js";
+import { grantRecordPath, principalRecordPath } from "../../src/memory/git/paths.js";
 import { MIGRATIONS, openDatabase, schemaVersion } from "../../src/memory/local/db.js";
+import { repositoryScopeKey } from "../../src/shared/scope.js";
 import { activateKnowledgeWithApproval } from "../helpers/approve-knowledge-fixture.js";
 
 let dir: string | undefined;
@@ -220,5 +223,99 @@ describe("doctor --verify-git (task 5.3)", () => {
     expect(report.checks.find((c) => c.name === "git-chain")).toBeUndefined();
     expect(report.checks.find((c) => c.name === "git-trust")).toBeUndefined();
     expect(report.checks.find((c) => c.name === "git-ref")).toBeUndefined();
+  });
+});
+
+describe("init governance (task 7.1)", () => {
+  it("creates local operator principal, narrow ingest grant, and initial watermark", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-init-gov-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    const result = runInit({ cwd: dir });
+    expect(result.governanceCreated).toBe(true);
+
+    const config = JSON.parse(readFileSync(join(dir, "schnee.config.json"), "utf8"));
+    const scopeKey = repositoryScopeKey(config);
+    expect(scopeKey).toBeDefined();
+
+    // Verify principal file exists and has correct shape.
+    const principalId = `pr_local_${scopeKey!
+      .split("")
+      .reduce((h, c) => h + c.charCodeAt(0), 0)
+      .toString(16)
+      .slice(0, 12)}`;
+    // The actual id is contentHash-based; find it in the principals directory.
+    const principalsDir = join(dir, ".schnee", "governance", scopeKey!, "principals");
+    expect(existsSync(principalsDir)).toBe(true);
+    const principalFiles = readdirSync(principalsDir).filter((f) => f.endsWith(".json"));
+    expect(principalFiles).toHaveLength(1);
+    const principal = JSON.parse(
+      readFileSync(join(principalsDir, principalFiles[0]!), "utf8"),
+    ) as Record<string, unknown>;
+    // Security boundary: type must be "service", not "human" (data-contracts §2.1/§2.2).
+    expect(principal.type).toBe("service");
+    expect(principal.displayName).toBe("Local Operator");
+    expect(principal.schemaVersion).toBe(1);
+    expect(Array.isArray(principal.roles)).toBe(true);
+
+    // Verify grant file exists and is narrowly scoped to write-only.
+    const grantsDir = join(dir, ".schnee", "governance", scopeKey!, "grants");
+    expect(existsSync(grantsDir)).toBe(true);
+    const grantFiles = readdirSync(grantsDir).filter((f) => f.endsWith(".json"));
+    expect(grantFiles).toHaveLength(1);
+    const grant = JSON.parse(readFileSync(join(grantsDir, grantFiles[0]!), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(grant.actions).toEqual(["write"]);
+    expect(grant.granteePrincipalId).toBe(principal.id);
+    expect(grant.schemaVersion).toBe(1);
+
+    // Verify initial watermark exists and trust evaluates to local-verified.
+    const watermarkPath = join(dir, ".schnee", "governance", scopeKey!, "watermark.json");
+    expect(existsSync(watermarkPath)).toBe(true);
+    const trust = evaluateGovernanceTrust(dir, scopeKey!);
+    expect(trust.level).toBe("local-verified");
+  });
+
+  it("is idempotent on second run", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-init-gov-idem-"));
+    execFileSync("git", ["init"], { cwd: dir });
+    execFileSync("git", ["checkout", "-b", "main"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/Lamy210/SchneeLearning.git"],
+      { cwd: dir },
+    );
+    const first = runInit({ cwd: dir });
+    expect(first.governanceCreated).toBe(true);
+
+    const config = JSON.parse(readFileSync(join(dir, "schnee.config.json"), "utf8"));
+    const scopeKey = repositoryScopeKey(config)!;
+    const principalsDir = join(dir, ".schnee", "governance", scopeKey, "principals");
+    const beforeFiles = readdirSync(principalsDir);
+    const beforeContent = readFileSync(join(principalsDir, beforeFiles[0]!), "utf8");
+
+    // Second init should skip governance creation.
+    const second = runInit({ cwd: dir });
+    expect(second.governanceCreated).toBe(false);
+
+    // Files unchanged.
+    const afterFiles = readdirSync(principalsDir);
+    expect(afterFiles).toEqual(beforeFiles);
+    const afterContent = readFileSync(join(principalsDir, afterFiles[0]!), "utf8");
+    expect(afterContent).toBe(beforeContent);
+  });
+
+  it("skips governance when remote is missing (no scopeKey)", () => {
+    dir = mkdtempSync(join(tmpdir(), "schnee-init-gov-noremote-"));
+    // No git remote → repositoryScopeKey returns undefined.
+    const result = runInit({ cwd: dir });
+    expect(result.governanceCreated).toBe(false);
   });
 });
