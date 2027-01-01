@@ -43,7 +43,7 @@
 
 ## 7. Principalとブローカー
 
-- [ ] 7.1 `schnee init` でローカル運用者 Principal、狭い取込 Grant、初期 GovernanceWatermark（信頼できる起点）を確立する。
+- [x] 7.1 `schnee init` でローカル運用者 Principal、狭い取込 Grant、初期 GovernanceWatermark（信頼できる起点）を確立する。
 - [ ] 7.2 `ApprovalBroker` アダプター（対話的人間確認、鍵はエージェント環境外）を実装する。
 - [ ] 7.3 Grant とブローカー鍵の失効処理を実装する。
 - [ ] 7.4 R2がブローカーなしでActiveになれないテストを追加する。

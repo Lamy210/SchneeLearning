@@ -93,6 +93,36 @@ export const generatedBySchema = z.object({
   clientId: z.string().optional(),
 });
 
+export const principalSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: z.string().min(1),
+  type: z.enum(["human", "agent", "service"]),
+  displayName: z.string().optional(),
+  orgIds: z.array(z.string()),
+  roles: z.array(z.string()),
+  sessionId: z.string().optional(),
+  delegatedFrom: z.string().optional(),
+  authorizedScopes: z.array(z.lazy(() => scopeGrantSchema)),
+  expiresAt: z.iso.datetime().optional(),
+});
+
+export const scopeGrantSchema: z.ZodType<unknown> = z.object({
+  schemaVersion: z.literal(1),
+  id: prefixedId("sg"),
+  granteePrincipalId: z.string().min(1),
+  scope: scopeRefSchema,
+  actions: z.array(z.enum(["read", "write", "approve", "share"])),
+  version: z.number().int().positive(),
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  approvalEpoch: z.number().int().nonnegative(),
+  grantedBy: z.string().min(1),
+  grantedAt: z.iso.datetime(),
+  parentGrantId: prefixedId("sg").optional(),
+  inheritedActions: z.array(z.enum(["read", "write", "approve", "share"])).optional(),
+  expiresAt: z.iso.datetime().optional(),
+  revokedAt: z.iso.datetime().optional(),
+});
+
 export const knowledgeRecordSchema = z.object({
   schemaVersion: z.literal(1),
   id: prefixedId("kn"),
@@ -296,7 +326,8 @@ export const governanceWatermarkSchema = z
     schemaVersion: z.literal(1),
     scopeKey: z.string().min(1),
     chainHeadHash: z.string().regex(/^[a-f0-9]{64}$/),
-    chainPosition: z.number().int().nonnegative(),
+    // -1 represents an empty governance chain at init (GOV-010).
+    chainPosition: z.number().int().min(-1),
     verifiedAt: z.iso.datetime(),
     subjectHeads: z
       .record(
@@ -327,3 +358,19 @@ export type ApprovalRecord = z.infer<typeof approvalRecordSchema>;
 export type KnowledgeKind = z.infer<typeof knowledgeKindSchema>;
 export type KnowledgeStatus = z.infer<typeof knowledgeStatusSchema>;
 export type RedactionReport = z.infer<typeof redactionReportSchema>;
+export type ScopeGrant = {
+  schemaVersion: 1;
+  id: string;
+  granteePrincipalId: string;
+  scope: z.infer<typeof scopeRefSchema>;
+  actions: ("read" | "write" | "approve" | "share")[];
+  version: number;
+  contentHash: string;
+  approvalEpoch: number;
+  grantedBy: string;
+  grantedAt: string;
+  parentGrantId?: string;
+  inheritedActions?: ("read" | "write" | "approve" | "share")[];
+  expiresAt?: string;
+  revokedAt?: string;
+};

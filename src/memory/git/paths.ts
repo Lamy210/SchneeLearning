@@ -64,6 +64,26 @@ export function knowledgeRecordPath(
   return resolveSchneePath(cwd, "knowledge", kind, knowledgeId, `${version}.json`);
 }
 
+export function principalRecordPath(cwd: string, scopeKey: string, principalId: string): string {
+  if (!/^[a-zA-Z0-9._-]+$/.test(scopeKey)) {
+    throw new Error(`invalid scopeKey for governance path: ${scopeKey}`);
+  }
+  if (!/^pr_[a-zA-Z0-9_-]+$/.test(principalId)) {
+    throw new Error(`invalid principal id: ${principalId}`);
+  }
+  return join(governanceScopeDir(cwd, scopeKey), "principals", `${principalId}.json`);
+}
+
+export function grantRecordPath(cwd: string, scopeKey: string, grantId: string): string {
+  if (!/^[a-zA-Z0-9._-]+$/.test(scopeKey)) {
+    throw new Error(`invalid scopeKey for governance path: ${scopeKey}`);
+  }
+  if (!/^sg_[0-9A-HJKMNP-TV-Z]{26}$/.test(grantId)) {
+    throw new Error(`invalid grant id: ${grantId}`);
+  }
+  return join(governanceScopeDir(cwd, scopeKey), "grants", `${grantId}.json`);
+}
+
 export function normalizeRepoRelative(path: string): string {
   return normalize(path).replaceAll("\\", "/");
 }
