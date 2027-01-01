@@ -149,4 +149,79 @@ describe("candidate and approval schemas", () => {
       false,
     );
   });
+
+  it("rejects R2 approval without humanProofRef (task 7.4)", () => {
+    const base = {
+      schemaVersion: 1,
+      id: newId("ap"),
+      subject: {
+        type: "skill",
+        id: newId("sk"),
+        version: 1,
+        contentHash: HASH,
+        manifestDigest: HASH,
+      },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R2",
+      approver: {
+        type: "human",
+        id: "u1",
+        principalId: "u1",
+        role: "approver",
+        requestedRole: "approver",
+      },
+      rationale: "reviewed",
+      createdAt: NOW,
+      expiresAt: "2026-12-19T00:00:00.000Z",
+      chainPosition: 0,
+      scopeKey: "org-a__repo-a",
+      prevHash: null,
+      hash: HASH,
+    };
+    // Missing humanProofRef must fail for R2
+    const result = approvalRecordSchema.safeParse(base);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((i) => i.message === "R2 requires humanProofRef")).toBe(true);
+    }
+  });
+
+  it("rejects R2 approval with non-human approver (task 7.4)", () => {
+    const base = {
+      schemaVersion: 1,
+      id: newId("ap"),
+      subject: {
+        type: "skill",
+        id: newId("sk"),
+        version: 1,
+        contentHash: HASH,
+        manifestDigest: HASH,
+      },
+      approvalEpoch: 0,
+      decision: "approved",
+      risk: "R2",
+      approver: {
+        type: "agent",
+        id: "a1",
+        principalId: "a1",
+        role: "approver",
+        requestedRole: "approver",
+      },
+      rationale: "auto-approved",
+      createdAt: NOW,
+      expiresAt: "2026-12-19T00:00:00.000Z",
+      chainPosition: 0,
+      scopeKey: "org-a__repo-a",
+      prevHash: null,
+      hash: HASH,
+      humanProofRef: newId("hap"),
+    };
+    // Agent approver must fail for R2 even with humanProofRef
+    const result = approvalRecordSchema.safeParse(base);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((i) => i.message === "R2 approver must be human")).toBe(true);
+    }
+  });
 });
