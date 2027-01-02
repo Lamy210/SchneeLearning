@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { detectContradictions } from "../../src/learning/evidence.js";
 import { resolveCandidateDisposition } from "../../src/learning/candidates.js";
 import type { ExistingKnowledgeSummary } from "../../src/learning/evidence.js";
+import { detectContradictions } from "../../src/learning/evidence.js";
 
 const EXISTING: ExistingKnowledgeSummary[] = [
   {
@@ -18,10 +18,7 @@ const EXISTING: ExistingKnowledgeSummary[] = [
 
 describe("detectContradictions (LEARN-086)", () => {
   it("detects negation-based contradiction", () => {
-    const result = detectContradictions(
-      "Do not use strict mode in TypeScript files",
-      EXISTING,
-    );
+    const result = detectContradictions("Do not use strict mode in TypeScript files", EXISTING);
     expect(result).toContain("kn_001");
   });
 
@@ -34,18 +31,12 @@ describe("detectContradictions (LEARN-086)", () => {
   });
 
   it("returns empty for non-contradictory statements", () => {
-    const result = detectContradictions(
-      "Use const declarations by default",
-      EXISTING,
-    );
+    const result = detectContradictions("Use const declarations by default", EXISTING);
     expect(result).toEqual([]);
   });
 
   it("returns empty for unrelated topics even with negation", () => {
-    const result = detectContradictions(
-      "Never use eval in production code",
-      EXISTING,
-    );
+    const result = detectContradictions("Never use eval in production code", EXISTING);
     expect(result).toEqual([]);
   });
 
@@ -85,10 +76,7 @@ describe("resolveCandidateDisposition with contradictions", () => {
   });
 
   it("returns independent when no contradiction or match", () => {
-    const result = resolveCandidateDisposition(
-      "Prefer functional programming patterns",
-      EXISTING,
-    );
+    const result = resolveCandidateDisposition("Prefer functional programming patterns", EXISTING);
     expect(result.relation).toBe("independent");
     expect(result.targetIds).toEqual([]);
   });

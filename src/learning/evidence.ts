@@ -188,22 +188,20 @@ export function detectContradictions(
   const JP_NEGATION = /禁止|しない|すべきでない|してはいけない|ならない|できません|いけない/;
 
   for (const record of existingRecords) {
-    const normalizedExisting =
-      record.normalizedText ?? normalizeForComparison(record.statement);
+    const normalizedExisting = record.normalizedText ?? normalizeForComparison(record.statement);
     if (!normalizedExisting) continue;
 
     // Check overlap — for Japanese text (no whitespace-delimited tokens),
     // fall back to character-level Jaccard similarity.
-    const hasJapanese = /[\u3000-\u9fff]/.test(normalizedCandidate) ||
-      /[\u3000-\u9fff]/.test(normalizedExisting);
+    const hasJapanese =
+      /[\u3000-\u9fff]/.test(normalizedCandidate) || /[\u3000-\u9fff]/.test(normalizedExisting);
     const similarity = hasJapanese
       ? charJaccardSimilarity(normalizedCandidate, normalizedExisting)
       : jaccardSimilarity(normalizedCandidate, normalizedExisting);
     if (similarity < 0.3) continue;
 
     // Check if one negates the other
-    const hasNegation = (text: string): boolean =>
-      EN_NEGATION.test(text) || JP_NEGATION.test(text);
+    const hasNegation = (text: string): boolean => EN_NEGATION.test(text) || JP_NEGATION.test(text);
     const candidateHasNegation = hasNegation(normalizedCandidate);
     const existingHasNegation = hasNegation(normalizedExisting);
 

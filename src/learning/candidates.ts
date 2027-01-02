@@ -1,9 +1,5 @@
 import type { ExistingKnowledgeSummary } from "./evidence.js";
-import {
-  checkUpdatePriority,
-  detectContradictions,
-  findNearDuplicates,
-} from "./evidence.js";
+import { checkUpdatePriority, detectContradictions, findNearDuplicates } from "./evidence.js";
 import type { ExtractedSignal, SignalKind } from "./extract.js";
 
 export type CandidateKind =
@@ -63,10 +59,7 @@ export function resolveCandidateDisposition(
 
   // 2. Contradiction check (LEARN-086) — must run before near-duplicate/merge
   //    so that conflicting content is held rather than merged.
-  const contradictingIds = detectContradictions(
-    candidateStatement,
-    existingRecords,
-  );
+  const contradictingIds = detectContradictions(candidateStatement, existingRecords);
   if (contradictingIds.length > 0) {
     return {
       relation: "contradicts",
