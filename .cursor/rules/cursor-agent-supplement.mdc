@@ -1,0 +1,16 @@
+---
+description: Cursor-only supplements (canonical rules remain in AGENTS.md)
+alwaysApply: true
+---
+
+Read `AGENTS.md` first; do not duplicate its security invariants here.
+
+**OpenSpec:** `openspec/changes/<change>/` の proposal・tasks・specs を変更前に読む。`bun run openspec:validate` と `openspec validate <change> --strict` を使う。config は `openspec/config.yaml`。
+
+**Context efficiency:** 仕様は `docs/README.md` から辿る。実装は `src/` を直接読む。`.cursorignore` / `.cursorindexingignore` は補助でありセキュリティ境界ではない（秘密・`.schnee/local/` をプロンプトに貼らない）。
+
+**Worktree:** 並列エージェントは `git worktree add` + 専用ブランチ。各 worktree で `.schnee/local/` を共有しない。`git add -A` 禁止。
+
+**PR / review:** 実装者以外（Bugbot / security-review / 別モデル）の独立レビューを PR に残す。取得できない場合はマージせず次タスクへ。
+
+**Hooks:** `schnee hooks preflight` → 人間確認後 `schnee hooks install`。既存 Husky 等を無断上書きしない。

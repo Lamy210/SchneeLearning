@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.schnee/local/
+.git/
+**/*.pem
+**/*.key
+**/*credentials*
+**/*secret*
+.env
+.env.*
